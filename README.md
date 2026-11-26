@@ -147,7 +147,7 @@ requests or go below 100 ms.
   POST forms without a CSRF token field, upload forms, CORS behaviour that cannot be tested from an
   extension. These are labelled **Needs manual verification** with safe steps.
 
-**Evidence and honesty**
+**How findings are reported**
 
 - *Severity* (how bad if real) and *confidence* (how sure the evidence is) are separate. Status is
   **Confirmed** (the condition itself was observed; this does not mean it is exploitable),
@@ -163,7 +163,7 @@ requests or go below 100 ms.
 - The coverage tab lists every check as done, partial, skipped or failed (with the reason) and what
   a browser extension cannot test: TLS configuration, injection and XSS execution, access control,
   authentication strength, CORS reflection, rate limiting, other subdomains and DNS. There is no
-  overall score, on purpose.
+  overall score.
 - Reports export as Markdown or JSON, save to Workspace (and reopen from there), and a disclosure
   message template can be edited before you send it.
 

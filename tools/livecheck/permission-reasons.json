@@ -1,5 +1,5 @@
 {
-  "_note": "One plain reason per permission, written for the Chrome Web Store 'Privacy practices' tab. The audit fails if a permission in the manifest has no reason here, and warns about a reason for a permission that is not in the manifest.",
+  "_note": "One plain reason for each permission in the manifest, in the wording the Chrome Web Store asks for. The audit fails if a permission in the manifest has no reason here, and warns about a reason for a permission that is not in the manifest.",
   "single_purpose": "DevForge is a developer workbench in the browser's side panel. It lets a web developer inspect a page, watch its network traffic, measure performance, extract design tokens, export parts of a page and run read-only security checks, all on the user's own computer.",
   "permissions": {
     "scripting": "Puts DevForge's page agent and network recorder into the page the user works on, only when a tool needs them. The agent reads the DOM, styles and performance data that the panel shows.",

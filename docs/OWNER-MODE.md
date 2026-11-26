@@ -2,9 +2,8 @@
 
 Owner mode is a passphrase that the person using this browser profile chooses. It protects a small amount of
 sensitive local data at rest, gives that person a few conveniences for working on several sites, and shows
-detailed technical diagnostics. It is deliberately modest: it is **not** a licence check, an account, an identity
-proof, or a way to widen what a scan may do. This page separates what a test covers from what is a stated
-limit.
+detailed technical diagnostics. It is not a licence check, an account or an identity proof, and it does not
+widen what a scan may do. This page lists what a test covers and what is a known limit.
 
 ## 1. What it is
 
@@ -13,7 +12,7 @@ limit.
   verifier; the last 32 become an AES-GCM key held only as a non-extractable `CryptoKey` inside the `DFOwnerSession`
   closure while unlocked. The passphrase and the key are never stored. (`lib/owner.js`)
 * Wrong passphrases: 4 free attempts, then a delay that doubles from 30 s to 15 min. The right passphrase is refused
-  during the delay. The counter is local state: whoever can edit extension storage can reset it (stated limit).
+  during the delay. The counter is local state: whoever can edit extension storage can reset it (a known limit).
 * It locks by itself after 5, 10 (default), 30 or 60 minutes without use (your choice), when the panel closes, or when
   you press the header indicator or **Lock now**. Locking drops the key, the in-memory log and any scan approvals Owner
   mode granted.

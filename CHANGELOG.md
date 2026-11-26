@@ -60,11 +60,10 @@ The first version prepared for the Chrome Web Store. No new tools.
   "Block content on any page" and "Modify data you copy and paste".
 
 ### Development
-- The live check that tests a release ZIP before it goes to the store is now in `tools/livecheck/`, with its
-  own `package.json` and lockfile (Playwright 1.63.0). It is not part of the extension ZIP. Lint and the
-  style check cover it, and a unit test runs its package check on the ZIP `npm run package` makes and
-  fails when a permission has no written reason. It now also reads the text inside text boxes, opens the
-  Playground the way an AI reply does, and its self-test proves both. The demo page it uses was tidied.
+- `tools/livecheck/` holds a script that opens a release ZIP in Chromium, goes through every panel and writes
+  an HTML report. It has its own `package.json` and lockfile (Playwright 1.63.0) and is not part of the
+  extension ZIP. A unit test runs its package check on the ZIP `npm run package` makes and fails when a
+  permission has no written reason.
 
 ## 4.4.2
 
@@ -165,9 +164,6 @@ The first version prepared for the Chrome Web Store. No new tools.
   `JSON`, `Function.prototype` and similar) through a clean frame. If the page replaced any of them first, the
   Network tab shows a warning that names them and recommends "From page start". Frameworks that patch these
   functions trigger it too. New `lib/tamper.js`.
-- **Style check** (`scripts/style-check.js`, part of `npm run check`) flags filler wording in the docs, interface
-  strings and comments, and Guide sentences averaging over 18 words. Exceptions go in
-  `scripts/style-allow.json` with a reason. One phrase was rewritten.
 
 ### Changed
 - **Saved data is checked before it is used.** Settings, interception rules, performance history and
@@ -279,7 +275,6 @@ The first version prepared for the Chrome Web Store. No new tools.
 
 ### Changed
 - Documentation rewritten and shortened. The security notes are in `docs/SECURITY-MODEL.md`.
-- Project files that only recorded how earlier releases were produced were removed.
 
 ## 4.1.1
 
@@ -368,9 +363,9 @@ The first version prepared for the Chrome Web Store. No new tools.
 - **Owner mode** (Owner tab): a local passphrase seals a scan's detailed technical diagnostics;
   the ordinary report never contains them. Redacted export by default, lockout on repeated wrong
   passphrases, reset that destroys data. It changes no scan limit or authorisation rule.
-- `docs/OWNER-MODE.md` and a security review document.
+- `docs/OWNER-MODE.md`.
 
-### Security (second pass)
+### Security fixes
 - **Capture secret could be read by hostile pages** that replace built-ins such as `String.prototype.charCodeAt`
   (reproduced); the entry point now uses references bound at load. New browser test.
 - **Redirects are stopped at the network layer** when following is enabled: a `declarativeNetRequest` session rule
@@ -383,7 +378,7 @@ The first version prepared for the Chrome Web Store. No new tools.
 - **Workspace encryption (optional, Owner mode)** with verified in-place migration, reversible, tamper-evident listing fields.
 - **Owner mode:** authorised-site list, idle-lock choice, header lock indicator, revoke approvals, typed confirmation before a
   reset that would orphan encrypted data.
-- `agent.js` reviewed line by line. Fixed: quadratic `url(` and selector regexes, script-free
+- Fixes in `agent.js`: quadratic `url(` and selector regexes, script-free
   page save that still contained live markup, handler stripping bypass, forged events accepted by the picker and recorder,
   unlimited `fetchInPage`, workflow limits, patch/stylesheet comment break-out, `@import` and unparseable-address crashes.
 - Accessibility: landmarks, accessible-name fix, contrast fixes; `npm run a11y` (axe-core) reports 0 violations.

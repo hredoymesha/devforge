@@ -153,7 +153,7 @@ page can leave one of its own elements out of a saved copy by using that prefix.
 properties the agent reads; others, such as `id`, `className` and `style`, can still be shadowed on a
 form and give a wrong string, never an error.
 
-## 5. Findings in other formats
+## 8. Findings in other formats
 
 - **SARIF 2.1.0** (`lib/sarif.js`). Each finding is one result. The result keeps the title, the rule
   id, the severity and the address without its query string or fragment. Details and evidence are not

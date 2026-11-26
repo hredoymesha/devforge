@@ -67,9 +67,6 @@ Chromium build; see the README. Run them after changing `panel/`, `agent/`, `age
   non-obvious browser behaviour, not what a line does.
 - User-visible text is plain and concrete: say what happened and what to do.
 - Update `README.md` and `CHANGELOG.md` when behaviour, permissions or commands change.
-- `npm run check` also flags filler wording (the list is in `scripts/style-check.js`) in the docs, interface strings and
-  comments, and Guide sentences that average more than 18 words. Say what the thing does instead. A word that is right where it stands goes in
-  `scripts/style-allow.json` with a reason.
 
 ## Pull requests
 

@@ -2,7 +2,7 @@
 
 DevForge has no account, no server of its own and no analytics. It does not phone home. Its code
 contains no address to send usage data to. This page says what it keeps on your computer, what it
-sends and when, and why it asks for each permission. Each claim was checked against the code.
+sends and when, and why it asks for each permission.
 
 ## What DevForge keeps, and where
 
