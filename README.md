@@ -16,7 +16,11 @@ page when you use a tool on that page.
 
 ## Install
 
-DevForge is not on the Chrome Web Store. Install it from source or from a release ZIP:
+Install DevForge from the [Chrome Web Store](https://chromewebstore.google.com/detail/devforge-%E2%80%94-web-dev-workbe/ofeflmhckkgemcpfkmieekiojoopdgae)
+and click **Add to Chrome**. Pin it, then open it with the toolbar icon or `Ctrl+Shift+Y`
+(`Cmd+Shift+Y` on macOS). Press `Ctrl+Shift+U` to pick an element.
+
+You can also install it from source or from a release ZIP:
 
 1. Download the latest release ZIP from the Releases page (or clone this repository) and unzip it.
 2. Open `chrome://extensions` and turn on **Developer mode**.
