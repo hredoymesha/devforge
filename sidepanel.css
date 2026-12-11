@@ -1294,6 +1294,16 @@ details.val[open] summary {
 #pal-list li:hover kbd {
   color: inherit;
 }
+#pal-list li.place:not(.on):not(:hover) kbd {
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--mut);
+}
+.pal-found {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
 #pal-list li.none {
   color: var(--mut);
   cursor: default;

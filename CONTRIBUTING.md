@@ -26,7 +26,7 @@ Chromium build; see the README. Run them after changing `panel/`, `agent/`, `age
 | --- | --- |
 | `background.js` | Service worker. Opens the panel and forwards commands. Keep it small. |
 | `sidepanel.html`, `sidepanel.css` | Panel shell. Scripts load in a fixed order at the bottom of the HTML. |
-| `panel/<tab>.js` | One file per tab, registered with `registerTab(id, label, render)`. Add new tabs to `ORDER` and `TAB_GROUPS` in `panel/boot.js` and a `<script>` tag to the HTML. |
+| `panel/<tab>.js` | One file per tab, registered with `registerTab(id, label, render)`. Add new tabs to `ORDER` and `TAB_GROUPS` in `panel/boot.js` and a `<script>` tag to the HTML. A new section heading people would look for goes in `lib/topics.js`, so the command palette can find it. |
 | `lib/*.js` | Pure helpers with no browser APIs. Each is an IIFE assigned to a `DF…` constant and exported with `module.exports` so Node tests can load it. |
 | `agent.js`, `agent/*.js` | The page agent, injected on demand. |
 | `netcap.js`, `netbridge.js` | Network capture in the page's own world, and its handshake. |

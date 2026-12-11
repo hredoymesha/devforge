@@ -2979,6 +2979,67 @@ async function main() {
       check('closing the background tab stops the mirror and says why', /^The background tab was closed, so the mirror stopped\./.test(msg2), msg2);
       await panel.close();
     }
+    if (run('PaletteSearch')) {
+      // The command palette also finds parts of the tabs (lib/topics.js and the Guide's problems) and
+      // jumps to them.
+      const { panel, errors } = await openPanel(env, vuln);
+      await panel.setViewportSize({ width: 360, height: 640 });
+      await panel.waitForSelector('#tabs button');
+      const rows = async (q) => {
+        await panel.fill('#pal-input', q);
+        return panel.$$eval('#pal-list li', (els) => els.map((li) => [li.querySelector('span')?.textContent || li.textContent, li.querySelector('kbd')?.textContent || '']));
+      };
+      // Every listed place is on screen once its tab is open, on this test page.
+      const missing = await panel.evaluate(async () => {
+        const out = [];
+        for (const p of palPlaces()) {
+          status('');
+          await goToPlace(p.place);
+          const a = document.activeElement;
+          const found = a && DFTopics.matches(p.place, a.textContent);
+          const noted = p.place.sometimes && document.querySelector('#status').className === 'note';
+          if (!found && !noted) out.push(p.title);
+        }
+        return out;
+      });
+      check('every place the palette lists is found and focused in its tab (or, if only on some pages, noted)', missing.length === 0, missing.join(' | '));
+      await panel.evaluate(() => show('home'));
+      await panel.click('#btn-palette');
+      check('an empty palette lists only commands', (await rows('')).every(([, k]) => k !== 'go to'));
+      const net = await rows('network');
+      check('commands come before places', net[0][0] === 'Open Network' && net.some(([t, k]) => t.startsWith('Network › ') && k === 'go to'), JSON.stringify(net.slice(0, 4)));
+      check('"Open CSS" is found by what the tab does', (await rows('style rules')).some(([t]) => t === 'Open CSS'));
+      check('a part with no command is found by its own words', (await rows('restore')).map(([t]) => t).includes('Settings › Back up settings'));
+      check('no match says so', (await rows('zzqx')).map(([t]) => t).join() === 'Nothing matches');
+      check('the search does not break on regex characters', (await rows('(a[')).length >= 1);
+      await rows('back up settings');
+      await panel.keyboard.press('Enter');
+      await panel.waitForFunction(() => document.activeElement && document.activeElement.textContent === 'Back up settings', null, { timeout: 6000 }).catch(() => {});
+      const jumped = await panel.evaluate(() => {
+        const a = document.activeElement;
+        const top = a.getBoundingClientRect().top;
+        return [DF.state.tab, a.tagName, a.textContent, a.classList.contains('pal-found'), document.querySelector('#palette').hidden, document.querySelector('main').scrollTop > 0 && top >= 0 && top < innerHeight / 2];
+      });
+      check('Enter on a place opens its tab, scrolls to the heading and focuses it, outlined', JSON.stringify(jumped) === JSON.stringify(['settings', 'H2', 'Back up settings', true, true, true]), JSON.stringify(jumped));
+      await panel.click('#btn-palette');
+      await rows('network shows nothing');
+      await panel.keyboard.press('Enter');
+      await panel.waitForFunction(() => DF.state.tab === 'guide' && document.activeElement.tagName === 'SUMMARY', null, { timeout: 6000 }).catch(() => {});
+      const prob = await panel.evaluate(() => [document.activeElement.textContent, document.activeElement.parentElement.open]);
+      check('a Guide problem opens with its answer showing', prob[0] === 'Network shows nothing.' && prob[1] === true, JSON.stringify(prob));
+      await panel.click('#btn-palette');
+      const list = await rows('perf');
+      const firstPlace = list.findIndex(([, k]) => k === 'go to');
+      for (let i = 0; i < firstPlace; i++) await panel.keyboard.press('ArrowDown');
+      await panel.keyboard.press('Enter');
+      await panel.waitForFunction((t) => document.activeElement && t.endsWith(document.activeElement.textContent.trim()), list[firstPlace][0], { timeout: 6000 }).catch(() => {});
+      check('arrow keys reach a place and Enter jumps to it', await panel.evaluate((t) => DF.state.tab === 'perf' && t.endsWith(document.activeElement.textContent.trim()), list[firstPlace][0]), list[firstPlace][0]);
+      await panel.evaluate(() => goToPlace({ tab: 'css', title: 'No such part' }));
+      check('a part that is not on screen gives a note, not an error', (await panel.textContent('#status-text')) === '"No such part" is not shown in CSS on this page.' && (await panel.getAttribute('#status', 'class')) === 'note');
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
     if (run('SettingsBackup')) {
       // Settings → Back up settings: a file that brings the settings (and, if ticked, the interception
       // rules) back, checked value by value, shown before anything changes.
@@ -3036,6 +3097,9 @@ async function main() {
         show('settings');
       });
       await panel.waitForSelector('#set-import-file', { state: 'attached' });
+      await panel.waitForFunction(() => document.querySelector('#set-backup-count').dataset.count === '0', null, { timeout: 5000 }).catch(() => {});
+      const none = await panel.locator('label[for="set-backup-rules"]').innerText();
+      check('with no rules the box is off and says why', none.trim() === 'Include the interception rules from the Network tab (you have none yet)' && (await panel.isDisabled('#set-backup-rules')), none);
       await panel.setInputFiles('#set-import-file', saved);
       await panel.waitForSelector('#set-import-apply');
       const prev = await panel.locator('#set-import').innerText();

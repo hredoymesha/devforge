@@ -66,6 +66,9 @@ Not released yet. Work in progress on the `next` branch.
 - Settings → "Back up settings": save the settings, and if you like the interception rules, to a JSON file,
   and load such a file on this or another computer. A loaded file is checked value by value and shown before
   anything changes; the rules are replaced only when you tick that box.
+- The command palette (Ctrl+K) also finds parts of the tabs, such as "Network › Interception rules" or a
+  common problem in the Guide, and jumps there. "Open CSS" and the other tab commands can be found by what
+  the tab does. With no interception rules, the box in "Back up settings" now says so instead of showing (0).
 - The panel opens at Home. Settings → Appearance can switch back to opening at the last tab.
 - The panel font is Source Serif 4, shipped inside the extension, so it looks the same on every computer.
 - `npm run e2e:layout` opens every panel from 247 to 1280 px (the narrowest panel at 150% zoom up to a wide

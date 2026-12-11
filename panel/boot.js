@@ -297,7 +297,11 @@ async function inspectContextTarget() {
   show('inspect');
   status('Selected ' + d.selectors[0].selector, 'ok');
 }
-DF.tabs.forEach((t) => registerCommand('open-' + t.id, 'Open ' + t.label, () => show(t.id)));
+// The Guide card text lets "Open CSS" be found by what the tab does, such as "styles".
+DF.tabs.forEach((t) => {
+  const card = DFGuide.CARDS.find((c) => c.id === t.id);
+  registerCommand('open-' + t.id, 'Open ' + t.label, () => show(t.id), '', card ? card.does : '');
+});
 registerCommand('pick', 'Inspect element (pick on page)', pickNow, 'Ctrl+Shift+U');
 registerCommand('export-component', 'Export component', () => show('export'));
 registerCommand('recreate', 'Recreate component', () => show('recreate'));
@@ -367,9 +371,24 @@ const pal = $('#palette'),
 let palSel = 0,
   palItems = [],
   palReturn = null;
+// Parts of the tabs the palette can jump to: the headings in lib/topics.js and the Guide's common problems.
+function palPlaces() {
+  const label = (id) => (DF.tabs.find((t) => t.id === id) || {}).label;
+  return DFTopics.PLACES.concat(DFGuide.PROBLEMS.map((p) => ({ tab: 'guide', title: p.q, words: 'problem help' })))
+    .filter((p) => label(p.tab))
+    .map((p) => ({ place: p, title: label(p.tab) + ' › ' + p.title, words: p.words }));
+}
+const PAL_MAX_PLACES = 12;
 function renderPal() {
-  const q = palIn.value.toLowerCase().split(/\s+/).filter(Boolean);
-  palItems = DF.commands.filter((c) => q.every((w) => (c.title + ' ' + c.keywords).toLowerCase().includes(w)));
+  const q = palIn.value.trim();
+  if (!q) palItems = DF.commands;
+  else {
+    const commands = DF.commands.map((c) => ({ command: c, title: c.title, words: c.keywords }));
+    let places = 0;
+    palItems = DFTopics.search(q, commands.concat(palPlaces()))
+      .filter((r) => r.command || ++places <= PAL_MAX_PLACES)
+      .map((r) => r.command || r);
+  }
   palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
   clear(palList).append(
     ...palItems.map((c, i) =>
@@ -377,20 +396,43 @@ function renderPal() {
         'li',
         {
           id: 'pal-' + i,
-          class: i === palSel ? 'on' : '',
+          class: (i === palSel ? 'on' : '') + (c.place ? ' place' : ''),
           role: 'option',
           'aria-selected': String(i === palSel),
           on: { click: () => runPal(c) },
         },
         h('span', null, c.title),
-        h('kbd', null, DF.state.settings.shortcuts[c.id] || c.hint || '')
+        h('kbd', null, c.place ? 'go to' : DF.state.settings.shortcuts[c.id] || c.hint || '')
       )
     ),
-    palItems.length ? '' : h('li', { class: 'none' }, 'No matching command')
+    palItems.length ? '' : h('li', { class: 'none' }, 'Nothing matches')
   );
   palIn.setAttribute('aria-activedescendant', palItems.length ? 'pal-' + palSel : '');
   const on = palList.querySelector('li.on');
   if (on) on.scrollIntoView({ block: 'nearest' });
+}
+// Opens the tab and waits for its heading, since tabs draw after reading storage or the page. A heading
+// inside closed <details> is opened, scrolled to the top, focused and briefly outlined.
+async function goToPlace(p) {
+  show(p.tab);
+  for (let i = 0; i < 50 && DF.state.tab === p.tab; i++) {
+    // A heading in a hidden box (such as the request limits at the passive scan level) does not count.
+    const el = [...document.querySelectorAll('#view h2, #view h3, #view summary, #view legend')].find(
+      (e) => !e.closest('[hidden]') && DFTopics.matches(p, e.textContent)
+    );
+    if (el) {
+      for (let d = el.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true;
+      if (el.tagName !== 'SUMMARY' && !el.hasAttribute('tabindex')) el.tabIndex = -1;
+      el.scrollIntoView({ block: 'start' });
+      el.focus({ preventScroll: true });
+      el.classList.add('pal-found');
+      setTimeout(() => el.classList.remove('pal-found'), 2000);
+      return;
+    }
+    await sleep(100);
+  }
+  if (DF.state.tab === p.tab)
+    status('"' + p.title + '" is not shown in ' + (DF.tabs.find((t) => t.id === p.tab) || {}).label + ' on this page.', 'note');
 }
 function openPal() {
   palReturn = document.activeElement;
@@ -406,7 +448,8 @@ function closePal() {
 }
 function runPal(c) {
   closePal();
-  guard(c.run)();
+  if (c.place) guard(() => goToPlace(c.place))();
+  else guard(c.run)();
 }
 palIn.addEventListener('input', () => {
   palSel = 0;
@@ -421,7 +464,12 @@ palIn.addEventListener('keydown', (e) => {
     palSel = Math.max(0, palSel - 1);
     renderPal();
     e.preventDefault();
-  } else if (e.key === 'Enter' && palItems[palSel]) runPal(palItems[palSel]);
+  } else if (e.key === 'Enter' && palItems[palSel]) {
+    // Without this the same key press would also reach the heading the palette focuses, and toggle a
+    // Guide answer closed again.
+    e.preventDefault();
+    runPal(palItems[palSel]);
+  }
   else if (e.key === 'Escape') closePal();
   else if (e.key === 'Tab') e.preventDefault(); // keep focus inside the dialog
 });

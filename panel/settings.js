@@ -234,7 +234,8 @@ async function savedRules() {
 function backupSection() {
   // The rules are counted after the section is drawn, so Settings itself appears at once.
   const withRules = h('input', { type: 'checkbox', id: 'set-backup-rules', disabled: true });
-  const ruleText = (n) => ' Include the interception rules from the Network tab (' + n + ')';
+  // With no rules the box stays off, and the label says why.
+  const ruleText = (n) => ' Include the interception rules from the Network tab (' + (n === 0 ? 'you have none yet' : n) + ')';
   const ruleLabel = h('span', { id: 'set-backup-count', 'data-count': '' }, ruleText('…'));
   const counted = (n) => {
     ruleLabel.textContent = ruleText(n);
