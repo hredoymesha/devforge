@@ -41,6 +41,9 @@ registerTab('guide', 'Guide', async (v) => {
       h('nav', { class: 'row guide-jump', 'aria-label': 'Sections of this guide' }, ...sections.map(([id, label]) => h('button', { class: 'sec-mini', on: { click: () => jump(id) } }, label))),
       h('h2', { id: 'guide-first' }, 'First 5 minutes'),
       list('ol', G.FIRST_STEPS),
+      DF.state.settings.seenWelcome
+        ? h('div', { class: 'row' }, h('button', { id: 'guide-welcome-again', class: 'sec-mini', on: { click: () => { DF.state.settings.seenWelcome = false; saveSettings(); show('home'); } } }, 'Show the welcome card on Home again'))
+        : '',
       h('h2', { id: 'guide-tabs' }, 'Every tab'),
       ...DF.tabs.map(tabCard),
       h('h2', { id: 'guide-problems' }, 'Common problems'),

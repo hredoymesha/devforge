@@ -69,6 +69,9 @@ Not released yet. Work in progress on the `next` branch.
 - The command palette (Ctrl+K) also finds parts of the tabs, such as "Network › Interception rules" or a
   common problem in the Guide, and jumps there. "Open CSS" and the other tab commands can be found by what
   the tab does. With no interception rules, the box in "Back up settings" now says so instead of showing (0).
+- The welcome card on Home offers three first steps: pick an element, build a page in the Builder, or read
+  "First 5 minutes" in the Guide. It stays until "Got it", and the Guide can bring it back. Home also has a
+  "Build a page from sections" tile.
 - The panel opens at Home. Settings → Appearance can switch back to opening at the last tab.
 - The panel font is Source Serif 4, shipped inside the extension, so it looks the same on every computer.
 - `npm run e2e:layout` opens every panel from 247 to 1280 px (the narrowest panel at 150% zoom up to a wide

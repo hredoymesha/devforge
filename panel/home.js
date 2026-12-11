@@ -2,6 +2,7 @@
 // work on the current page, one-click entry points for common jobs, and recent Workspace items.
 
 const HOME_TILES = [
+  { icon: 'build', title: 'Build a page from sections', text: 'Add ready-made sections such as a hero or a pricing table to the page, then edit and export them.', run: () => show('build') },
   { icon: 'pick', title: 'Inspect an element', text: 'Pick anything on the page for its selectors, styles, box model and accessibility info.', run: () => pickNow() },
   { icon: 'security', title: 'Check site security', text: 'A guided, evidence-based assessment of headers, cookies, exposed files and risky code.', run: () => show('security') },
   { icon: 'network', title: 'Watch network traffic', text: 'Record fetch, XHR and WebSocket calls, then mock, delay or replay them.', run: async () => { show('network'); await startCapture(); toast('Network capture on'); } },
@@ -140,6 +141,36 @@ async function homeGlance(box) {
   clear(box).append(...cards);
 }
 
+// Shown until the user clicks "Got it". The Guide can bring it back.
+function welcomeCard() {
+  const done = (e) => {
+    DF.state.settings.seenWelcome = true;
+    saveSettings();
+    e.target.closest('.home-welcome').remove();
+  };
+  return h(
+    'div',
+    { class: 'card intro home-welcome' },
+    h('b', null, 'Welcome to DevForge'),
+    h(
+      'ul',
+      null,
+      h('li', null, 'Tools run only when you use them, and only on the tab you opened DevForge on.'),
+      h('li', null, 'Press Ctrl+K for the command palette, or Ctrl+Shift+U to pick an element.'),
+      h('li', null, 'DevForge can work on all sites by default. Settings → Site access limits it to the sites you choose.')
+    ),
+    h('p', null, 'New here? Try one of these:'),
+    h(
+      'div',
+      { class: 'row' },
+      h('button', { id: 'home-start-pick', on: { click: guard(() => pickNow()) } }, 'Pick an element'),
+      h('button', { id: 'home-start-build', on: { click: () => show('build') } }, 'Build a page'),
+      h('button', { id: 'home-start-guide', on: { click: guard(() => goToPlace({ tab: 'guide', title: 'First 5 minutes' })) } }, 'Read the first 5 minutes')
+    ),
+    h('div', { class: 'row' }, h('button', { id: 'home-welcome-ok', class: 'primary', on: { click: done } }, 'Got it'))
+  );
+}
+
 registerTab('home', 'Home', async (v) => {
   const status1 = h('div', { class: 'home-status', role: 'status' }, 'Checking this page…');
   v.append(
@@ -171,23 +202,7 @@ registerTab('home', 'Home', async (v) => {
     }
   })();
 
-  if (!DF.state.settings.seenWelcome) {
-    v.append(
-      h(
-        'div',
-        { class: 'card intro home-welcome' },
-        h('b', null, 'Welcome to DevForge'),
-        h(
-          'ul',
-          null,
-          h('li', null, 'Tools run only when you use them, and only on the tab you opened DevForge on.'),
-          h('li', null, 'Press Ctrl+K for the command palette, or Ctrl+Shift+U to pick an element.'),
-          h('li', null, 'DevForge can work on all sites by default. Settings → Site access limits it to the sites you choose.')
-        ),
-        h('div', { class: 'row' }, h('button', { on: { click: (e) => { DF.state.settings.seenWelcome = true; saveSettings(); e.target.closest('.home-welcome').remove(); } } }, 'Got it'))
-      )
-    );
-  }
+  if (!DF.state.settings.seenWelcome) v.append(welcomeCard());
 
   const glance = h('div', { class: 'home-glance', id: 'home-glance' });
   v.append(section('At a glance', glance));

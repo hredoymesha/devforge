@@ -2979,6 +2979,62 @@ async function main() {
       check('closing the background tab stops the mirror and says why', /^The background tab was closed, so the mirror stopped\./.test(msg2), msg2);
       await panel.close();
     }
+    if (run('FirstUse')) {
+      // The Home welcome card offers three first steps, goes away with "Got it", and the Guide can bring it
+      // back. Home also has a Builder tile.
+      const getSettings = () => env.sw.evaluate(() => chrome.storage.local.get('settings').then((r) => r.settings || {}));
+      const { panel, errors } = await openPanel(env, vuln);
+      await panel.setViewportSize({ width: 360, height: 700 });
+      await panel.waitForSelector('#tabs button');
+      const home = async () => {
+        await panel.evaluate(() => show('home'));
+        await panel.waitForSelector('.home-grid');
+      };
+      await panel.evaluate(() => {
+        DF.state.settings.seenWelcome = false;
+        saveSettings();
+      });
+      await home();
+      const names = await panel.$$eval('.home-welcome button', (bs) => bs.map((b) => b.textContent));
+      check('the welcome card offers pick, Builder, the guide and Got it', JSON.stringify(names) === JSON.stringify(['Pick an element', 'Build a page', 'Read the first 5 minutes', 'Got it']), JSON.stringify(names));
+      await panel.click('#home-start-build');
+      await panel.waitForSelector('#view h2:text-is("Sections")', { timeout: 8000 }).catch(() => {});
+      check('"Build a page" opens the Builder with its sections', (await panel.evaluate(() => DF.state.tab)) === 'build' && (await panel.locator('#view h2:text-is("Sections")').count()) === 1);
+      await home();
+      await panel.click('#home-start-guide');
+      await panel.waitForFunction(() => document.activeElement && document.activeElement.textContent === 'First 5 minutes', null, { timeout: 6000 }).catch(() => {});
+      check('"Read the first 5 minutes" opens the Guide at that part', await panel.evaluate(() => DF.state.tab === 'guide' && document.activeElement.textContent === 'First 5 minutes'));
+      check('while the card is still on Home, the Guide does not offer to bring it back', (await panel.locator('#guide-welcome-again').count()) === 0);
+      await home();
+      await panel.click('#home-start-pick');
+      await panel.waitForTimeout(400);
+      const picking = [await panel.evaluate(() => DF.state.tab), await panel.textContent('#status-text')];
+      check('"Pick an element" starts picking on the page', picking[0] === 'inspect' && picking[1] === 'Click an element on the page. Esc cancels.', JSON.stringify(picking));
+      await panel.evaluate(() => call('stopPick').catch(() => {}));
+      await home();
+      check('the welcome card stays until Got it', (await panel.locator('.home-welcome').count()) === 1);
+      // Let saves queued by the tab changes finish first, so only Got it can store the choice.
+      await panel.waitForTimeout(600);
+      check('the card is not marked as seen before Got it', (await getSettings()).seenWelcome === false);
+      await panel.click('#home-welcome-ok');
+      await panel.waitForTimeout(400);
+      check('Got it removes the card and remembers it', (await panel.locator('.home-welcome').count()) === 0 && (await getSettings()).seenWelcome === true);
+      await panel.reload();
+      await panel.waitForSelector('.home-grid');
+      check('after a reload Home has no welcome card', (await panel.locator('.home-welcome').count()) === 0);
+      check('Home has a Builder tile that opens the Builder', (await panel.locator('.home-tile:has-text("Build a page from sections")').count()) === 1);
+      await panel.click('.home-tile:has-text("Build a page from sections")');
+      check('the tile opens the Builder', (await panel.evaluate(() => DF.state.tab)) === 'build');
+      await panel.evaluate(() => show('guide'));
+      await panel.waitForSelector('#guide-welcome-again');
+      await panel.click('#guide-welcome-again');
+      await panel.waitForSelector('.home-welcome', { timeout: 5000 }).catch(() => {});
+      await panel.waitForTimeout(300);
+      check('the Guide brings the welcome card back on Home', (await panel.evaluate(() => DF.state.tab)) === 'home' && (await panel.locator('.home-welcome').count()) === 1 && (await getSettings()).seenWelcome === false);
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
     if (run('PaletteSearch')) {
       // The command palette also finds parts of the tabs (lib/topics.js and the Guide's problems) and
       // jumps to them.
@@ -3012,13 +3068,25 @@ async function main() {
       check('a part with no command is found by its own words', (await rows('restore')).map(([t]) => t).includes('Settings › Back up settings'));
       check('no match says so', (await rows('zzqx')).map(([t]) => t).join() === 'Nothing matches');
       check('the search does not break on regex characters', (await rows('(a[')).length >= 1);
+      await rows('network shows');
+      // Count the text lines of each "go to" label (the label box itself stretches to the row height).
+      const kbds = await panel.$$eval('#pal-list li.place kbd', (ks) =>
+        ks.map((k) => {
+          const r = document.createRange();
+          r.selectNodeContents(k);
+          return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+        })
+      );
+      check('"go to" stays on one line next to a long title', kbds.length >= 2 && kbds.every((n) => n === 1), JSON.stringify(kbds));
       await rows('back up settings');
       await panel.keyboard.press('Enter');
       await panel.waitForFunction(() => document.activeElement && document.activeElement.textContent === 'Back up settings', null, { timeout: 6000 }).catch(() => {});
       const jumped = await panel.evaluate(() => {
         const a = document.activeElement;
         const top = a.getBoundingClientRect().top;
-        return [DF.state.tab, a.tagName, a.textContent, a.classList.contains('pal-found'), document.querySelector('#palette').hidden, document.querySelector('main').scrollTop > 0 && top >= 0 && top < innerHeight / 2];
+        // The heading sits a little below the top of the scroll area, so its outline shows in full.
+        const room = top - document.querySelector('main').getBoundingClientRect().top;
+        return [DF.state.tab, a.tagName, a.textContent, a.classList.contains('pal-found'), document.querySelector('#palette').hidden, document.querySelector('main').scrollTop > 0 && room >= 6 && top < innerHeight / 2];
       });
       check('Enter on a place opens its tab, scrolls to the heading and focuses it, outlined', JSON.stringify(jumped) === JSON.stringify(['settings', 'H2', 'Back up settings', true, true, true]), JSON.stringify(jumped));
       await panel.click('#btn-palette');

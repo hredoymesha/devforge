@@ -1294,10 +1294,18 @@ details.val[open] summary {
 #pal-list li:hover kbd {
   color: inherit;
 }
+#pal-list li kbd {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 #pal-list li.place:not(.on):not(:hover) kbd {
   font-family: inherit;
   font-size: 11px;
   color: var(--mut);
+}
+/* A heading the palette jumps to keeps a little room above it, so its outline is not cut off. */
+#view :is(h2, h3, summary, legend) {
+  scroll-margin-top: 8px;
 }
 .pal-found {
   outline: 2px solid var(--acc);
