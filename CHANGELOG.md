@@ -139,7 +139,7 @@ Not released yet. Work in progress on the `next` branch.
 - Docs and messages reworded in plain language (Owner mode, security model, exports, live check).
 - Settings: the capability table is split into "Works fully", "Works with limits", "Only in some cases" and
   "Not possible in an extension", and each result label is explained on its own line.
-- Development only: npm overrides move `cross-spawn` to 7.1.2 and `minimatch` to 11.0.8 (advisories in the
+- Development only: npm overrides move `cross-spawn` to 7.1.2 and `minimatch` to 11.0.10 (advisories in the
   copies ESLint pulls in).
 
 ## 4.5.0

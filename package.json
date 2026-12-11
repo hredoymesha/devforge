@@ -28,7 +28,7 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
-    "minimatch": "11.0.8"
+    "minimatch": "11.0.10"
   },
   "//": "The extension itself needs no install. Node 18+ runs check/test/backup; ESLint (devDependencies) needs Node 20.19+ or 22.13+. The overrides swap two packages ESLint pulls in for patched releases until ESLint updates them: cross-spawn (Windows batch-file escaping) and minimatch (slow or wrong matching of some patterns). Both are dev-only and never shipped."
 }
