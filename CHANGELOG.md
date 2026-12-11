@@ -63,6 +63,9 @@ Not released yet. Work in progress on the `next` branch.
   you own the site or may copy it. The ZIP goes through the secrets check. For sites that build their
   pages in the browser, "Let each page's scripts run first" loads each page in a background tab and copies
   it as it looks then, without its scripts.
+- Settings → "Back up settings": save the settings, and if you like the interception rules, to a JSON file,
+  and load such a file on this or another computer. A loaded file is checked value by value and shown before
+  anything changes; the rules are replaced only when you tick that box.
 - The panel opens at Home. Settings → Appearance can switch back to opening at the last tab.
 - The panel font is Source Serif 4, shipped inside the extension, so it looks the same on every computer.
 - `npm run e2e:layout` opens every panel from 247 to 1280 px (the narrowest panel at 150% zoom up to a wide

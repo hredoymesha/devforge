@@ -391,3 +391,58 @@ test('Page Compare snapshot file: read back with its screenshot, or refused with
   assert.equal(S.snapshotFile({ ...file, version: 2 }).error, 'It was saved by a version of DevForge this one does not know.');
   assert.equal(S.snapshotFile({ ...file, snapshot: { ...snap, takenAt: 'yesterday' } }).error, 'The snapshot in it is damaged or incomplete.');
 });
+
+test('settings file: what is saved, and that it reads back to the same settings and rules', () => {
+  const current = { ...DEFAULTS, theme: 'dark', density: 'compact', lastTab: 'network', seenWelcome: true, onboarded: true, shortcuts: { 'tab-css': 'Ctrl+Alt+C' }, allowAllSites: false, siteAllowlist: ['https://example.com'] };
+  const rule = { match: '/api', regex: false, method: '*', kinds: 'any', action: 'block' };
+  const file = S.makeSettingsFile(current, [rule], '5.0.0', '2026-12-11T10:00:00.000Z');
+  assert.equal(file.format, 'devforge-settings');
+  assert.equal(file.version, 1);
+  for (const k of ['lastTab', 'seenWelcome', 'onboarded']) assert.equal(k in file.settings, false, k + ' belongs to this install only');
+  assert.equal(file.settings.theme, 'dark');
+  const back = S.settingsFile(JSON.parse(JSON.stringify(file)));
+  assert.equal(back.error, undefined);
+  assert.deepEqual(back.ignored, []);
+  assert.deepEqual(back.value.settings, file.settings);
+  assert.deepEqual(back.value.rules, [rule]);
+  assert.equal(back.value.savedBy, '5.0.0');
+  assert.equal(back.value.savedAt, '2026-12-11T10:00:00.000Z');
+  assert.equal(S.makeSettingsFile(current, null, '5.0.0', 'x').rules, undefined, 'no rules key when rules are not included');
+  assert.equal(S.settingsFile(S.makeSettingsFile(current, null, '5.0.0', 'x')).value.rules, null);
+});
+
+test('settings file: bad values are named and left out; a file that is not one is refused', () => {
+  const r = S.settingsFile({ format: 'devforge-settings', version: 1, savedBy: '<b>', savedAt: 'never', settings: { theme: 'neon', density: 'compact', lastTab: 'css', __proto__x: 1, scanRetention: 9999 }, rules: [null, { action: 'block', match: '/x' }] });
+  assert.deepEqual(r.value.settings, { density: 'compact' });
+  assert.ok(r.ignored.some((t) => /^theme:/.test(t)));
+  assert.ok(r.ignored.some((t) => /^scanRetention:/.test(t)));
+  assert.ok(r.ignored.some((t) => /2 unknown settings left out \(lastTab, __proto__x\)/.test(t)), r.ignored.join(' | '));
+  assert.ok(r.ignored.some((t) => /^Interception rule 1:/.test(t)));
+  assert.equal(r.value.rules.length, 1);
+  assert.equal(r.value.savedBy, null);
+  assert.equal(r.value.savedAt, null);
+  assert.ok(!r.ignored.join(' ').includes('neon'), 'the bad value itself is not echoed');
+  for (const bad of [null, [], 'x', { format: 'devforge-page-snapshot', version: 1 }, { format: 'devforge-settings', version: 2, settings: {} }, { format: 'devforge-settings', version: 1 }, { format: 'devforge-settings', version: 1, settings: [] }]) {
+    assert.ok(S.settingsFile(bad).error, JSON.stringify(bad));
+  }
+  const proto = S.settingsFile(JSON.parse('{"format":"devforge-settings","version":1,"settings":{"__proto__":{"theme":"dark"}}}'));
+  assert.deepEqual(proto.value.settings, {});
+  assert.equal({}.theme, undefined);
+});
+
+test('settings file: random input never throws', () => {
+  const r0 = gen.rng(7).next;
+  const pick = (a) => a[Math.floor(r0() * a.length)];
+  const any = (d) => {
+    const k = r0();
+    if (d > 3 || k < 0.3) return pick([null, true, false, 0, -1, 1e9, NaN, '', 'dark', 'x'.repeat(50), '__proto__', 'https://a.b']);
+    if (k < 0.6) return Array.from({ length: Math.floor(r0() * 4) }, () => any(d + 1));
+    const o = {};
+    for (let i = 0; i < 4; i++) o[pick(['theme', 'density', 'shortcuts', 'siteAllowlist', 'scanRetention', 'action', 'match', 'zz', 'constructor'])] = any(d + 1);
+    return o;
+  };
+  for (let i = 0; i < 500; i++) {
+    const r = S.settingsFile({ format: 'devforge-settings', version: 1, settings: any(0), rules: any(0) });
+    assert.ok(r.error || (r.value && typeof r.value.settings === 'object' && Array.isArray(r.ignored)));
+  }
+});

@@ -224,6 +224,117 @@ function footprintProbe() {
   return rows;
 }
 
+// Back up settings: saves the settings (and, if ticked, the interception rules) to a JSON file on this
+// computer, and loads such a file back. A loaded file is checked value by value and shown before anything
+// changes; the interception rules are replaced only when that box is ticked.
+const SETTINGS_FILE_MAX = 5 * 1024 * 1024;
+async function savedRules() {
+  return DFStored.rules((await chrome.storage.local.get('netRules')).netRules).value;
+}
+function backupSection() {
+  // The rules are counted after the section is drawn, so Settings itself appears at once.
+  const withRules = h('input', { type: 'checkbox', id: 'set-backup-rules', disabled: true });
+  const ruleText = (n) => ' Include the interception rules from the Network tab (' + n + ')';
+  const ruleLabel = h('span', { id: 'set-backup-count', 'data-count': '' }, ruleText('…'));
+  const counted = (n) => {
+    ruleLabel.textContent = ruleText(n);
+    ruleLabel.dataset.count = String(n);
+    withRules.disabled = !n;
+    withRules.checked = n > 0;
+  };
+  savedRules().then((list) => counted(list.length), () => counted(0));
+  const preview = h('div', { id: 'set-import' });
+  const save = async () => {
+    const rules = withRules.checked ? await savedRules() : null;
+    const file = DFStored.makeSettingsFile(DF.state.settings, rules, chrome.runtime.getManifest().version, new Date().toISOString());
+    const name = 'devforge-settings-' + stamp() + '.json';
+    const safe = await guardText(JSON.stringify(file, null, 2) + '\n', name);
+    if (safe == null) return;
+    download(name, safe, 'application/json');
+    status('Settings saved to ' + name + (rules ? ', with ' + plural(rules.length, 'interception rule') : '') + '.', 'ok');
+  };
+  const apply = async (name, r, replaceRules) => {
+    Object.assign(DF.state.settings, r.settings);
+    applyTheme();
+    saveSettings();
+    let ruleNote = '';
+    if (replaceRules) {
+      await chrome.storage.local.set({ netRules: r.rules });
+      if (net.captureOn) {
+        await loadRules();
+        await pushRules();
+      }
+      ruleNote = ', and your interception rules were replaced by its ' + plural(r.rules.length, 'rule');
+    }
+    show('settings');
+    status('Loaded ' + plural(Object.keys(r.settings).length, 'setting') + ' from ' + name + ruleNote + '.', 'ok');
+  };
+  const read = async (file) => {
+    clear(preview);
+    if (file.size > SETTINGS_FILE_MAX) throw new Error(file.name + ' was not loaded: it is over 5 MB, too large for a settings file.');
+    let raw;
+    try {
+      raw = JSON.parse(await file.text());
+    } catch (_) {
+      throw new Error(file.name + ' was not loaded: it is not a JSON file.');
+    }
+    const r = DFStored.settingsFile(raw);
+    if (r.error) throw new Error(file.name + ' was not loaded. ' + r.error);
+    const v = r.value;
+    const count = Object.keys(v.settings).length;
+    const have = (await savedRules()).length;
+    const replace = v.rules ? h('input', { type: 'checkbox', id: 'set-import-rules' }) : null;
+    preview.append(
+      h(
+        'div',
+        { class: 'card' },
+        h('b', null, file.name),
+        h('div', { class: 'sev-info' }, plural(count, 'setting') + (v.rules ? ' and ' + plural(v.rules.length, 'interception rule') : '') + (v.savedBy ? ', saved by DevForge ' + v.savedBy : '') + (v.savedAt ? ' on ' + new Date(v.savedAt).toLocaleString() : '') + '. Nothing has changed yet.'),
+        r.ignored.length ? h('ul', { id: 'set-import-ignored' }, ...r.ignored.slice(0, 20).map((t) => h('li', null, t))) : null,
+        replace ? h('label', { class: 'sec-ack', for: 'set-import-rules' }, replace, ' Also replace my interception rules (' + have + ' now) with the ' + plural(v.rules.length, 'rule') + ' in the file') : null,
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { id: 'set-import-apply', class: 'primary', disabled: !count && !v.rules, on: { click: guard(() => apply(file.name, v, !!(replace && replace.checked))) } }, 'Apply'),
+          h('button', { id: 'set-import-cancel', on: { click: () => { clear(preview); status('Nothing was changed.', 'ok'); } } }, 'Cancel')
+        )
+      )
+    );
+  };
+  const fileIn = h('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    id: 'set-import-file',
+    hidden: true,
+    'aria-label': 'Load settings from a file',
+    on: {
+      change: async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+          await read(file);
+        } catch (err) {
+          status(err.message, 'err');
+        }
+      },
+    },
+  });
+  return section(
+    'Back up settings',
+    h('div', { class: 'sev-info' }, 'Saves your settings to a file on this computer, to bring them back later or on another computer. Owner mode, the Workspace, saved Builder sections, scan history and performance history are not in it.'),
+    h('label', { class: 'sec-ack', for: 'set-backup-rules' }, withRules, ruleLabel),
+    h(
+      'div',
+      { class: 'row' },
+      h('button', { id: 'set-backup-save', on: { click: guard(save) } }, 'Save settings to a file'),
+      h('button', { id: 'set-backup-load', on: { click: () => fileIn.click() } }, 'Load settings from a file'),
+      fileIn
+    ),
+    preview
+  );
+}
+
 registerTab('settings', 'Settings', async (v) => {
   setTimeout(async () => {
     const el = document.getElementById('perm-state');
@@ -302,6 +413,7 @@ registerTab('settings', 'Settings', async (v) => {
         ? h('ul', { id: 'stored-ignored' }, ...DF.state.stored.ignored.map((t) => h('li', null, t)))
         : h('div', { id: 'stored-ok', class: 'sev-ok' }, 'Nothing was ignored.')
     ),
+    backupSection(),
     section(
       'In-panel shortcuts',
       h(

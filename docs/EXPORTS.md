@@ -418,6 +418,37 @@ that is not a snapshot, comes from a newer version or is damaged is refused with
 snapshot already in the panel stays. A screenshot that is not a PNG picture is left out. Files over 20 MB
 are not read.
 
+## Settings file
+
+Settings → Back up settings → "Save settings to a file" saves `devforge-settings-<date and time>.json`, to
+bring the settings back later or on another computer:
+
+```json
+{
+  "format": "devforge-settings",
+  "version": 1,
+  "savedBy": "5.0.0",
+  "savedAt": "2026-12-11T10:00:00.000Z",
+  "settings": { "theme": "dark", "density": "compact", "shortcuts": { … }, "siteAllowlist": [ … ], … },
+  "rules": [ … ]
+}
+```
+
+- `settings` holds the theme, density, start tab, shortcuts, site access, scan history, capture size,
+  clean-up and redirect choices. The last open tab and whether the welcome was seen stay with each
+  install, so they are not in the file.
+- `rules` holds the Network tab's interception rules, and is there only when "Include the interception
+  rules" is ticked. Rules can carry headers and mock bodies, so the file passes through the
+  [secrets check](#secrets-check) before it is saved.
+- Owner mode, the Workspace, saved Builder sections, scan history and performance history are never in it.
+
+"Load settings from a file" checks every value with the same rules as settings kept in the browser and
+shows what the file holds before anything changes. A value that is not valid is named and your current one
+is kept. "Apply" changes the settings at once. The interception rules are replaced only when "Also replace
+my interception rules" is ticked; while capture runs, the new rules apply to the page straight away. A
+file that is not a settings file, or comes from a newer version, is refused with the reason. Files over
+5 MB are not read.
+
 ## What no export can contain
 
 Server-side code and databases, private APIs, credentials, content a page never requested, closed

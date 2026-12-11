@@ -2979,6 +2979,128 @@ async function main() {
       check('closing the background tab stops the mirror and says why', /^The background tab was closed, so the mirror stopped\./.test(msg2), msg2);
       await panel.close();
     }
+    if (run('SettingsBackup')) {
+      // Settings → Back up settings: a file that brings the settings (and, if ticked, the interception
+      // rules) back, checked value by value, shown before anything changes.
+      const { FAKE } = require('./fixtures.js');
+      const getStored = (k) => env.sw.evaluate((key) => chrome.storage.local.get(key).then((r) => r[key]), k);
+      const putStored = (d) => env.sw.evaluate((x) => chrome.storage.local.set(x), d);
+      const ruleA = { match: '/api/a', regex: false, method: '*', kinds: 'any', action: 'block' };
+      const ruleB = { match: '/api/b', regex: false, method: 'GET', kinds: 'any', action: 'delay', delay: 300 };
+      await putStored({ netRules: [ruleA, ruleB] });
+      const { panel, errors, target } = await openPanel(env, vuln);
+      await panel.waitForSelector('#tabs button');
+      await panel.evaluate(() => {
+        Object.assign(DF.state.settings, { theme: 'dark', density: 'compact', shortcuts: { 'tab-css': 'Ctrl+Alt+C' }, scanRetention: 7, lastTab: 'network' });
+        applyTheme();
+        saveSettings();
+        show('settings');
+      });
+      await panel.waitForSelector('#set-backup-save');
+      const files = fs.mkdtempSync(path.join(os.tmpdir(), 'dfb-'));
+      await panel.waitForFunction(() => /^\d+$/.test(document.querySelector('#set-backup-count').dataset.count), null, { timeout: 5000 }).catch(() => {});
+      const label = await panel.locator('label[for="set-backup-rules"]').innerText();
+      check('the rules box counts the saved interception rules and is ticked', /\(2\)/.test(label) && (await panel.isChecked('#set-backup-rules')), label);
+      const [dl] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#set-backup-save')]);
+      const saved = path.join(files, 'settings.json');
+      await dl.saveAs(saved);
+      const file = JSON.parse(fs.readFileSync(saved, 'utf8'));
+      check(
+        'the file holds the settings and both rules, not the per-install state',
+        /^devforge-settings-.*\.json$/.test(dl.suggestedFilename()) && file.format === 'devforge-settings' && file.settings.theme === 'dark' && file.settings.scanRetention === 7 && file.settings.shortcuts['tab-css'] === 'Ctrl+Alt+C' && file.rules.length === 2 && !('lastTab' in file.settings) && !('seenWelcome' in file.settings),
+        JSON.stringify(file).slice(0, 300)
+      );
+      await panel.waitForFunction(() => /^Settings saved/.test(document.querySelector('#status-text').textContent.trim()), null, { timeout: 5000 }).catch(() => {});
+      check('the status line says where it was saved', /^Settings saved to devforge-settings-.*\.json, with 2 interception rules\.$/.test((await panel.textContent('#status-text')).trim()), await panel.textContent('#status-text'));
+
+      // A rule holding a secret-shaped value goes through the secrets check like any export.
+      await putStored({ netRules: [ruleA, { match: '/api/c', action: 'headers', headers: { Authorization: 'Bearer ' + FAKE.stripe } }] });
+      await panel.evaluate(() => show('settings'));
+      await panel.waitForSelector('#set-backup-save');
+      let leaked = false;
+      const onDl = () => (leaked = true);
+      panel.on('download', onDl);
+      await panel.click('#set-backup-save');
+      const asked = await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).then(() => true, () => false);
+      await panel.click('#guard-cancel').catch(() => {});
+      await panel.waitForTimeout(500);
+      panel.off('download', onDl);
+      check('a secret in a rule stops the save and asks first; Cancel saves nothing', asked && !leaked);
+
+      // Change everything, then load the file back.
+      await putStored({ netRules: [] });
+      await panel.evaluate(() => {
+        Object.assign(DF.state.settings, { theme: 'light', density: 'comfortable', shortcuts: {}, scanRetention: 20 });
+        applyTheme();
+        saveSettings();
+        show('settings');
+      });
+      await panel.waitForSelector('#set-import-file', { state: 'attached' });
+      await panel.setInputFiles('#set-import-file', saved);
+      await panel.waitForSelector('#set-import-apply');
+      const prev = await panel.locator('#set-import').innerText();
+      check(
+        'loading shows what is in the file and changes nothing yet; the rules box starts unticked',
+        /settings and 2 interception rules, saved by DevForge 5\.0\.0/.test(prev) && /Nothing has changed yet/.test(prev) && !(await panel.isChecked('#set-import-rules')) && (await panel.evaluate(() => DF.state.settings.theme)) === 'light',
+        prev
+      );
+      await panel.click('#set-import-apply');
+      await panel.waitForFunction(() => DF.state.settings.theme === 'dark', null, { timeout: 5000 }).catch(() => {});
+      await panel.waitForTimeout(400);
+      const st = await getStored('settings');
+      check(
+        'Apply brings the settings back at once and saves them; the rules stay as they were',
+        (await panel.evaluate(() => document.documentElement.dataset.theme + '|' + document.documentElement.dataset.density + '|' + DF.state.settings.shortcuts['tab-css'])) === 'dark|compact|Ctrl+Alt+C' && st.theme === 'dark' && st.scanRetention === 7 && st.lastTab !== undefined && (await getStored('netRules')).length === 0,
+        JSON.stringify(st)
+      );
+      check('the status line counts what was loaded', /^Loaded \d+ settings from settings\.json\.$/.test((await panel.textContent('#status-text')).trim()), await panel.textContent('#status-text'));
+      // With capture running, replaced rules reach the page at once: the block rule stops its request.
+      await panel.evaluate(() => startCapture());
+      const fetchA = () => target.evaluate(() => fetch('/api/a').then(() => 'sent', () => 'blocked'));
+      const before = await fetchA();
+      await panel.waitForSelector('#set-import-file', { state: 'attached' });
+      await panel.setInputFiles('#set-import-file', saved);
+      await panel.waitForSelector('#set-import-rules');
+      await panel.check('#set-import-rules');
+      await panel.click('#set-import-apply');
+      await panel.waitForFunction(() => /interception rules were replaced by its 2 rules/.test(document.querySelector('#status-text').textContent), null, { timeout: 5000 }).catch(() => {});
+      const rulesBack = await getStored('netRules');
+      check('with the box ticked, the rules are replaced by the two in the file', Array.isArray(rulesBack) && rulesBack.length === 2 && rulesBack[1].delay === 300, JSON.stringify(rulesBack));
+      const after = await fetchA();
+      check('while capture runs, the loaded block rule takes effect in the page at once', before === 'sent' && after === 'blocked', before + ' -> ' + after);
+      await panel.evaluate(async () => { net.rules = []; await pushRules(); });
+
+      // Bad files: named, nothing applied.
+      const bad = path.join(files, 'bad.json');
+      fs.writeFileSync(bad, JSON.stringify({ format: 'devforge-settings', version: 1, settings: { theme: 'neon', density: 'compact', lastTab: 'css' } }));
+      await panel.waitForSelector('#set-import-file', { state: 'attached' });
+      await panel.setInputFiles('#set-import-file', bad);
+      await panel.waitForSelector('#set-import-ignored');
+      const notes = await panel.locator('#set-import-ignored li').allInnerTexts();
+      check('a bad value in a file is named, its own value is not shown, and Cancel changes nothing', notes.some((n) => /^theme:/.test(n)) && notes.some((n) => /unknown setting left out \(lastTab\)/.test(n)) && !notes.join(' ').includes('neon'), notes.join(' | '));
+      await panel.click('#set-import-cancel');
+      check('Cancel clears the preview and says nothing changed', (await panel.locator('#set-import .card').count()) === 0 && (await panel.textContent('#status-text')).trim() === 'Nothing was changed.' && (await panel.evaluate(() => DF.state.settings.theme)) === 'dark');
+      const notJson = path.join(files, 'notes.json');
+      fs.writeFileSync(notJson, 'hello');
+      await panel.setInputFiles('#set-import-file', notJson);
+      await panel.waitForTimeout(300);
+      const m1 = (await panel.textContent('#status-text')).trim();
+      const other = path.join(files, 'other.json');
+      fs.writeFileSync(other, JSON.stringify({ format: 'devforge-page-snapshot', version: 1 }));
+      await panel.setInputFiles('#set-import-file', other);
+      await panel.waitForTimeout(300);
+      const m2 = (await panel.textContent('#status-text')).trim();
+      check('a file that is not JSON, or not a settings file, is refused with its name', m1 === 'notes.json was not loaded: it is not a JSON file.' && m2 === 'other.json was not loaded. It is not a DevForge settings file.', m1 + ' / ' + m2);
+      check('no page errors in this panel session', errors.length === 0, errors.join(' | '));
+      await putStored({ netRules: [] });
+      await panel.evaluate(() => {
+        Object.assign(DF.state.settings, { theme: 'system', density: 'comfortable', shortcuts: {}, scanRetention: 20 });
+        applyTheme();
+        saveSettings();
+      });
+      await panel.waitForTimeout(300);
+    }
+
     if (run('SiteSnapshot')) {
       // Site tab, "Download all site code": the snapshot (index.html) opens from disk with its styles.
       // A stylesheet served from /style.php is saved with a .css ending, and the mask icons and font
