@@ -74,3 +74,37 @@ test('the source ZIP leaves out installs, builds, archives and secrets', { skip:
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
+
+test('the local "0 Info" folder stays out of git and out of the source ZIP', { skip: !hasUnzip }, () => {
+  const dir = path.join(root, '0 Info');
+  const made = !fs.existsSync(dir);
+  const probe = path.join(dir, 'package-test-probe.txt');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-pkg-'));
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(probe, 'local note\n');
+    run(out);
+    const list = names(path.join(out, `DevForge-${version}-source.zip`));
+    assert.deepEqual(list.filter((n) => n.includes('0 Info')), []);
+    // Only checkable in a git checkout; a restored backup has no .git.
+    if (fs.existsSync(path.join(root, '.git'))) {
+      const git = spawnSync('git', ['check-ignore', '-q', probe], { cwd: root });
+      assert.equal(git.status, 0, '"0 Info" is not git-ignored');
+    }
+  } finally {
+    fs.rmSync(probe, { force: true });
+    if (made) fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the extension ZIP carries the bundled font and its licence', { skip: !hasUnzip }, () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-pkg-'));
+  try {
+    run(out);
+    const list = names(path.join(out, `DevForge-${version}-extension.zip`));
+    for (const f of ['fonts/source-serif-4-latin.woff2', 'fonts/source-serif-4-latin-ext.woff2', 'fonts/OFL.txt']) assert.ok(list.includes(f), f);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});

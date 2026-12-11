@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { readZip } = require('./zipread');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
 function loadPlaywright() {
   const tries = ['playwright', process.env.PLAYWRIGHT_MODULE, '/opt/node-tools/node_modules/playwright'];
@@ -134,9 +135,9 @@ async function run({ files, site, outDir, headed, slow, chromePath, extraUrls, l
           if (facts.chars < 20) problems.push('the panel is almost empty');
           if (facts.overflowX) problems.push('it scrolls sideways');
           if (facts.badText.length) problems.push('it shows "' + facts.badText.join('", "') + '"');
-          if (facts.unnamed) problems.push(facts.unnamed + ' control(s) with no name');
+          if (facts.unnamed) problems.push(plural(facts.unnamed, 'control') + ' with no name');
           const newErrors = result.errors.console.length + result.errors.page.length - before;
-          if (newErrors) problems.push(newErrors + ' error(s) in the console');
+          if (newErrors) problems.push(plural(newErrors, 'error') + ' in the console');
           result.walk.push({ tab, theme, width, shot: 'shots/' + file, problems });
         }
       }
@@ -191,7 +192,7 @@ async function run({ files, site, outDir, headed, slow, chromePath, extraUrls, l
       await panel.evaluate(() => show('export'));
       await panel.waitForSelector('#el-zip', { timeout: 8000 });
       const zip = await download(() => panel.click('#el-zip'), 'part.zip');
-      if (zip.length < 3) throw new Error('only ' + zip.length + ' file(s) in the ZIP');
+      if (zip.length < 3) throw new Error('only ' + plural(zip.length, 'file') + ' in the ZIP');
       return zip.length + ' files, every CRC matches';
     });
     await flow('Site download makes a valid ZIP', async () => {
@@ -223,7 +224,7 @@ async function run({ files, site, outDir, headed, slow, chromePath, extraUrls, l
       await sleep(500);
       const values = await panel.evaluate(() => [...document.querySelectorAll('textarea')].map((t) => t.value));
       const bad = values.filter((v) => /^(undefined|null|NaN)$/.test(v.trim()));
-      if (bad.length) throw new Error(bad.length + ' box(es) show "' + bad[0].trim() + '"');
+      if (bad.length) throw new Error(plural(bad.length, 'box', 'boxes') + ' showing "' + bad[0].trim() + '"');
       return 'boxes are empty or filled';
     });
     await flow('The command palette opens with Ctrl+K and closes with Esc', async () => {

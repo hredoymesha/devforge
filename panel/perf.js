@@ -104,8 +104,8 @@ function navBar(nav) {
 /* ---------- history: how the same page measured on earlier checks ---------- */
 const perfKey = (url) => DFKeep.keyFor(DFPerfHist.keyFor(url));
 async function perfRecord(url, d) {
+  const store = await DFKeep.readPerf(); // first: it waits for the salt the key is made with
   const key = perfKey(url);
-  const store = await DFKeep.readPerf();
   let next = DFPerfHist.add(store, key, DFPerfHist.pointFrom(d), DF.state.settings.perfHistoryLimit);
   const pages = Object.keys(next);
   if (pages.length > 100) {
@@ -176,7 +176,7 @@ function perfHistorySection(url, points, redraw) {
     );
   }
   box.append(
-    h('details', null, h('summary', null, 'Recent readings (' + points.length + ')'), table(['When', 'LCP', 'FCP', 'TTFB', 'INP', 'CLS', 'Load'], points.slice(-10).reverse().map((p) => [new Date(p.t).toLocaleString(), fmt('lcp', p.lcp), fmt('fcp', p.fcp), fmt('ttfb', p.ttfb), fmt('inp', p.inp), fmt('cls', p.cls), p.load != null ? fmtMs(p.load) : '–']), { class: 'compact' }))
+    h('details', null, h('summary', null, 'Recent readings (' + points.length + ')'), h('div', { class: 'table-x' }, table(['When', 'LCP', 'FCP', 'TTFB', 'INP', 'CLS', 'Load'], points.slice(-10).reverse().map((p) => [new Date(p.t).toLocaleString(), fmt('lcp', p.lcp), fmt('fcp', p.fcp), fmt('ttfb', p.ttfb), fmt('inp', p.inp), fmt('cls', p.cls), p.load != null ? fmtMs(p.load) : '–']), { class: 'compact' })))
   );
   return section('History for this page', box);
 }
@@ -229,7 +229,7 @@ registerTab('perf', 'Perf', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        `${r.frames} frames in ${fmtMs(r.duration)} · median ${fmtMs(r.p50)} · p99 ${fmtMs(r.p99)} · ${r.severe} over 50 ms · ${r.loafsDuring} long animation frame(s). Dashed line = 16.7 ms budget.`
+        `${r.frames} frames in ${fmtMs(r.duration)} · median ${fmtMs(r.p50)} · p99 ${fmtMs(r.p99)} · ${r.severe} over 50 ms · ${plural(r.loafsDuring, 'long animation frame')}. Dashed line = 16.7 ms budget.`
       )
     );
   };
@@ -260,7 +260,7 @@ registerTab('perf', 'Perf', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        `Measured in this tab since load (${fmtMs(d.sinceLoad)} ago). Lab values from your machine, not field data. INP is the slowest of ${d.interactions} interaction(s).`
+        `Measured in this tab since load (${fmtMs(d.sinceLoad)} ago). Lab values from your machine, not field data. INP is the slowest of ${plural(d.interactions, 'interaction')}.`
       )
     );
     if (d.lcp)
@@ -284,7 +284,8 @@ registerTab('perf', 'Perf', async (v) => {
             d.cls.sources.map((s) => [
               fmtMs(s.t),
               s.value.toFixed(4),
-              elLink(s.el),
+              // Chrome drops the element when it left the page before DevForge started watching.
+              s.el ? elLink(s.el) : h('span', { class: 'sev-info', title: 'Chrome no longer reports which element moved. It was probably removed from the page.' }, 'not reported'),
               s.from && s.to ? mono(`y ${s.from[1]}→${s.to[1]}, h ${s.from[3]}→${s.to[3]}`) : '–',
             ]),
             { class: 'compact' }

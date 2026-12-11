@@ -18,7 +18,7 @@ function listFiles() {
   } catch (_) {
     /* not a git checkout */
   }
-  const skip = new Set(['node_modules', '.git', 'release-out']);
+  const skip = new Set(['node_modules', '.git', 'release-out', '0 Info']);
   const found = [];
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -44,11 +44,11 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'u
 if (manifest.description.length > 132) {
   problems.push(`manifest description is ${manifest.description.length} characters (limit 132)`);
 }
-// All-sites access is a required host permission on purpose (Settings → Site access
+// All-sites access is a required host permission (Settings → Site access
 // can still limit DevForge to chosen sites). What must stay out is the debugger permission: it shows
 // Chrome's \"is debugging this browser\" bar and nothing in DevForge needs it.
 if ((manifest.permissions || []).includes('debugger') || (manifest.optional_permissions || []).includes('debugger')) {
-  problems.push('manifest requests the debugger permission, which DevForge deliberately does not use');
+  problems.push('manifest requests the debugger permission, which DevForge does not use');
 }
 if (manifest.optional_host_permissions && manifest.host_permissions) {
   problems.push('manifest lists host access as both required and optional');
@@ -121,9 +121,12 @@ if (new Set(Object.values(versions)).size !== 1) problems.push('versions differ:
 // compared with the file inside the upstream npm package (acorn 8.18.0 dist/acorn.js; js-beautify
 // 1.15.3 and 1.15.4 ship the same js/lib/beautifier.min.js). To update one, replace the file with the
 // new release, check it against the package, then change the hash and the version in the README.
+// The fonts are the latin and latin-ext wght-normal files of @fontsource-variable/source-serif-4 5.3.1.
 const VENDORED = {
   'lib/acorn.js': 'fc3ed7b81e58464715d0291402892f22c3d86ea75302645a330390f85d8015c9',
   'lib/beautifier.min.js': 'b65a96529bb399195df6209af009398ded3ecc1fe09d097f6a9f0056540adf54',
+  'fonts/source-serif-4-latin.woff2': '382475f38242c52d42a3e5ff8dc69b5d73f10d0d21e4550b5fe232984688779a',
+  'fonts/source-serif-4-latin-ext.woff2': 'd10ccbbd0dc4ebae2938958dc1f622a53460fe297e9c958564742dd684309c3f',
 };
 const sha256 = (file) => require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex');
 for (const [file, want] of Object.entries(VENDORED)) {

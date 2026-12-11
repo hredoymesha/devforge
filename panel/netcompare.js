@@ -103,7 +103,7 @@ function captureCompareCard() {
       clear(sel).append(h('option', { value: 'live' }, 'Live capture (now)'), ...items.map((i) => h('option', { value: i.id, selected: pick && i.id === pick.id }, label(i))));
       if (!pick) sel.value = 'live';
     }
-    savedBox.textContent = items.length ? items.length + ' saved capture(s).' : 'No saved captures yet. Save one now, change something on the page, capture again, then compare.';
+    savedBox.textContent = items.length ? plural(items.length, 'saved capture') + '.' : 'No saved captures yet. Save one now, change something on the page, capture again, then compare.';
   };
   const resolve = async (v) => (v === 'live' ? { entries: await netSnapshotEntries(), name: 'Live capture' } : (() => { const it = items.find((i) => i.id === v); return it ? { entries: it.payload.entries, name: label(it) } : null; })());
   const compare = async () => {

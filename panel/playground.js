@@ -113,7 +113,7 @@ registerTab('play', 'Playground', async (v) => {
                 n += parts.length - 1;
                 ta.value = pg[k] = parts.join(rep.value);
               });
-              toast(n + ' replacement(s)');
+              toast(plural(n, 'replacement'));
               sched();
             },
           },

@@ -317,7 +317,7 @@ const DFOwnerSession = (() => {
       store.index = await DFOwner.seal(k, index);
       await chrome.storage.local.set({ [OWNER_SEALED_KEY]: store });
     },
-    // How many sealed records exist. Visible without the passphrase on purpose: it is only a count.
+    // How many sealed records exist. Shown without the passphrase: it is only a count.
     async sealedCount() {
       const s = await readSealed();
       return Object.keys(s.items || {}).length;
@@ -505,7 +505,7 @@ async function ownerLockedView(box) {
       h('button', { class: 'danger', on: { click: async () => {
         const ws = await DFOwnerSession.workspaceStatus();
         if (ws.sealed > 0) {
-          const typed = prompt(ws.sealed + ' encrypted Workspace item(s) will become permanently unreadable.\nTo continue, type RESET exactly:');
+          const typed = prompt(plural(ws.sealed, 'encrypted Workspace item') + ' will become permanently unreadable.\nTo continue, type RESET exactly:');
           if (typed !== 'RESET') return toast('Reset cancelled; nothing was changed');
         } else if (!confirm('Delete the owner passphrase and all sealed technical records? This cannot be undone.')) return;
         await DFOwnerSession.reset();
@@ -652,7 +652,7 @@ function ownerWorkspaceCard() {
     const backup = h('button', { id: 'owner-ws-backup' }, 'Download a plain backup first');
     enable.addEventListener('click', guard(async () => {
       msg.textContent = '';
-      if (!confirm('Encrypt ' + st.plain + ' Workspace item(s) with your owner passphrase?\n\nYou will need to unlock Owner mode to open them. If you forget the passphrase they cannot be recovered. Download a plain backup first if you are unsure.')) return;
+      if (!confirm('Encrypt ' + plural(st.plain, 'Workspace item') + ' with your owner passphrase?\n\nYou will need to unlock Owner mode to open them. If you forget the passphrase they cannot be recovered. Download a plain backup first if you are unsure.')) return;
       enable.disabled = true;
       try {
         await DFOwnerSession.workspaceSealAll((n, t) => status('Encrypting ' + n + ' of ' + t + '…'));
@@ -753,7 +753,7 @@ function ownerSessionCard() {
   const line = h('div', { class: 'sev-info', id: 'owner-verified' });
   const drawLine = () => {
     const ago = DFOwnerSession.verifiedAgoMs();
-    line.textContent = ago == null ? '' : 'Passphrase last confirmed ' + (ago < 60000 ? 'less than a minute' : Math.round(ago / 60000) + ' minute(s)') + ' ago. Sensitive actions ask again after 5 minutes.';
+    line.textContent = ago == null ? '' : 'Passphrase last confirmed ' + (ago < 60000 ? 'less than a minute' : plural(Math.round(ago / 60000), 'minute')) + ' ago. Sensitive actions ask again after 5 minutes.';
   };
   drawLine();
   const cur = h('input', { type: 'password', id: 'owner-cur', autocomplete: 'current-password', 'aria-label': 'Current passphrase' });
@@ -772,7 +772,7 @@ function ownerSessionCard() {
           nw.value,
           (n, t) => status('Re-encrypting ' + n + ' of ' + t + '…'),
           (r) => {
-            ownerChangeNotice = 'Passphrase changed. Re-sealed ' + r.technical + ' diagnostic record(s)' + (r.workspace ? ' and the encrypted Workspace' : '') + (r.origins ? ', and ' + r.origins + ' authorised site(s)' : '') + '.';
+            ownerChangeNotice = 'Passphrase changed. Re-sealed ' + plural(r.technical, 'diagnostic record') + (r.workspace ? ' and the encrypted Workspace' : '') + (r.origins ? ', and ' + plural(r.origins, 'authorised site') : '') + '.';
           }
         );
         status('');

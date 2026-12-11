@@ -34,7 +34,7 @@ test('refuses a private target before any request is made', async () => {
   assert.equal(called, false);
 });
 
-test('regression: a public URL that redirects to a private host is refused and its body is not read', async () => {
+test('a public URL that redirects to a private host is refused and its body is not read', async () => {
   let cancelled = false;
   const fetchImpl = async () => ({
     ok: true,
@@ -82,7 +82,7 @@ test('times out', async () => {
   await assert.rejects(fetchBounded('https://a.example/x', { pageUrl: page, timeoutMs: 20, fetchImpl }), /timed out/);
 });
 
-test('regression: redirects are not followed by default, so nothing is requested from the target', async () => {
+test('redirects are not followed by default, so nothing is requested from the target', async () => {
   let init;
   const fetchImpl = async (url, i) => ((init = i), { type: 'opaqueredirect', ok: false, status: 0, url: '', headers: new Headers(), body: null });
   await assert.rejects(fetchBounded('https://short.example/x', { pageUrl: page, fetchImpl }), /redirect not followed/);
@@ -97,7 +97,7 @@ test('with followRedirects the final address is still checked and the body never
   assert.equal(init.redirect, 'follow');
 });
 
-test('regression: following redirects fails closed when the network guard is missing or cannot be installed', async () => {
+test('following redirects fails closed when the network guard is missing or cannot be installed', async () => {
   let called = 0;
   const fetchImpl = async () => (called++, { ok: true, status: 200, url: 'https://public.example/x', headers: new Headers(), body: null });
   await assert.rejects(fetchBounded('https://short.example/x', { pageUrl: page, followRedirects: true, fetchImpl }), /without the network guard/);
@@ -113,7 +113,7 @@ test('the guard is installed before the request, with the page address, in both 
   assert.deepEqual(order, ['guard:' + page, 'fetch:manual']);
 });
 
-test('regression: an unknown page address fails closed instead of switching the private-address guard off', async () => {
+test('an unknown page address fails closed instead of switching the private-address guard off', async () => {
   let called = false;
   const fetchImpl = async () => ((called = true), {});
   for (const bad of ['', undefined, null]) {
@@ -123,7 +123,7 @@ test('regression: an unknown page address fails closed instead of switching the 
   assert.equal(called, false);
 });
 
-test('regression: downloads revalidate instead of trusting any cached copy (force-cache served stale exports)', async () => {
+test('downloads revalidate instead of trusting any cached copy (force-cache served stale exports)', async () => {
   let init;
   const fetchImpl = async (url, i) => ((init = i), { type: 'basic', ok: true, status: 200, url, headers: new Headers({ 'content-length': '2' }), body: { getReader: () => { let d = false; return { read: async () => (d ? { done: true } : ((d = true), { done: false, value: new Uint8Array([104, 105]) })), cancel: async () => {} }; } } });
   const r = await fetchBounded('https://public.example/a.css', { pageUrl: page, fetchImpl });

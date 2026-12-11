@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 16; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 34; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -25,6 +25,7 @@
   // helpers
   const isEl = (n) => n && dom.nodeType(n) === 1;
   const lc = (s) => (s || '').toLowerCase();
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
   const clip = (s, n = 400) =>
     s == null ? '' : String(s).length > n ? String(s).slice(0, n) + '…' : String(s);
   const safe = (fn, fallback = null) => {
@@ -52,7 +53,7 @@
       return null;
     };
     const out = {};
-    for (const name of ['tagName', 'attributes', 'children', 'parentElement', 'parentNode', 'childNodes', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling', 'firstElementChild', 'lastElementChild', 'nextElementSibling', 'previousElementSibling', 'textContent', 'classList', 'localName', 'nodeName', 'nodeType', 'shadowRoot']) {
+    for (const name of ['tagName', 'attributes', 'children', 'parentElement', 'parentNode', 'childNodes', 'firstChild', 'lastChild', 'nextSibling', 'previousSibling', 'firstElementChild', 'lastElementChild', 'nextElementSibling', 'previousElementSibling', 'textContent', 'innerText', 'classList', 'localName', 'nodeName', 'nodeType', 'shadowRoot']) {
       out[name] = (el) => {
         const d = el instanceof Element ? find(el, name) : null;
         return d && d.get ? d.get.call(el) : el[name];
@@ -416,6 +417,7 @@
     try {
       state.pickPort = chrome.runtime.connect({ name: 'df-pick' });
       state.pickPort.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
         state.pickPort = null;
         if (state.picking) stopPick();
       });
@@ -424,6 +426,11 @@
     }
     return { ok: true };
   }
+  // A page kept in the back/forward cache loses the port to the panel. Picking ends before that, so it is
+  // not still on (swallowing clicks) when the page is shown again.
+  window.addEventListener('pagehide', () => {
+    if (state.picking) stopPick();
+  });
   function stopPick() {
     state.picking = false;
     if (state.pickPort) {
@@ -792,7 +799,7 @@
       accessibility: a11yInfo(el),
       form: formInfo(el),
       inlineHandlers: prov(inlineHandlers(el), 'observed', {
-        note: 'Only on* attributes are observable. Listeners added with addEventListener are not enumerable from an extension content script.',
+        note: 'Only handlers written as on… attributes are listed. An extension cannot see listeners added with addEventListener.',
       }),
       framework: prov(detectFramework(el), 'inferred'),
       assets: assetsOf(el),
@@ -1228,9 +1235,7 @@
       keyframes: keyframesFor(cs.animationName),
       confidence: blocked.length
         ? prov('partial', 'observed', {
-            note:
-              blocked.length +
-              ' stylesheet(s) were unreadable, so some matching rules may be missing.',
+            note: plural(blocked.length, 'stylesheet') + ' could not be read, so some matching rules may be missing.',
           })
         : prov('complete for readable stylesheets', 'observed'),
       pseudoStates: prov(
@@ -1481,7 +1486,7 @@
           if (dep < 0) throw new Error('Invalid CSS: unmatched }');
         }
       }
-      if (dep !== 0) throw new Error('Invalid CSS: ' + dep + ' unclosed { block(s)');
+      if (dep !== 0) throw new Error('Invalid CSS: ' + plural(dep, 'unclosed { block'));
       if (qq || com) throw new Error('Invalid CSS: unterminated ' + (com ? 'comment' : 'string'));
       if (txt.trim()) {
         const probe = new CSSStyleSheet();
@@ -1660,14 +1665,40 @@
     });
     return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
   }
+  // Computed colours keep the author's colour space, so a Tailwind 4 page reports oklch() and oklab().
+  // Painting the colour on a detached 1x1 canvas lets Chrome do the conversion to sRGB for any syntax.
+  const colourCache = new Map();
+  let colourCtx = null;
   function parseRGBA(s) {
-    const m = (s || '').match(/rgba?\(([^)]+)\)/);
-    if (!m) return null;
-    const p = m[1]
-      .split(/[ ,/]+/)
-      .filter(Boolean)
-      .map(parseFloat);
-    return { r: p[0], g: p[1], b: p[2], a: p[3] == null || isNaN(p[3]) ? 1 : p[3] };
+    const m = (s || '').match(/^rgba?\(([^)]+)\)$/);
+    if (m) {
+      const p = m[1]
+        .split(/[ ,/]+/)
+        .filter(Boolean)
+        .map(parseFloat);
+      return { r: p[0], g: p[1], b: p[2], a: p[3] == null || isNaN(p[3]) ? 1 : p[3] };
+    }
+    if (!s || s.length > 200) return null;
+    if (colourCache.has(s)) return colourCache.get(s);
+    let out = null;
+    try {
+      colourCtx = colourCtx || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      colourCtx.clearRect(0, 0, 1, 1);
+      colourCtx.fillStyle = '#010203';
+      colourCtx.fillStyle = s;
+      // An unparsable value leaves the sentinel in place.
+      if (colourCtx.fillStyle !== '#010203' || /^#010203$/i.test(s)) {
+        colourCtx.fillRect(0, 0, 1, 1);
+        const d = colourCtx.getImageData(0, 0, 1, 1).data;
+        const a = d[3] / 255;
+        // getImageData returns un-premultiplied values, so a fully transparent pixel has no colour.
+        out = a === 0 ? { r: 0, g: 0, b: 0, a: 0 } : { r: d[0], g: d[1], b: d[2], a };
+      }
+    } catch (_) {
+      out = null;
+    }
+    colourCache.set(s, out);
+    return out;
   }
   function effectiveBg(el) {
     let c = el;
@@ -1697,6 +1728,10 @@
   function contrastOf(el) {
     const cs = getComputedStyle(el);
     const fg = parseRGBA(cs.color);
+    // Gradient text: the glyphs are cut out of a background image, and the text colour is see-through.
+    const fill = parseRGBA(cs.webkitTextFillColor || cs.color);
+    if ((fill && fill.a === 0) || (fg && fg.a === 0) || /\btext\b/.test(cs.backgroundClip || cs.webkitBackgroundClip || ''))
+      return { unknown: true, reason: 'see-through text' };
     const bg = effectiveBg(el);
     if (!fg || bg.unknown) return { unknown: true, reason: bg.reason || 'unparsable color' };
     const fgc =
@@ -1729,6 +1764,7 @@
     const seen = new Set();
     let scanned = 0,
       unknown = 0;
+    const unknownWhy = {};
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n && scanned < 4000; n = walker.nextNode()) {
       if (!n.nodeValue.trim()) continue;
@@ -1742,6 +1778,7 @@
       const c = contrastOf(el);
       if (c.unknown) {
         unknown++;
+        unknownWhy[c.reason] = (unknownWhy[c.reason] || 0) + 1;
         continue;
       }
       const key = c.fg + '|' + c.bg + '|' + (c.large ? 'L' : 'N');
@@ -1766,6 +1803,7 @@
     return {
       scanned,
       unknown,
+      unknownWhy,
       scope: h ? kit.label(root) : 'page',
       pairs: [...pairs.values()].sort((a, b) => a.ratio - b.ratio).slice(0, 300),
       provenance: 'observed (computed colours of visible text)',
@@ -2013,7 +2051,7 @@
     const tips = [];
     if (domCount > 1500)
       tips.push(
-        `DOM has ${domCount} elements; Lighthouse warns above ~1500. Consider virtualizing long lists.`
+        `The page has ${domCount} elements; Lighthouse warns above about 1,500. A long list could draw only the rows on screen.`
       );
     if (maxDepth > 32) tips.push(`DOM depth is ${maxDepth}; deep trees slow style/layout.`);
     big.forEach((b) => tips.push(`Large resource (${b.kb} KB): ${b.url}`));
@@ -2021,15 +2059,15 @@
     const noDim = imgs.filter(
       (i) => !dom.getAttribute(i, 'width') && !dom.getAttribute(i, 'height') && !i.style.aspectRatio
     ).length;
-    if (noDim) tips.push(`${noDim} image(s) lack width/height, which can cause layout shift.`);
+    if (noDim) tips.push(`${plural(noDim, 'image')} without width/height, which can cause layout shift.`);
     const lazyMiss = imgs.filter(
       (i) => dom.getBoundingClientRect(i).top > innerHeight * 2 && i.loading !== 'lazy'
     ).length;
-    if (lazyMiss) tips.push(`${lazyMiss} below-the-fold image(s) are not loading="lazy".`);
+    if (lazyMiss) tips.push(`${plural(lazyMiss, 'below-the-fold image')} without loading="lazy".`);
     const blocking = [
       ...document.querySelectorAll('head script[src]:not([async]):not([defer]):not([type=module])'),
     ].length;
-    if (blocking) tips.push(`${blocking} render-blocking script(s) in <head>; add defer or async.`);
+    if (blocking) tips.push(`${plural(blocking, 'render-blocking script')} in <head>; add defer or async.`);
     const paints = {};
     performance.getEntriesByType('paint').forEach((p) => {
       paints[p.name] = Math.round(p.startTime);
@@ -2053,10 +2091,10 @@
       tips,
       longTasks: prov(
         window.__dfLongTasks ||
-          'not observed (start observing from the Performance tab, then interact with the page)',
+          'not measured yet: press Start observing long tasks below, use the page, then run Performance again',
         window.__dfLongTasks ? 'observed' : 'unavailable'
       ),
-      note: 'Cross-origin resources without Timing-Allow-Origin report transferSize 0, so sizes can be understated.',
+      note: 'Files from other sites report a size of 0 unless they send Timing-Allow-Origin, so the totals can be too low.',
     };
   }
   function observeLongTasks() {
@@ -2122,7 +2160,7 @@
       add(
         'info',
         'inline-handlers',
-        inl + ' inline event handler attribute(s)',
+        plural(inl, 'inline event handler attribute'),
         'Prevents a strict CSP without unsafe-inline.'
       );
     document.querySelectorAll('form').forEach((f) => {
@@ -2594,7 +2632,7 @@
         html: prov(100, 'observed', { basis: 'serialized from the live DOM' }),
         css: prov(blocked.length ? 'partial' : 'complete', 'observed', {
           basis: blocked.length
-            ? blocked.length + ' unreadable stylesheet(s)'
+            ? plural(blocked.length, 'unreadable stylesheet')
             : 'all stylesheets readable',
         }),
         javascript: prov('inferred', 'inferred', {
@@ -2728,8 +2766,8 @@
   // Recreation (clean computed-style based)
   let defaultsFrame = null;
   const defaultCache = new Map();
-  function defaultsFor(tag, ns) {
-    const key = ns + ':' + tag;
+  function defaultsFor(tag, ns, link) {
+    const key = ns + ':' + tag + (link ? ':link' : '');
     if (defaultCache.has(key)) return defaultCache.get(key);
     // The page can remove the helper frame; build a fresh one (and drop cached values from the old).
     if (defaultsFrame && (!defaultsFrame.isConnected || !defaultsFrame.contentDocument)) {
@@ -2750,6 +2788,8 @@
     const d = defaultsFrame.contentDocument;
     const e =
       ns === 'svg' ? d.createElementNS('http://www.w3.org/2000/svg', tag) : d.createElement(tag);
+    // Only an <a> with an href gets the browser's link colour and underline.
+    if (link) dom.setAttribute(e, 'href', '#');
     d.body.appendChild(e);
     const cs = defaultsFrame.contentWindow.getComputedStyle(e);
     const o = {};
@@ -2892,14 +2932,17 @@
       nodes.push(el);
       const ns = el instanceof SVGElement ? 'svg' : 'html';
       const cs = getComputedStyle(el);
-      const def = defaultsFor(tag, ns);
+      const def = defaultsFor(tag, ns, tag === 'a' && dom.hasAttribute(el, 'href'));
+      const plain = defaultsFor('div', 'html');
       const declared = {};
       for (let i = 0; i < cs.length; i++) {
         const p = cs[i];
         if (SKIP_PROPS.test(p) && !SIZE_KEEP.has(p)) continue;
         const v = cs.getPropertyValue(p);
         if (def[p] === v) continue;
-        if (INHERITED.has(p) && parentComputed && parentComputed[p] === v) continue;
+        // Inheritance only carries a value the browser does not set for this tag itself (a link's
+        // colour, a button's font). Where it does, the value has to be written out.
+        if (INHERITED.has(p) && parentComputed && parentComputed[p] === v && def[p] === plain[p]) continue;
         if (p === 'width' || p === 'height') continue; // sizes come from content/flow; dimension check done in compare
         declared[p] = v;
       }
@@ -2907,6 +2950,12 @@
       an.drop.forEach((k) => delete declared[k]);
       Object.assign(declared, an.finalVals);
       an.anims.forEach((n) => keyframeNames.add(n));
+      // A width equal to the default is skipped above, but with no style the default width counts as 0.
+      // Once the style is copied the width falls back to medium (3px), so carry the real width with it.
+      for (const side of ['border-top', 'border-right', 'border-bottom', 'border-left', 'outline']) {
+        const st = declared[side + '-style'];
+        if (st && st !== 'none' && declared[side + '-width'] == null) declared[side + '-width'] = cs.getPropertyValue(side + '-width');
+      }
       if (opts.pin === 'all' && ns === 'html' && cs.display !== 'inline' && cs.display !== 'none') {
         const rr = dom.getBoundingClientRect(el);
         declared.width = Math.round(rr.width * 100) / 100 + 'px';
@@ -3177,7 +3226,7 @@
             10
         ) / 10;
       result.basis =
-        'Layout similarity: share of elements with matching tag order, position (±2px), size (±2px) and 12 key computed styles. It is not a pixel diff.';
+        'The share of elements with matching tag order, position (±2px), size (±2px) and 12 key computed styles. It is not a pixel diff.';
       return result;
     } finally {
       dom.remove(f);
@@ -3185,11 +3234,22 @@
   }
 
   // Data extraction
+  // innerText keeps the line breaks between block children ("Get it on" / "Google Play"), which
+  // textContent runs together. Icon and image links have no text, so fall back to what a screen
+  // reader would announce.
+  function linkText(a) {
+    const text = (dom.innerText(a) || dom.textContent(a) || '').trim().replace(/\s+/g, ' ');
+    if (text) return text;
+    const img = dom.querySelector(a, 'img[alt]');
+    const ids = (dom.getAttribute(a, 'aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    const labelled = ids.map((id) => document.getElementById(id)).filter(Boolean).map((el) => dom.textContent(el)).join(' ');
+    return (dom.getAttribute(a, 'aria-label') || labelled || dom.getAttribute(a, 'title') || (img && dom.getAttribute(img, 'alt')) || '').trim().replace(/\s+/g, ' ');
+  }
   function extractData(kind, h) {
     const root = h ? target(h) : document;
     if (kind === 'links')
       return [...dom.querySelectorAll(root, 'a[href]')].slice(0, 5000).map((a) => ({
-        text: clip(dom.textContent(a).trim().replace(/\s+/g, ' '), 120),
+        text: clip(linkText(a), 120),
         href: absUrl(dom.getAttribute(a, 'href')),
         rel: a.rel || '',
       }));
@@ -3251,15 +3311,21 @@
     // find parent with >=3 children sharing tag+class signature; extract text/links/images per child
     const best = { score: 0, parent: null, sig: null };
     const scope = root.querySelectorAll ? root : document;
+    // <head> is full of same-tag siblings (meta, link) that nobody wants as rows.
+    const NOT_CONTENT = /^(head|meta|link|script|style|template|noscript|title|base)$/;
+    const hasContent = (c) => !!(dom.textContent(c) || '').trim() || !!dom.querySelector(c, 'img,a[href],svg,video,picture');
     const els = [...dom.querySelectorAll(scope, '*')].slice(0, 6000);
     for (const p of els) {
-      if (dom.children(p).length < 3) continue;
+      if (dom.children(p).length < 3 || NOT_CONTENT.test(lc(dom.tagName(p))) || dom.closest(p, 'head')) continue;
       const groups = {};
       for (const c of dom.children(p)) {
-        const sig = lc(dom.tagName(c)) + '.' + [...dom.classList(c)].sort().join('.');
+        const tag = lc(dom.tagName(c));
+        if (NOT_CONTENT.test(tag)) continue;
+        const sig = tag + '.' + [...dom.classList(c)].sort().join('.');
         (groups[sig] = groups[sig] || []).push(c);
       }
       for (const [sig, list] of Object.entries(groups)) {
+        if (!hasContent(list[0])) continue;
         const score = list.length * Math.min(5, 1 + (dom.textContent(list[0]).length > 20));
         if (list.length >= 3 && score > best.score) {
           best.score = score;
@@ -3386,7 +3452,7 @@
       edges: edges.slice(0, 3000),
       truncated: nodes.length > 1500,
       provenance:
-        'observed (DOM, readable CSS, Performance entries). JS-to-resource relations are not included because they are not observable statically.',
+        'read from the DOM, the readable CSS and the Performance entries. Which script loaded which file is not shown, because that cannot be read without running the code.',
     };
   }
 
@@ -3828,15 +3894,28 @@
       metaGenerator: (document.querySelector('meta[name=generator]') || {}).content || null,
     };
   }
-  async function fetchInPage(url, maxBytes) {
+  async function fetchInPage(url, maxBytes, timeoutMs) {
     // The limit is mandatory and enforced while reading, not only from Content-Length (a chunked
     // response has none).
     const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.min(maxBytes, 50 * 1024 * 1024) : 0;
     if (!limit) throw new Error('A size limit is required.');
     const u = new URL(url, document.baseURI);
     if (!/^https?:$/.test(u.protocol) || u.origin !== location.origin) throw new Error('not same-origin');
+    // An optional time limit covers the whole request, reading the body included.
+    const ctl = new AbortController();
+    const timer = Number.isFinite(timeoutMs) && timeoutMs > 0 ? setTimeout(() => ctl.abort(), timeoutMs) : 0;
+    try {
+      return await readSameOrigin(u, limit, ctl.signal);
+    } catch (e) {
+      if (ctl.signal.aborted) throw new Error('timed out after ' + Math.round(timeoutMs / 1000) + ' s');
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function readSameOrigin(u, limit, signal) {
     // no-cache: revalidate, so a changed file is not exported from a stale copy.
-    const r = await fetch(u.href, { credentials: 'same-origin', cache: 'no-cache' });
+    const r = await fetch(u.href, { credentials: 'same-origin', cache: 'no-cache', signal });
     if (new URL(r.url).origin !== location.origin) {
       if (r.body) r.body.cancel().catch(() => {});
       throw new Error('redirected to another origin');
@@ -3869,6 +3948,7 @@
       status: r.status,
       ok: r.ok,
       type: r.headers.get('content-type') || '',
+      url: r.url,
       b64: btoa(bin),
       bytes: buf.length,
     };
@@ -3975,6 +4055,8 @@
     dom,
     parentOf,
     allSheets,
+    // Stylesheets DevForge adds to the page, left out of anything that reads the page's CSS.
+    ownSheets: new WeakSet(),
     MAX_NODES,
     label: (el) =>
       isEl(el)
@@ -4055,6 +4137,8 @@
     },
     clearHighlight: () => {
       if (state.hoverBox) state.hoverBox.box.style.display = 'none';
+      // Forget the element too, or the next scroll or resize draws the box again (into a picture).
+      state.boxed = null;
       return { ok: true };
     },
     selectedHandle: () =>

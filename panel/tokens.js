@@ -24,7 +24,7 @@ function renderTokens(box) {
     h(
       'div',
       { class: 'sev-info' },
-      `${raw.scanned} visible elements scanned (${raw.scope}). Values used fewer than ${tokS.minCount} time(s) are left out of the token set.`
+      `${raw.scanned} visible elements scanned (${raw.scope}). Values used fewer than ${plural(tokS.minCount, 'time')} are left out of the token set.`
     ),
     section(
       `Colors (${t.colors.length})`,
@@ -49,7 +49,7 @@ function renderTokens(box) {
                 },
                 h('i', { style: { background: c.value } }),
                 h('span', { class: 'mono' }, c.name),
-                h('span', { class: 'mono sev-info' }, c.value)
+                h('span', { class: 'mono sev-info' }, DFTokens.displayValue(c.value))
               );
             })
           )
@@ -128,8 +128,8 @@ function renderTokens(box) {
         t.radii.map((r) =>
           h(
             'span',
-            { class: 'radius-demo', style: { borderRadius: r.value }, title: r.count + '×' },
-            r.value
+            { class: 'radius-demo', style: { borderRadius: r.value }, title: r.value + ' · used ' + r.count + '×' },
+            DFTokens.displayValue(r.value)
           )
         )
       ),
@@ -297,7 +297,7 @@ function pageContrastScan() {
     const failing = d.pairs.filter((p) => (p.exact == null ? p.ratio : p.exact) < need(p));
     const passing = d.pairs.length - failing.length;
     out.append(
-      h('div', { class: 'card ' + (failing.length ? 'sev-warn' : ''), role: 'status' }, h('b', null, failing.length ? failing.length + ' of ' + d.pairs.length + ' colour pairs fall short of ' + tokContrast.level : 'All ' + d.pairs.length + ' colour pairs meet ' + tokContrast.level), h('div', { class: 'sev-info' }, d.scanned + ' text elements read (' + d.scope + '), ' + passing + ' pass. ' + (d.unknown ? d.unknown + ' sit on images or gradients and cannot be measured automatically. ' : '') + 'Large text is 24px, or 18.66px bold, and needs less.'))
+      h('div', { class: 'card ' + (failing.length ? 'sev-warn' : ''), role: 'status' }, h('b', null, failing.length ? failing.length + ' of ' + d.pairs.length + ' colour pairs fall short of ' + tokContrast.level : 'All ' + d.pairs.length + ' colour pairs meet ' + tokContrast.level), h('div', { class: 'sev-info' }, d.scanned + ' text elements read (' + d.scope + '), ' + passing + ' pass. ' + unmeasured(d) + 'Large text is 24px, or 18.66px bold, and needs less.'))
     );
     if (failing.length)
       out.append(
@@ -331,9 +331,25 @@ function pageContrastScan() {
   );
 }
 
+// Text that cannot be measured, split by reason. Older page agents only send the total.
+function unmeasured(d) {
+  if (!d.unknown) return '';
+  const why = d.unknownWhy || {};
+  const parts = [];
+  if (why['background image/gradient']) parts.push(why['background image/gradient'] + ' sit on images or gradients');
+  if (why['see-through text']) parts.push(why['see-through text'] + ' use see-through or gradient-filled text');
+  const known = (why['background image/gradient'] || 0) + (why['see-through text'] || 0);
+  if (d.unknown - known > 0) parts.push(d.unknown - known + (parts.length ? ' have a colour DevForge cannot read' : ' sit on images or gradients'));
+  return parts.join(', ') + '. These cannot be measured automatically. ';
+}
+
 // Ratios between the page's most used opaque colours, for choosing safe text/background pairs.
 function paletteMatrix(colors) {
-  const cols = colors.filter((c) => /^#[0-9a-f]{6}$/i.test(c.value)).slice(0, 8);
+  const cols = colors
+    .map((c) => ({ c, p: DFContrast.parse(c.value) }))
+    .filter((x) => x.p && x.p.a >= 1)
+    .map((x) => ({ ...x.c, value: DFContrast.hex(x.p) }))
+    .slice(0, 8);
   if (cols.length < 2) return h('div', { class: 'sev-info' }, 'Needs at least two opaque colours.');
   const cell = (a, b) => {
     if (a === b) return h('td', { class: 'tok-cell' }, '–');

@@ -58,14 +58,14 @@ part is scrolled into view and the tab must stay visible for a moment).
 The buttons beside the ZIP download one file each: Outer HTML, Inner HTML, CSS, JavaScript (handlers,
 inline scripts and script-file fragments joined), Documentation (the README) and Metadata.
 
-**How script code is matched to the part.** Script text is parsed, and a statement is included when a
+How script code is matched to the part: script text is parsed, and a statement is included when a
 string in it contains the part's `#id`, a `.class`, or a `[data-attribute]`, or when it declares a
 function that the part's inline handlers call. A whole function is returned when it is short enough.
 This is name matching, not execution tracing, so treat it as a starting point and check it before
 you reuse it. Listeners added with `addEventListener` cannot be listed by an extension; they appear
 only when the script that adds them is found.
 
-**Selecting the whole page.** If the selection covers (nearly) the whole page, the export becomes a
+If the selection covers (nearly) the whole page, the export becomes a
 page export: rendered HTML, every inline and external script, every stylesheet, source maps, the web
 app manifest and service worker scripts, a `_manifest.json` that lists what could not be read and why,
 and a README for the page.
@@ -83,14 +83,14 @@ and a README for the page.
 | Copy selector / XPath / JS path | `data/selectors.txt` | |
 | Capture node screenshot | `preview.png` | |
 | Sources panel, source maps | `js/*` fragments; the Site export recovers source-map sources | Fragments are found by name matching. |
-| Event listeners panel | not available | Listeners added with `addEventListener` can be read only through the debugger, which DevForge deliberately does not request. |
+| Event listeners panel | not available | Listeners added with `addEventListener` can be read only through the debugger, which DevForge does not request. |
 | Coverage, request initiators | not available | Same reason. Network capture covers fetch/XHR made by scripts. |
 
-**Three widths.** Tick **capture 3 widths** before you export. DevForge resizes this browser window to
+To get three widths, tick **capture 3 widths** before you export. DevForge resizes this browser window to
 360, 768 and 1280 pixels, takes a picture of the part at each one, and puts the window back to its
-old size, even when a picture fails. Each picture is in `preview-responsive/`. The window only
-resizes when it is in the normal state. A maximised or full-screen window is skipped, and the README
-says so. The resize is short, but the window does change for a few seconds.
+old size, even when a picture fails. Each picture is in `preview-responsive/`. A maximised window is
+made normal for the pictures and maximised again afterwards. A full-screen or minimised window is
+skipped, and the README says so. The resize is short, but the window does change for a few seconds.
 
 `data/media-rules.json` lists the media queries in the part's stylesheet. It says which breakpoints
 each query uses and whether it applies at each of the three widths. Only `min-width` and `max-width`
@@ -125,12 +125,12 @@ Markdown or JSON. Nothing is uploaded; both ZIPs are read in the panel.
 
 How each kind of file is compared:
 
-- **HTML** ignores whitespace, comments and the ids DevForge writes (`df-…`, `__df_…`). It reports
+- HTML ignores whitespace, comments and the ids DevForge writes (`df-…`, `__df_…`). It reports
   the elements and the text that were added or removed.
-- **CSS** is compared rule by rule, by selector. A rule with the same selector and a different body
+- CSS is compared rule by rule, by selector. A rule with the same selector and a different body
   is reported as changed. A media block is one rule.
-- **JSON** ignores the fields that hold a time (`created`, `generatedAt` and similar).
-- **Everything else** is compared by its SHA-256.
+- JSON ignores the fields that hold a time (`created`, `generatedAt` and similar).
+- Everything else is compared by its SHA-256.
 - `README.md`, `_manifest.json`, `_devforge/report.json` and `RECREATION-REPORT.md` are left out,
   because they hold the time of the export. The report says which files were left out.
 
@@ -157,9 +157,53 @@ _captured-api/               responses seen while Network capture was on, secret
 _devforge/report.json        every file: saved, failed or skipped, and why
 ```
 
+A file is saved with the ending its type calls for (a stylesheet from `/w/load.php?…` becomes
+`load.php~….css`), and small SVG images (up to 64 KB) and fonts (up to 512 KB) that a stylesheet or a
+`<style>` names are written into it as `data:` addresses, so `index.html` opened from disk keeps its styles
+and icons. An address a stylesheet names without a known file ending counts as an image.
+
 Limits: at most 1,500 files, 150 MB in total, 25 MB per file. Private and loopback addresses that the
 page is not on are never fetched. API addresses are not requested again; responses captured in the
 Network tab are included instead.
+
+## Site → Mirror this site
+
+Copies pages of the site in the open tab into one ZIP. Tick "I own this site, or I have permission to copy
+it." first; the button stays off until then. The ZIP contains:
+
+```text
+index.html                   the list of copied pages, each linking to its copy
+README.md                    what was copied, how, and what was left out
+site/<host>/…                the pages and the files they use, laid out like their addresses
+_devforge/report.json        every page and file: saved, failed or skipped, and why
+```
+
+- It starts at the page in the tab and follows links to pages with the same scheme, host and port. Links
+  to files (PDFs, images, archives) are not followed as pages. A page address without an ending is saved
+  with `.html` (`/about` becomes `about.html`, `/docs/` becomes `docs/index.html`).
+- A file whose ending does not match the type the server gave gets the right ending, because a browser
+  opening the copy from disk goes by the ending: a stylesheet from `/w/load.php?…` is saved as
+  `load.php~….css`.
+- Small SVG images (up to 64 KB) and fonts (up to 512 KB) that a stylesheet or a `<style>` names are also written into
+  the stylesheet as `data:` addresses. Chrome refuses a mask image or a web font from another file when
+  a page is opened from disk, so icons drawn as masks and web fonts would otherwise be missing.
+- robots.txt is read first. Pages it keeps out are not requested. The pause between two page requests is
+  one second, or the site's `Crawl-delay` when that is longer (at most ten seconds).
+- Pages are copied as the server sends them. Links between copied pages, and to copied styles, scripts,
+  images and fonts, point at the copies; other links get their full live address. A script that was not
+  copied keeps the address it had.
+- "Let each page's scripts run first" is for sites that build their pages in the browser, where the
+  server sends little more than an empty shell. Each page is then also opened in a background tab next to
+  yours. Once its content has stopped changing (at most 8 seconds), the page is copied as it looks, with
+  its scripts taken out, so the copy does not change or call the site when opened. Each page is requested
+  twice this way: once for the server checks and once by the tab. If a page cannot be loaded in the tab,
+  or it moves to another site, it is copied as the server sent it and the report says why. The
+  background tab is closed at the end; closing it yourself stops the mirror.
+- Limits: 50 pages (20 unless you change it), 5 MB per page, 25 MB per file, 1,500 files, 150 MB and 15
+  minutes in all. Cancel, or a limit, stops it and saves what it has, marked as partial in the README.
+- Requests go through the open tab, so a site you are logged in to gives the pages as you see them. If
+  the tab moves to another site, the mirror stops.
+- Files from other sites (a CDN, for example) are not copied; the pages keep their live addresses.
 
 ## Bundle analysis
 
@@ -212,21 +256,21 @@ observers then record what arrives: one for script, stylesheet, image and media 
 the page, and one for the browser's resource timing, which keeps entries after the timing buffer is
 full.
 
-- **Part export.** Tick **include resources that load after the page**. The files go in
+- Part export: tick **include resources that load after the page**. The files go in
   `loaded-later/` (`js/`, `css/`, `images/`, `other/`), and `data/loaded-later.json` lists each
   resource with its status.
-- **Site ZIP.** The same resources join the download queue, under `site/`, with their own entries
+- Site ZIP: the same resources join the download queue, under `site/`, with their own entries
   in the report.
 
 What is not done, and why:
 
-- **API and XHR calls** are listed, not sent again. Sending a request again can change data on the
+- API and XHR calls are listed, not sent again. Sending a request again can change data on the
   server, so the Site download has always left these out. Network capture keeps their responses.
-- **Resources loaded before watching started** are listed only if the browser still has their
+- Resources loaded before watching started are listed only if the browser still has their
   timing. Nothing before that point is recorded, and the file says so.
-- **Frames, shadow roots and elements that are added and removed again** are not watched.
-- **Private addresses** that the page is not on are skipped, as in every other download.
-- **Limits:** 300 entries, 60 files, 8 MB per file.
+- Frames, shadow roots and elements that are added and removed again are not watched.
+- Private addresses that the page is not on are skipped, as in every other download.
+- Limits: 300 entries, 60 files, 8 MB per file.
 
 ## Secrets check
 
@@ -237,11 +281,11 @@ Google API keys, private keys, JSON Web Tokens, and assignments such as `apiKey:
 read. If anything matches, a dialog lists each match as kind, file and line (the value is never shown)
 and asks what to do:
 
-- **Mask them** replaces each value with `[REDACTED:kind]`. A private key is replaced from its first
+- "Mask them" replaces each value with `[REDACTED:kind]`. A private key is replaced from its first
   line to its last. The rest of the file is unchanged.
-- **Keep, with a warning** exports the files as they are.
-- **Leave those files out** drops every file that has a match (ZIPs only).
-- **Cancel** saves nothing.
+- "Keep, with a warning" exports the files as they are.
+- "Leave those files out" drops every file that has a match (ZIPs only).
+- "Cancel" saves nothing.
 
 Unless you cancel, the ZIP also contains `_devforge-secrets.md`, which lists the same kind, file and
 line. It is a check on shape only. It can flag a public key or an example, and it cannot find a secret
@@ -252,16 +296,16 @@ that looks like ordinary text. Review the files yourself before you share them.
 The Storage tab lists the databases, caches and service workers of the page. Each one has a
 **Browse** button.
 
-- **IndexedDB.** A store shows up to 200 records at a time. A record can be edited when its key is
+- IndexedDB: a store shows up to 200 records at a time. A record can be edited when its key is
   kept outside the value. The editor takes JSON. Dates written as `{"$date": "…"}` are saved as dates.
   Other marked values (binary data, blobs, maps) are written as they are shown, so they change. A
   store whose key is inside the value cannot be edited or deleted here. **Export this store** writes
   up to 10,000 records or 20 MB as JSON. The file says whether it is complete.
-- **Cache Storage.** Lists up to 500 entries with their status, type and size. **Export cache (ZIP)**
+- Cache Storage: lists up to 500 entries with their status, type and size. **Export cache (ZIP)**
   saves each body under `cache/` with a `manifest.json`. It stops at 50 MB of bodies, and bodies
   over 8 MB are listed but not saved. An opaque response has no body the browser lets scripts read.
   The export goes through the secrets check.
-- **Service workers.** **Unregister** stops the worker for its scope. The page can register it again
+- Service workers: **Unregister** stops the worker for its scope. The page can register it again
   on its next visit.
 
 Every delete asks first. Deleted data cannot be recovered from DevForge. Export first if you need a
@@ -287,6 +331,92 @@ file, type the passphrase and save the ZIP. A wrong passphrase gives one message
 Not included: sealing with the Owner key. The decrypt page cannot open the Owner vault, so a file
 sealed that way could not be opened without DevForge's Owner mode. Only the passphrase method is
 available for exports.
+
+## Builder sections
+
+Builder → "Download ZIP" saves the sections Builder added to the open page, top first and as they are
+now: edited text, style panel values and extra CSS included. Hidden sections and ones that are off the
+page are left out, and the README says how many. The ZIP holds:
+
+- `index.html` and `styles.css`: the sections as a plain page.
+- `react/`: one component per section, with its CSS file.
+- `vue/`: one single-file component per section.
+- `web-components/`: one custom element per section, with its CSS inside its shadow root.
+
+Each section gets its own class (`dfb-s1`, `dfb-s2`, ...), so two copies of one section keep their own
+colours. A section made with Tailwind classes has no CSS of its own and no web component. "Copy CSS
+patch" copies `styles.css`. Both pass through the [secrets check](#secrets-check) first.
+
+"Before and after" scrolls the page to the first section and takes two pictures of what the window
+shows: without the sections, then with them. "Download pictures" saves a ZIP with `before.png`,
+`after.png` and `before-and-after.png` (the two side by side). Taking the pictures is not a change in
+Undo; the sections are out of view for about a second.
+
+## Automate test files
+
+"Playwright test" saves `devforge-workflow.spec.js` and "Cypress test" saves `devforge-workflow.cy.js`.
+Each opens the page the workflow was made on and runs its steps in order: click, type (a select box gets
+the option), read text or an attribute, wait for an element, wait, and go to an address. When a step has
+fallback selectors, the first one that matches is used, as in the runner. Selectors that start with `/`
+are XPath. What a step reads is printed at the end of the run.
+
+Selectors, typed text and addresses are written as string literals only. The start address and the
+addresses of steps lose any token, key or password in them. Both files pass through the
+[secrets check](#secrets-check), so a key typed in a step is caught before the file is saved.
+
+A step marked "continue on error" logs its failure in Playwright and goes on. Cypress cannot catch a
+failed command, so there the step only runs when its element is on the page. Cypress needs `cy.origin()`
+for steps on another site; the file says so next to such a step.
+
+## Unused CSS list
+
+Audit → "Unused CSS" → "Download the list" saves `unused-css-<site>-<date and time>.txt`: the selectors
+of the style rules that matched nothing when the check ran, grouped by stylesheet, at most 300 per
+stylesheet. It is a guess. A rule can be for another page, a state the page was not in, or content that
+loads later. It passes through the [secrets check](#secrets-check).
+
+## Page Compare report
+
+Compare → "Save Markdown" saves `page-compare-<site>-<date and time>.md` and "Save JSON" saves the same
+result as `.json`. Both list what differs between snapshot A and snapshot B:
+
+- the page details: address, title, language, window size and the main meta tags;
+- the content: element counts by tag, and the headings, text blocks, links, images, scripts and
+  stylesheets that were added or removed (the Markdown shows the first 30 of each list);
+- the computed styles of the main elements (landmarks, headings, links, buttons, form fields and elements
+  with an id), matched by tag, id and class, property by property;
+- tokens: colours, font families, sizes and weights, spacing, corners, shadows and CSS variables;
+- load times and sizes, with a change of 10 % or more marked as better or worse (the element count and
+  the page height are shown without that mark: a longer page is not worse);
+- the share of pixels that changed in the visible area, when both snapshots have a screenshot of the same
+  size. The pictures themselves are not saved in the report.
+
+The report quotes page text, so both files pass through the [secrets check](#secrets-check).
+
+## Page snapshot file
+
+Compare → "Save A to a file" (or B) saves one snapshot as `page-snapshot-<site>-<date and time>.json`, to
+compare with the same page on another day. "Load A from a file" (or B) reads it back in place of that
+snapshot. The file is JSON:
+
+```json
+{
+  "format": "devforge-page-snapshot",
+  "version": 1,
+  "snapshot": { "url": "…", "takenAt": "…", "dom": { … }, "styles": [ … ], "tokens": { … }, "perf": { … } },
+  "screenshot": "data:image/png;base64,…"
+}
+```
+
+`screenshot` is there only when the snapshot has one. The snapshot passes through the
+[secrets check](#secrets-check) before it is saved. The picture is added after that check and is not
+read by it, so leave out the screenshot (untick it before you take the snapshot) when the visible part of
+the page shows something private.
+
+A file is checked field by field when it is loaded, the same way as a snapshot kept in the browser. A file
+that is not a snapshot, comes from a newer version or is damaged is refused with the reason, and the
+snapshot already in the panel stays. A screenshot that is not a PNG picture is left out. Files over 20 MB
+are not read.
 
 ## What no export can contain
 

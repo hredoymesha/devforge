@@ -53,7 +53,7 @@ const security = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', 'backups/**', 'lib/acorn.js', 'lib/beautifier.min.js', 'scratch/**', 'scratchpad/**', 'dist/**', 'coverage/**'] },
+  { ignores: ['node_modules/**', 'backups/**', 'lib/acorn.js', 'lib/beautifier.min.js', 'scratch/**', 'scratchpad/**', 'dist/**', 'coverage/**', '0 Info/**'] },
   js.configs.recommended,
   {
     // Every extension page script and library: classic scripts in the panel's shared scope.
@@ -65,7 +65,7 @@ module.exports = [
     },
     rules: {
       ...security,
-      // Top-level declarations are shared with other files on purpose.
+      // Top-level declarations are shared with the other panel files.
       'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none', varsIgnorePattern: '^_', vars: 'local', ignoreRestSiblings: true }],
       'no-redeclare': 'off',
       'no-empty': ['error', { allowEmptyCatch: false }],

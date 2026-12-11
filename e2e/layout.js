@@ -1,0 +1,227 @@
+/*
+ * Layout sweep: opens every panel, plus the result views that tend to hold long text, at widths from
+ * 247 px to 1280 px, and reports breakage that axe does not look for:
+ *   - the panel scrolling sideways, or something sticking out past its right edge (content inside its
+ *     own scroll box is fine)
+ *   - an ordinary word or a short number split across two lines although it would fit on a line of
+ *     its own ("declarativeNetRequ / est", "1 / 0"), which happens when a column is squeezed too narrow
+ *   - a button, label or table cell whose text is cut off by its own box
+ *   - two controls in a row drawn on top of each other
+ *   - a one-line field whose placeholder is wider than the field, so the hint is cut off
+ *   - a checkbox drawn smaller than the others because a long caption squeezed it
+ * The narrowest side panel Chrome allows is about 370 px. At 125% and 150% browser zoom that is 296
+ * and 247 CSS pixels, which is why those two widths are in the list.
+ * Run: npm run e2e:layout (needs Playwright like the other suites).
+ */
+const path = require('path'), fs = require('fs'), os = require('os'), http = require('http');
+const { chromium } = (() => {
+  for (const id of ['playwright', process.env.PLAYWRIGHT_MODULE, '/opt/node-tools/node_modules/playwright']) {
+    if (!id) continue;
+    try {
+      return require(id);
+    } catch (_) {
+      /* try the next place */
+    }
+  }
+  throw new Error('Playwright not found. Install it or set PLAYWRIGHT_MODULE.');
+})();
+const root = path.resolve(__dirname, '..');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+// LAYOUT_WIDTHS=247,296 runs only those widths, for a quick check while fixing something.
+const WIDTHS = process.env.LAYOUT_WIDTHS ? process.env.LAYOUT_WIDTHS.split(',').map(Number) : [247, 296, 320, 370, 480, 640, 800, 1000, 1280];
+// Colours do not move anything, so the light theme is checked at two widths only.
+const LIGHT_WIDTHS = process.env.LAYOUT_WIDTHS ? [] : [370, 800];
+
+// A page with a bit of everything the result views list: long links, metadata, scripts, a form, a table.
+const PAGE = `<!doctype html><html lang="en"><head><title>Layout test page</title>
+<meta name="description" content="A page with enough content to fill the DevForge result views">
+<meta property="og:title" content="Layout test page"><meta name="twitter:card" content="summary_large_image">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/static/js/application-bundle.min.js"></script><script>window.x = 1;</script>
+</head><body><h1 id="title">Layout test page</h1>
+<p>Some text with <a href="/a/really/long/path/that/keeps/going/and/going/index.html">a long link</a>.</p>
+<img src="/img/photo.jpg" alt="A photo"><form action="/send" method="post"><label>Email <input name="email" type="email"></label><button>Send</button></form>
+<table><tr><th>Name</th><th>Value</th></tr><tr><td>alpha</td><td>1</td></tr></table>
+<ul class="cards"><li class="card"><h3>One</h3><p>First</p></li><li class="card"><h3>Two</h3><p>Second</p></li><li class="card"><h3>Three</h3><p>Third</p></li></ul>
+</body></html>`;
+
+// Result views worth checking beyond each panel's first screen: [tab, button text].
+const ACTIONS = [
+  ['audit', 'Accessibility'],
+  ['audit', 'Performance'],
+  ['audit', 'Scripts'],
+  ['audit', 'Responsive'],
+  ['data', 'Links'],
+  ['data', 'Metadata'],
+  ['data', 'Forms'],
+  ['data', 'Repeated cards/lists'],
+];
+
+// Runs in the panel. Returns a list of problems in the current view.
+function measure() {
+  const problems = [];
+  const main = document.querySelector('main');
+  const mr = main.getBoundingClientRect();
+  const right = mr.left + main.clientWidth; // the scrollbar is not part of the usable width
+  const describe = (el) => {
+    const t = (el.getAttribute('aria-label') || el.textContent || el.placeholder || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : el.classList.length ? '.' + [...el.classList].join('.') : '') + (t ? ' "' + t + '"' : '');
+  };
+  const scrolls = (el) => {
+    for (let p = el.parentElement; p && p !== main; p = p.parentElement) {
+      const ox = getComputedStyle(p).overflowX;
+      if (ox === 'auto' || ox === 'scroll' || ox === 'hidden') return true;
+    }
+    return false;
+  };
+  const page = document.scrollingElement;
+  if (page.scrollWidth > page.clientWidth + 1) problems.push('the panel scrolls sideways by ' + (page.scrollWidth - page.clientWidth) + 'px');
+  if (main.scrollWidth > main.clientWidth + 1) problems.push('the main area scrolls sideways by ' + (main.scrollWidth - main.clientWidth) + 'px');
+  for (const el of document.querySelectorAll('header *, nav *, #view *')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue;
+    const limit = main.contains(el) ? right : document.documentElement.clientWidth;
+    if (r.right > limit + 1 && !scrolls(el)) problems.push('sticks out ' + Math.round(r.right - limit) + 'px: ' + describe(el));
+  }
+  // Ordinary words (letters only, up to 24 of them) and short numbers that were split although a line
+  // could hold them.
+  const walker = document.createTreeWalker(document.querySelector('#view'), NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let n = 0;
+  while (walker.nextNode() && n++ < 4000) {
+    const node = walker.currentNode;
+    const box = node.parentElement;
+    if (!box || !box.getClientRects().length || scrolls(box)) continue;
+    const re = /[A-Za-z]{4,24}|\b\d{2,6}\b/g;
+    let m;
+    while ((m = re.exec(node.data))) {
+      // Part of a long token such as a URL or an XPath: breaking it is expected.
+      const start = node.data.slice(0, m.index).search(/\S*$/);
+      const token = node.data.slice(start).match(/^\S*/)[0];
+      if (token.length > 24 || (token.includes('/') && token.length > 12)) continue;
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      const rects = [...range.getClientRects()].filter((x) => x.width);
+      if (rects.length < 2 || new Set(rects.map((x) => Math.round(x.top))).size < 2) continue;
+      const width = rects.reduce((a, x) => a + x.width, 0);
+      const block = box.closest('td, th, li, p, div, label, span, button, summary, dd, dt') || box;
+      if (width <= block.clientWidth) problems.push('word split: "' + m[0] + '" in ' + describe(block));
+    }
+  }
+  // Text cut off by its own box. Text the panel shortens with "…" itself is fine.
+  for (const el of document.querySelectorAll('#view button, #view label, #view th, #view td, #view select, header button, nav button, #view .tag')) {
+    if (!el.getClientRects().length) continue;
+    const cs = getComputedStyle(el);
+    if (cs.textOverflow === 'ellipsis' || cs.overflowX === 'visible' && el.tagName !== 'SELECT' && el.tagName !== 'BUTTON') continue;
+    if (el.scrollWidth > el.clientWidth + 1 && !scrolls(el)) problems.push('text cut by ' + (el.scrollWidth - el.clientWidth) + 'px: ' + describe(el));
+  }
+  // Controls in one row drawn over each other.
+  for (const row of document.querySelectorAll('#view .row, header')) {
+    const kids = [...row.children].filter((c) => c.getClientRects().length && getComputedStyle(c).position !== 'absolute');
+    for (let i = 0; i < kids.length; i++)
+      for (let j = i + 1; j < kids.length; j++) {
+        const a = kids[i].getBoundingClientRect(), b = kids[j].getBoundingClientRect();
+        const x = Math.min(a.right, b.right) - Math.max(a.left, b.left), y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (x > 1 && y > 1) problems.push('overlap: ' + describe(kids[i]) + ' and ' + describe(kids[j]));
+      }
+  }
+  // Checkboxes and radio buttons squeezed by a long caption next to them.
+  const boxes = [...document.querySelectorAll('#view input[type="checkbox"], #view input[type="radio"]')].filter((el) => el.getClientRects().length);
+  const size = Math.max(0, ...boxes.map((el) => el.getBoundingClientRect().width));
+  for (const el of boxes) if (el.getBoundingClientRect().width < size - 1) problems.push('squeezed box: ' + describe(el.closest('label') || el));
+  // Placeholders wider than their field.
+  const ctx = document.createElement('canvas').getContext('2d');
+  for (const el of document.querySelectorAll('#view input[placeholder]')) {
+    if (!el.getClientRects().length || el.value) continue;
+    const cs = getComputedStyle(el);
+    ctx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+    const room = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    if (ctx.measureText(el.placeholder).width > room + 1) problems.push('placeholder cut: ' + describe(el));
+  }
+  return [...new Set(problems)];
+}
+
+(async () => {
+  const srv = http.createServer((q, r) => {
+    r.writeHead(200, { 'content-type': /\.js$/.test(q.url) ? 'text/javascript' : 'text/html' });
+    r.end(/\.js$/.test(q.url) ? 'void 0;' : PAGE);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = 'http://127.0.0.1:' + srv.address().port + '/';
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'layout-'));
+  for (const f of ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons', 'fonts']) fs.cpSync(path.join(root, f), path.join(dest, f), { recursive: true });
+  const m = JSON.parse(fs.readFileSync(path.join(dest, 'manifest.json')));
+  m.host_permissions = ['<all_urls>'];
+  fs.writeFileSync(path.join(dest, 'manifest.json'), JSON.stringify(m));
+  const ctx = await chromium.launchPersistentContext(path.join(dest, 'p'), { headless: false, executablePath: process.env.CHROME_PATH || chromium.executablePath(), args: ['--headless=new', '--no-sandbox', '--disable-extensions-except=' + dest, '--load-extension=' + dest] });
+  let [sw] = ctx.serviceWorkers();
+  if (!sw) sw = await ctx.waitForEvent('serviceworker');
+  const id = sw.url().split('/')[2];
+  const target = await ctx.newPage();
+  await target.goto(url);
+  const tabId = await sw.evaluate(async (p) => (await chrome.tabs.query({ url: p }))[0].id, url + '*');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${id}/sidepanel.html`);
+  await panel.evaluate((tid) => {
+    chrome.tabs.query = async () => [await chrome.tabs.get(tid)];
+  }, tabId);
+  await panel.waitForTimeout(800);
+  // Inspect and the tabs after it have more to show with an element selected.
+  await panel.evaluate(async () => {
+    const d = await call('selectBySelector', '#title');
+    DF.state.h = d.h;
+    DF.state.info = d;
+  });
+  const ids = await panel.evaluate(() => [...ORDER]);
+  const found = new Map(); // problem -> widths it was seen at
+  const note = (where, w, list) => {
+    for (const p of list) {
+      const k = where + ' | ' + p;
+      found.set(k, [...(found.get(k) || []), w]);
+    }
+  };
+  const settle = () => panel.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+  const SWEEPS = [
+    ...WIDTHS.map((w) => ['comfortable', 'dark', w]),
+    ...WIDTHS.map((w) => ['compact', 'dark', w]),
+    ...LIGHT_WIDTHS.map((w) => ['comfortable', 'light', w]),
+  ];
+  let lastLook = '';
+  for (const [density, theme, w] of SWEEPS) {
+    const look = density + ' ' + theme;
+    if (look !== lastLook) {
+      await panel.evaluate(([d, t]) => {
+        if (d === 'compact') document.documentElement.setAttribute('data-density', d);
+        else document.documentElement.removeAttribute('data-density');
+        document.documentElement.setAttribute('data-theme', t);
+      }, [density, theme]);
+      lastLook = look;
+    }
+    const tag = (density === 'compact' ? ' (compact)' : '') + (theme === 'light' ? ' (light)' : '');
+    await panel.setViewportSize({ width: w, height: 800 });
+    for (const t of ids) {
+      await panel.evaluate((x) => show(x), t);
+      await panel.waitForTimeout(400);
+      await panel.keyboard.press('Escape');
+      await settle();
+      note(t + tag, w, await panel.evaluate(measure));
+    }
+    for (const [t, label] of ACTIONS) {
+      await panel.evaluate((x) => show(x), t);
+      await panel.waitForTimeout(300);
+      await panel.locator('#view button', { hasText: label }).first().click();
+      await panel.waitForTimeout(1500);
+      await settle();
+      note(t + ' > ' + label + tag, w, await panel.evaluate(measure));
+    }
+  }
+  for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  process.exitCode = found.size ? 1 : 0;
+  await ctx.close();
+  srv.close();
+  fs.rmSync(dest, { recursive: true, force: true });
+})().catch((e) => {
+  console.error('ERR', e);
+  process.exit(1);
+});

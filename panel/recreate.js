@@ -36,7 +36,7 @@ registerTab('recreate', 'Recreate', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        'Builds a clean implementation from COMPUTED styles (ground truth for what is rendered), then measures layout similarity against the original and refines until it stops improving.'
+        'Builds a clean copy from the computed styles (what the browser actually draws), then compares its layout with the original and adjusts it until it stops getting closer.'
       ),
       h(
         'div',
@@ -132,8 +132,9 @@ function renderRecreate(out, S) {
         'div',
         { class: 'row' },
         h('b', { style: { fontSize: '20px' } }, cmp.similarity + '%'),
-        h('span', { class: 'sev-info' }, 'layout similarity - ' + cmp.basis)
+        h('span', null, 'layout similarity')
       ),
+      h('div', { class: 'sev-info' }, cmp.basis),
       table(
         ['Check', 'Score'],
         [

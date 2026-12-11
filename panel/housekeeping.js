@@ -8,7 +8,13 @@ const DFKeep = (() => {
   // the address, so the sites someone has worked on are not readable in plain text at rest.
   // This is obfuscation of names, not encryption; Owner mode is the protection for content.
   let salt = '';
-  async function initSalt() {
+  // Start-up reads the salt, but a tab can be opened before that read is back. readPerf waits for it,
+  // so a Perf reading is never kept under a key made without the salt. One read is shared, so two
+  // callers cannot make two different salts.
+  let saltReady = null;
+  const initSalt = () => (saltReady = saltReady || loadSalt());
+  const whenReady = () => initSalt().catch(() => {});
+  async function loadSalt() {
     const got = (await chrome.storage.local.get('installSalt')).installSalt;
     if (typeof got === 'string' && got.length >= 16) {
       salt = got;
@@ -90,6 +96,7 @@ const DFKeep = (() => {
 
   // The stored performance history, checked by lib/stored.js. What was not valid is left out and noted.
   async function readPerf() {
+    await whenReady();
     const r = DFStored.perfHistory((await chrome.storage.local.get(PERF_KEY))[PERF_KEY]);
     noteIgnored(r.ignored);
     return r.value;
@@ -130,5 +137,5 @@ const DFKeep = (() => {
     return r;
   }
 
-  return { initSalt, keyFor, usage, cleanTemporary, deleteAutoSaved, clearPerfHistory, clearAcknowledgements, autoRun, readPerf, PERF_KEY };
+  return { initSalt, whenReady, keyFor, usage, cleanTemporary, deleteAutoSaved, clearPerfHistory, clearAcknowledgements, autoRun, readPerf, PERF_KEY };
 })();

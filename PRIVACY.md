@@ -11,10 +11,10 @@ Everything stays in your browser profile.
 | Where | What | Cleared by |
 | --- | --- | --- |
 | `chrome.storage.local` | Your settings (`settings`); interception rules (`netRules`); performance readings per page (`perfHistory`, under a hashed key, not the address); acknowledged Security findings (`secFindingAcks`); a random salt for those keys (`installSalt`); the time of the last clean-up. With Owner mode: the sealed passphrase check, sealed scan records, the sealed list of sites you authorised and the idle-lock choice. | Settings, Stored data and clean-up buttons; removing the extension |
-| `chrome.storage.session` | Short-lived state: the list of sites DevForge worked on (`siteLog`, web addresses without paths; in memory only, cleared when the browser closes, never written to disk), a command waiting for the panel (`pendingCommand`), the capture channel's key for a tab, the per-site ownership confirmations for the Security checker (`secAcknowledged`), Owner scan approvals. | Closing the browser |
+| `chrome.storage.session` | Short-lived state: the list of sites DevForge worked on (`siteLog`, web addresses without paths; in memory only, cleared when the browser closes, never written to disk), a command waiting for the panel (`pendingCommand`), the capture channel's key for a tab, the per-site ownership confirmations for the Security checker (`secAcknowledged`), Owner scan approvals. The two Page Compare snapshots (`pageCompare`: what the Compare tab read from the page, and a picture of the visible area), so they are still there after the panel closes; "Clear both" removes them. | Closing the browser |
 | IndexedDB, database `devforge` | Workspace projects and the items you save (elements, components, screenshots, data, workflows, playgrounds, AI tasks, Security reports). | Deleting items or projects in Workspace; removing the extension |
 
-Workspace items and saved Security reports are **not encrypted** unless you turn on Owner mode
+Workspace items and saved Security reports are not encrypted unless you turn on Owner mode
 encryption. A Security report describes a site's weak points, so treat it like any sensitive file.
 Network captures live in the page's memory while capture is on. Saved bodies and headers are redacted
 by default.
@@ -37,19 +37,25 @@ Exports, reports and captures are saved as files on your computer.
 
 Only requests that you start:
 
-- **Exports, the Site download and source-map recovery** download the files a page uses, from the sites
+- Exports, the Site download and source-map recovery download the files a page uses, from the sites
   that serve them. They omit credentials, refuse private and loopback addresses that the page is not on,
   and have size and time limits.
-- **The Security checker** sends `GET` and `HEAD` requests to the site in the open tab only, without
-  cookies, within a request budget. **Check again** and the integrity-hash helper work the same way; the
+- "Mirror this site" (Site tab) requests pages and files of the site in the open tab only, through that tab,
+  so the site sees them as requests from your own visit (with its cookies). It reads the site's
+  robots.txt first, keeps out what it asks, and requests one page at a time with a pause between them.
+  With "Let each page's scripts run first" ticked, each page is also opened in a background tab, where
+  it runs its own scripts and uses your cookies for that site as any visit would; the tab is closed at
+  the end.
+- The Security checker sends `GET` and `HEAD` requests to the site in the open tab only, without
+  cookies, within a request budget. Check again and the integrity-hash helper work the same way; the
   integrity helper also downloads the page's third-party scripts and stylesheets.
-- **Network tab replay and mocks** send the request you chose to replay, to the address in it.
-- **AI tab.** It only builds a prompt. *Copy only* and *Copy & open* put it on your clipboard; *Copy & open*
+- Network tab replay and mocks send the request you chose to replay, to the address in it.
+- The AI tab only builds a prompt. *Copy only* and *Copy & open* put it on your clipboard; *Copy & open*
   also opens the start page of the AI site you picked (claude.ai, chatgpt.com, gemini.google.com or
   copilot.microsoft.com). Nothing is put in that page's address. The site receives the prompt only when you
   paste it there and send it. Before the prompt is copied, DevForge checks it for credential-like values and
   offers to mask them.
-- **Exports** are checked for credential-like values before they are saved, and nothing is uploaded.
+- Exports are checked for credential-like values before they are saved, and nothing is uploaded.
 
 One web address in the code is not used by DevForge itself: `cdn.tailwindcss.com` in `lib/gen.js`. It is
 text written into the `index.html` of a Tailwind export, so that page loads Tailwind when you open it.
@@ -76,7 +82,8 @@ The `debugger` permission is not requested.
 ## Third-party code
 
 DevForge bundles Acorn and js-beautify (see the README). They run inside the extension and make no
-network requests of their own.
+network requests of their own. The panel font, Source Serif 4, is a file inside the extension too; no
+font is loaded from the web.
 
 ## Questions
 

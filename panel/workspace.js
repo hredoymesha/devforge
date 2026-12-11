@@ -148,6 +148,7 @@ registerTab('work', 'Workspace', async (v) => {
             },
             'Download'
           ),
+          it.kind === 'builder' ? h('button', { class: 'primary', on: { click: () => show('build') } }, 'Open in Builder') : '',
           it.kind === 'security' && it.payload && it.payload.version === 2
             ? h('button', { class: 'primary', on: { click: () => { DF.state.secReport = it.payload; show('security'); } } }, 'Open report')
             : '',

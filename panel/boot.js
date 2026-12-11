@@ -42,6 +42,8 @@ const ORDER = [
   'data',
   'ai',
   'proto',
+  'build',
+  'compare',
   'play',
   'auto',
   'work',
@@ -99,6 +101,10 @@ function layoutTabs() {
   const buttons = [...tabsEl.children];
   const barWidth = tabsEl.parentElement.clientWidth;
   if (!barWidth) return;
+  // Until the first panel is shown no tab is selected, and in compact mode the CSS would then hide
+  // every name and make the bar shorter. That would resize the bar from inside its own resize
+  // observer, which Chrome reports as a ResizeObserver loop. The first show() lays the bar out.
+  if (!DF.state.tab) return;
   const wantCompact = barWidth < COMPACT_BELOW;
   if (wantCompact !== compactTabs) {
     compactTabs = wantCompact;
@@ -147,7 +153,7 @@ const TAB_GROUPS = [
   ['Performance', ['perf', 'mutations', 'audit']],
   ['Security', ['security', 'owner']],
   ['Application', ['storage', 'data']],
-  ['Build & ship', ['export', 'site', 'recreate', 'play', 'auto', 'ai', 'work']],
+  ['Build & ship', ['build', 'compare', 'export', 'site', 'recreate', 'play', 'auto', 'ai', 'work']],
 ];
 const menuItems = () => [...moreMenu.querySelectorAll('[role="menuitem"]')];
 function renderMenu() {
@@ -253,7 +259,7 @@ document.addEventListener('click', (e) => {
 new ResizeObserver(() => layoutTabs()).observe(tabsEl.parentElement);
 // show() changes the active tab, which may have to be swapped into the visible part of the bar.
 const baseShow = show;
-// eslint-disable-next-line no-global-assign -- deliberately wraps the tab switcher to add behaviour
+// eslint-disable-next-line no-global-assign -- wraps the tab switcher to add behaviour
 show = function (id) {
   baseShow(id);
   layoutTabs();
@@ -363,7 +369,7 @@ let palSel = 0,
   palReturn = null;
 function renderPal() {
   const q = palIn.value.toLowerCase().split(/\s+/).filter(Boolean);
-  palItems = DF.commands.filter((c) => q.every((w) => c.title.toLowerCase().includes(w)));
+  palItems = DF.commands.filter((c) => q.every((w) => (c.title + ' ' + c.keywords).toLowerCase().includes(w)));
   palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
   clear(palList).append(
     ...palItems.map((c, i) =>
@@ -423,6 +429,14 @@ pal.addEventListener('click', (e) => {
   if (e.target === pal) closePal();
 });
 $('#btn-palette').addEventListener('click', openPal);
+// The palette opens with Ctrl+K, or Cmd+K on a Mac; the button shows the key the user would press.
+if (/mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform)) {
+  const b = $('#btn-palette');
+  b.textContent = '⌘K';
+  b.title = 'Command palette (⌘K)';
+  b.setAttribute('aria-label', '⌘K Command palette');
+  b.setAttribute('aria-keyshortcuts', 'Meta+K');
+}
 $('#btn-pick').addEventListener('click', guard(pickNow));
 $('#btn-theme').addEventListener('click', () =>
   setTheme(THEMES[(THEMES.indexOf(DF.state.settings.theme) + 1) % THEMES.length])
@@ -463,6 +477,9 @@ document.addEventListener('keydown', (e) => {
 // works on, from this extension only) is all that is needed: the port drops when the panel does, and
 // the agent then stops picking. Any other port is closed at once.
 chrome.runtime.onConnect.addListener((port) => {
+  // Chrome closes the port with an error when the page goes into the back/forward cache or the tab
+  // closes. Reading it here is what keeps it off the extension's error list.
+  port.onDisconnect.addListener(() => void chrome.runtime.lastError);
   const ok = port.name === 'df-pick' && port.sender && port.sender.id === chrome.runtime.id && port.sender.tab && port.sender.tab.id === DF.state.tabId;
   if (!ok) port.disconnect();
 });
@@ -488,6 +505,7 @@ chrome.runtime.onMessage.addListener((raw, sender) => {
       .catch((e) => status(e.message, 'err'));
   } else if (m.type === 'df:pick-cancelled') status('Picking cancelled');
   else if (m.type === 'df:command') runCommand(m.command);
+  else if (m.type === 'df:builder') builderMessage(m);
 });
 
 /* ---------- tab/page changes invalidate selection ---------- */
@@ -496,7 +514,7 @@ function resetSelection(why) {
   DF.state.info = null;
   DF.state.xray = false;
   treeSel = null;
-  if (why) status(why);
+  if (why) status(why, 'note');
 }
 async function restoreSelection() {
   // Only asks an agent that is already running; never injects into tabs we haven't used.
@@ -564,10 +582,10 @@ chrome.tabs.onUpdated.addListener((id, ch) => {
   } catch (e) {
     status(e.message, 'err');
   }
-  const start = DF.tabs.some((t) => t.id === DF.state.settings.lastTab)
-    ? DF.state.settings.lastTab
-    : 'home';
-  show(start);
+  const last = DF.state.settings.lastTab;
+  const start = DF.state.settings.startTab === 'last' && DF.tabs.some((t) => t.id === last) ? last : 'home';
+  // Start-up waits on storage and the page; a tab picked in the meantime (a click, a shortcut) wins.
+  if (!DF.state.tab) show(start);
   // A shortcut or context-menu click may have opened the panel just now.
   try {
     const { pendingCommand: p } = await chrome.storage.session.get('pendingCommand');

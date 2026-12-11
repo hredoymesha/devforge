@@ -1,4 +1,4 @@
-// Service worker. Deliberately small: opens the panel and hands keyboard / context-menu commands
+// Service worker. Kept small: it opens the panel and hands keyboard / context-menu commands
 // over to it. All real work happens in the panel and the injected page agent.
 
 const MENU_INSPECT = 'devforge-inspect';

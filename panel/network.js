@@ -1409,7 +1409,7 @@ async function exportNet(fmt) {
     if (!safe) return;
     const root = 'api-' + stamp();
     download(root + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-    status('Inferred ' + doc['x-devforge'].operations + ' operation(s). Check every schema against the real API.', 'ok');
+    status('Inferred ' + plural(doc['x-devforge'].operations, 'operation') + '. Check every schema against the real API.', 'ok');
   } else if (fmt === 'har') {
     const har = DFHar.toHar(full, {
       pageUrl: DF.state.url,
@@ -1422,7 +1422,7 @@ async function exportNet(fmt) {
   } else if (fmt === 'csv') {
     download(
       'network-' + stamp() + '.csv',
-      toCSV(
+      csvFile(toCSV(
         rows.map((r) => ({
           kind: r.kind,
           method: r.method,
@@ -1434,7 +1434,7 @@ async function exportNet(fmt) {
           mocked: !!r.mocked,
           blocked: !!r.blocked,
         }))
-      ),
+      )),
       'text/csv'
     );
   } else {
@@ -1471,6 +1471,40 @@ async function netRecent(n) {
 }
 
 /* ---------- tab ---------- */
+// Other sites the page talks to, built from the rows in the list. Drawn only while it is open.
+function thirdPartyCard() {
+  const head = h('summary', null, 'Other sites this page uses');
+  const body = h('div');
+  const card = h('details', { class: 'card', id: 'net-third' }, head, body);
+  const redraw = () => {
+    const t = DFThirdParty.summarize(allRows(), DF.state.url);
+    head.textContent = 'Other sites this page uses (' + t.others.length + ')';
+    if (!card.open) return;
+    clear(body);
+    // One host per line, broken only after a dot when it does not fit.
+    const hostEl = (host) => h('div', { class: 'mono tp-host sev-info' }, host.split('.').flatMap((p, i) => (i ? [h('wbr'), '.' + p] : [p])));
+    const data = (g) => fmtBytes(g.bytes).replace(' ', '\u00a0') + (g.unknownSize ? ' + ' + g.unknownSize + ' of unknown size' : '');
+    body.append(
+      t.own
+        ? h('div', { class: 'sev-info' }, 'This site (' + t.own.site + '): ' + plural(t.own.requests, 'request') + ', ' + data(t.own) + '.')
+        : '',
+      t.others.length
+        ? table(
+            ['Site and its host names', 'Requests', 'Data', 'What'],
+            t.others.map((g) => [h('div', null, h('div', { class: 'mono nowrap tp-site' }, g.site), g.hosts.map(hostEl)), g.requests, data(g), DFThirdParty.kindText(g.kinds)])
+          )
+        : h('div', { class: 'sev-info' }, t.requests ? 'Every request in the list goes to this site.' : 'No requests in the list yet.'),
+      h(
+        'div',
+        { class: 'sev-info' },
+        'Built from the requests in the list above, timing-only rows included. Some sites hide the size of their files from the page; those count as unknown. Turn on "From page start" and reload to see the first requests too.'
+      )
+    );
+  };
+  card.addEventListener('toggle', redraw);
+  return { card, redraw };
+}
+
 registerTab('network', 'Network', async (v) => {
   await loadRules();
   const listBox = h('div', { class: 'net-list' });
@@ -1483,11 +1517,13 @@ registerTab('network', 'Network', async (v) => {
     class: 'grow',
     type: 'search',
     value: net.query,
-    placeholder:
-      'Filter: text, -exclude, status:4xx, method:post, domain:, header:server, is:insecure, is:sensitive',
+    placeholder: 'Filter, e.g. status:4xx',
+    // The full syntax is longer than the field on a narrow panel, so it lives in the tooltip.
+    title: 'Filter: text, -exclude, status:4xx, method:post, domain:, header:server, is:insecure, is:sensitive',
     'aria-label': 'Filter requests',
   });
   const rulesBox = rulesSection(() => drawList());
+  const third = thirdPartyCard();
   const rulesHead = h('summary', null);
   const updateRulesHead = () =>
     (rulesHead.textContent = `Interception rules (${activeRules().length} active of ${net.rules.length})`);
@@ -1511,6 +1547,7 @@ registerTab('network', 'Network', async (v) => {
 
   function drawList() {
     updateRulesHead();
+    third.redraw();
     rulesBox.redraw();
     const terms = parseQuery(net.query);
     const all = allRows();
@@ -1861,6 +1898,7 @@ registerTab('network', 'Network', async (v) => {
     detail,
     h('details', { class: 'card' }, rulesHead, rulesBox),
     captureCompareCard(),
+    third.card,
     h(
       'div',
       { class: 'row' },

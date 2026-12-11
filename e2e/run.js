@@ -33,7 +33,7 @@ const { chromium } = loadPlaywright();
 
 const root = path.resolve(__dirname, '..');
 const shotsDir = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
-const EXT_FILES = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons'];
+const EXT_FILES = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons', 'fonts'];
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -256,6 +256,22 @@ async function main() {
       await panel.waitForTimeout(200);
       check('widening the panel restores full tab names', await panel.evaluate(() => !document.querySelector('#tabs').classList.contains('compact')));
 
+      // A panel that opens narrow (the usual side panel width) must not change the size of its own
+      // tab bar while the bar's resize observer runs. Chrome reports that as an error on the
+      // extension: "ResizeObserver loop completed with undelivered notifications".
+      const narrowOpen = await env.ctx.newPage();
+      await narrowOpen.setViewportSize({ width: 360, height: 700 });
+      await narrowOpen.addInitScript(() => {
+        window.__roLoop = [];
+        addEventListener('error', (e) => /ResizeObserver/.test(e.message) && window.__roLoop.push(e.message));
+      });
+      await narrowOpen.goto(`chrome-extension://${env.id}/sidepanel.html`);
+      await narrowOpen.waitForSelector('#tabs button[aria-selected=true]');
+      await narrowOpen.waitForTimeout(400);
+      const roLoop = await narrowOpen.evaluate(() => window.__roLoop);
+      check('a panel opened at 360px gives no ResizeObserver loop error', roLoop.length === 0, roLoop.join(' | '));
+      await narrowOpen.close();
+
       // accessibility sweep over every panel at WCAG 1.4.10 reflow width (320 CSS px)
       await panel.setViewportSize({ width: 320, height: 760 });
       await panel.waitForTimeout(250);
@@ -455,6 +471,66 @@ async function main() {
       check('a named target without noopener is reported', by(/other\.example\/d/).join() === 'named-target-opener');
       check('a named target with noreferrer is not reported', by(/other\.example\/e/).length === 0);
       check('same-origin links are never reported', !issues.some((i) => /\/x\b/.test(i.detail || '')));
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
+    console.log('\nData tab: link text');
+    {
+      const { panel, errors } = await openPanel(env, vuln + 'links');
+      const links = await panel.evaluate(() => call('extractData', 'links'));
+      const text = (path) => (links.find((l) => l.href.endsWith(path)) || {}).text;
+      check('text in separate block spans keeps a space between them', text('/app') === 'Get it on Google Play', JSON.stringify(text('/app')));
+      check('an icon link falls back to its aria-label', text('/social') === 'Follow us', JSON.stringify(text('/social')));
+      check('an image link falls back to the image alt text', text('/home') === 'Home page', JSON.stringify(text('/home')));
+      check('a logo link falls back to the title inside its SVG', text('/sponsor') === 'Sponsor logo', JSON.stringify(text('/sponsor')));
+      check('a link named by aria-labelledby uses that text', text('/partner') === 'Partner site', JSON.stringify(text('/partner')));
+      // A link with nothing to read stays empty in the data, but the table says so instead of a blank cell.
+      check('a link with nothing to read has empty text in the data', text('/bare') === '', JSON.stringify(text('/bare')));
+      await panel.evaluate(() => show('data'));
+      await panel.waitForTimeout(300);
+      await panel.locator('#view button', { hasText: 'Links' }).first().click();
+      await panel.waitForFunction(() => /bare/.test(document.querySelector('#view').textContent), null, { timeout: 10000 });
+      const bareCell = await panel.evaluate(() => {
+        const row = [...document.querySelectorAll('#view tbody tr')].find((tr) => /\/bare$/.test(tr.cells[1].textContent));
+        return row ? row.cells[0].textContent : 'no row';
+      });
+      check('the Links table shows "(no text)" for such a link', bareCell === '(no text)', bareCell);
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
+    console.log('\nPerf: layout shift elements');
+    {
+      const { panel, target, errors } = await openPanel(env, vuln + 'shift');
+      await target.waitForTimeout(1600);
+      const d = await panel.evaluate(() => call('vitals'));
+      const labels = d.cls.sources.map((s) => (s.el ? s.el.label : null));
+      check('a shift on an element that stays on the page names that element', labels.some((l) => l && /stays|below/.test(l)), JSON.stringify(labels));
+      check('every shift row has an element or a plain reason', d.cls.sources.every((s) => s.el && s.el.label), JSON.stringify(d.cls.sources).slice(0, 400));
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
+    console.log('\nTokens: contrast with oklch colours and gradient text');
+    {
+      const { panel, errors } = await openPanel(env, vuln + 'oklch');
+      const d = await panel.evaluate(() => call('contrastScan', null));
+      const pair = (re) => d.pairs.find((p) => re.test(p.sample));
+      const dark = pair(/Light text/);
+      check('text on an oklch background is measured against that background, not white', !!dark && dark.bg !== '#ffffff' && dark.ratio > 10, JSON.stringify(dark));
+      check('gradient text is not reported as a 1:1 failure', !pair(/Gradient heading/), JSON.stringify(d.pairs.map((p) => [p.sample, p.ratio])));
+      check('gradient text is counted as see-through text', (d.unknownWhy || {})['see-through text'] === 1, JSON.stringify(d.unknownWhy));
+      check('plain text is still measured', !!pair(/Plain grey/) && pair(/Plain grey/).ratio > 12);
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
+    console.log('\nData tab: repeated cards');
+    {
+      const { panel, errors } = await openPanel(env, vuln + 'cards');
+      const r = await panel.evaluate(() => call('extractData', 'repeated'));
+      check('the cards in the body are found, not the 30 meta tags in <head>', r.found && r.rows.length === 3 && r.rows[0].heading === 'One', JSON.stringify(r).slice(0, 300));
       check('no panel errors', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
@@ -872,7 +948,9 @@ async function main() {
       });
       await panel.waitForSelector('#sec-owner-auth', { timeout: 10000 });
       check('an authorised site pre-fills the ordinary confirmation and says why', await panel.locator('#sec-ack').isChecked() && !(await start.isDisabled()));
+      check('the Advanced confirmation is hidden while the level is Standard', await panel.locator('label:has(#sec-ack-adv)').isHidden());
       await panel.check('#sec-lv-advanced');
+      check('...and shown once Advanced is chosen', await panel.locator('label:has(#sec-ack-adv)').isVisible());
       check('...but Advanced still needs its own confirmation', await start.isDisabled());
       await panel.check('#sec-ack-adv');
       check('...which enables it once given', !(await start.isDisabled()));

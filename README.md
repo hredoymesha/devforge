@@ -34,14 +34,14 @@ Chrome 116 or newer is required. Release notes are in [CHANGELOG.md](CHANGELOG.m
 
 The panels are grouped the way you would move through a debugging session.
 
-**Start**
+### Start
 
 | Panel | What it does |
 | --- | --- |
-| Home | Shows whether DevForge can work on the current page, status cards (site access, Owner session, this site's security trend, this page's performance, stored data), one-click entry points for the common jobs and your recent Workspace items. New installs open here. |
+| Home | Shows whether DevForge can work on the current page, status cards (site access, Owner session, this site's security trend, this page's performance, stored data), one-click entry points for the common jobs and your recent Workspace items. The panel opens here. |
 | Guide | A manual inside the panel, written in plain English. It has the first five minutes, one card for every panel (what it does, three steps, what it cannot do), common problems, what stays on your computer, shortcuts and a glossary. |
 
-**Inspect and style**
+### Inspect and style
 
 | Panel | What it does |
 | --- | --- |
@@ -49,50 +49,51 @@ The panels are grouped the way you would move through a debugging session.
 | CSS | Matched rules, computed styles and live edits that are checked before they are applied. Emulates `:hover`/`:focus` without the debugger permission. |
 | Tokens | Pulls colours, type scale, spacing, radii and shadows from computed styles. Exports CSS variables, SCSS, W3C design-token JSON or a Tailwind theme. |
 
-**Network**
+### Network
 
 | Panel | What it does |
 | --- | --- |
-| Network | Live capture of `fetch`, XHR, WebSocket, EventSource and `sendBeacon`. Filters work like DevTools (`status:4xx`, `method:post`, `domain:`, `larger-than:`, `is:mocked`, `-exclude`) plus `header:server[=value]` and security signals: `is:insecure` (http/ws from an HTTPS page), `is:sensitive` (token-like value or credentials in the address) and `is:open-cors`. Flagged rows carry a "security" tag, and the Security tab includes captured requests in its assessment. Also: sortable columns, a waterfall, timing phases (DNS / TCP / TLS / TTFB / download), Server-Timing, GraphQL operation names, edit and replay, copy as cURL / fetch / PowerShell, and HAR 1.2 export. The OpenAPI + types button writes guessed schemas (OpenAPI 3.0.3 and TypeScript) for the JSON the page received. See [docs/EXPORTS.md](docs/EXPORTS.md). |
+| Network | Live capture of `fetch`, XHR, WebSocket, EventSource and `sendBeacon`, with a waterfall, timing phases, GraphQL operation names, edit and replay, copy as cURL, fetch or PowerShell, and HAR export. Filters work like DevTools (`status:4xx`, `method:post`, `-exclude`) and add a few for security: `is:insecure`, `is:sensitive`, `is:open-cors`. The Security tab uses what was captured. OpenAPI + types guesses a schema from the JSON the page received ([docs/EXPORTS.md](docs/EXPORTS.md)). "Other sites this page uses" groups the requests by site. |
 | Interception rules | Add latency, set request headers, block, mock a response or redirect. Rules are checked in order for each request and are saved between sessions. You can turn on capture from page start for each site. |
 
-**Performance**
+### Performance
 
 | Panel | What it does |
 | --- | --- |
 | Perf | LCP, CLS, INP, FCP and TTFB, each linked to the element that caused it. Slow interactions are split into input delay, processing and presentation. Also shows navigation timing, Long Animation Frame script attribution and a frame-rate profiler. |
 | Mutations | A timeline of DOM changes with old and new values. Shows the most-changed elements and the change rate, detects writes that change nothing, can flash changes on the page, and exports to JSON. |
-| Audit | Accessibility, performance, script and responsive checks, run only when you ask. Its old security button now opens the Security tab. |
+| Audit | Accessibility, performance, script and responsive checks, and unused CSS (a guess: rules that match nothing on the page now), run only when you ask. Its old security button now opens the Security tab. |
 | Security | A layered website security assessment for sites you own, have permission to test, or run locally: passive reading, low-impact checks, and an opt-in advanced level. Findings have a severity, a confidence level and a status (Confirmed, Potential, Needs manual verification), with evidence, impact, safe verification steps and fixes. Includes potential attack paths, a remediation plan, scan coverage and Markdown/JSON reports. See [Security checker](#security-checker). The Export section downloads the findings as a SARIF 2.1.0 file (no details or evidence, and no query strings), and the coverage view groups them by OWASP ASVS 4.0.3 chapter (chapter level only). |
 
-**Application**
+### Application
 
 | Panel | What it does |
 | --- | --- |
 | Storage | View, edit, add and delete localStorage, sessionStorage and cookies that scripts can read. Browses IndexedDB stores (edit and delete records, export a store as JSON), browses Cache Storage (delete entries, export a cache as a ZIP) and unregisters service workers. Every delete asks first. Shows quota usage. |
 | Data | Pulls links, images, tables, forms and headings from the page into CSV, JSON, Markdown or HTML. |
 
-**Build and ship**
+### Build and ship
 
 | Panel | What it does |
 | --- | --- |
-| Export | Exports the selected part of a page as a ZIP with its HTML (outer, inner, in context, shadow DOM, standalone), CSS (rules, computed, matched, inherited), the JavaScript that refers to it, selectors, structure, generated content, images and fonts, a preview picture, the part at three window widths (optional, resizes the window for a moment), a list of the media queries that apply to it, and a README that describes the part; or one file at a time. The Export tab also compares two exports (ZIPs from Export or Site) and lists what was added, removed or changed. It can also write the part as a React component, a Vue single-file component, a Web Component or a small React project that runs with Vite (generated from computed styles, not the original source). Selecting the whole page exports the page. Also: page bundles (scripts, styles, source maps, storage, network, HAR), a developer report, screenshots (element, viewport or stitched full page) and a pixel diff. Before anything is saved, DevForge checks the files for credential-like values and lets you mask them, keep them with a warning or leave those files out. See [docs/EXPORTS.md](docs/EXPORTS.md). The full ZIP can be sealed with a passphrase (`.zip.devforge-enc`, PBKDF2 and AES-GCM). To open it, download this repository's source code (on the Releases page, "Source code (zip)"), unzip it and open [tools/decrypt.html](tools/decrypt.html) in a browser. It works offline. It can also keep scripts, styles and images that load after the page (start watching first), listed in `data/loaded-later.json`. |
-| Site | Detects the site's technology and downloads the files the page uses as an organised ZIP (rendered and original HTML, scripts, styles, fonts, images, manifest and service worker, structured data, a report and a README). Recovers original sources where the site publishes source maps. Never fetches private or loopback addresses. The Site tab also analyses a downloaded site ZIP: which original files make up each script, with their estimated sizes, and which packages appear in more than one folder. |
+| Export | Saves the selected part of a page as a ZIP: its HTML, the CSS that applies, the JavaScript that refers to it, images, fonts, a preview picture and a README. It can also write the part as a React, Vue or Web Component (built from computed styles, not the site's source), save page bundles, screenshots and a developer report, and compare two exports. Files are checked for credential-like values before saving. A ZIP can be sealed with a passphrase and opened offline with [tools/decrypt.html](tools/decrypt.html). Details: [docs/EXPORTS.md](docs/EXPORTS.md). |
+| Site | Detects the site's technology and downloads the files the page uses as an organised ZIP (rendered and original HTML, scripts, styles, fonts, images, manifest and service worker, structured data, a report and a README). Recovers original sources where the site publishes source maps. Never fetches private or loopback addresses. The Site tab also analyses a downloaded site ZIP: which original files make up each script, with their estimated sizes, and which packages appear in more than one folder. "Mirror this site" copies up to 50 pages of the same site, one a second and respecting robots.txt, into a ZIP whose pages link to each other. |
 | Recreate | Rebuilds an element from its computed styles, then refines the copy until its layout matches the original. |
+| Builder | Adds ready-made sections (navbar, hero, pricing, footer and more) to the open page in the site's own font and colours. They can be moved, copied, hidden, restyled and edited, with undo, and downloaded as HTML and CSS, React, Vue or a Web Component. They stay in your open tab only. |
+| Compare | Takes two snapshots of a page, the same page before and after a change or two addresses, and lists what changed: page details, text, headings, links, images, the styles of the main elements, tokens, load times and the screenshot. "Open and take B" opens a second address in the same tab and takes B when it has loaded. A snapshot can be saved to a file and loaded on another day. Saves the result as Markdown or JSON ([docs/EXPORTS.md](docs/EXPORTS.md#page-compare-report)). |
 | Playground | An HTML/CSS/JS scratchpad that runs in a sandboxed page with no access to extension APIs. |
-| Automate | Records and replays step-by-step workflows, stored as JSON. |
+| Automate | Records and replays step-by-step workflows, stored as JSON. Saves them as Playwright or Cypress tests. |
 | AI | Builds a prompt from the selected element or task. You use it in the AI chat you already use. No API keys are needed, and DevForge sends nothing. **Copy only** stays on your computer. **Copy & open** also opens the AI site's start page; the site gets the prompt only when you paste it there and send it. The prompt is checked for credential-like values before it is copied. |
 | Workspace | Projects that collect what you save from other panels (elements, components, screenshots, data, workflows, playgrounds, AI tasks), stored in IndexedDB. |
 
 A command palette (`Ctrl+K`), in-panel shortcuts you can rebind, light, dark and system
-themes, and a Comfortable or Compact density are available in every panel. Every tab has an icon. Below about 640 px only the selected
-tab shows its name, so more panels fit before the rest move into the overflow menu.
+themes, and a Comfortable or Compact density work in every panel. The panel opens at Home, or at the
+last tab if you choose that in Settings → Appearance.
 
-When the side panel is too narrow for every tab, the remaining panels move into an overflow menu.
-Its button shows how many panels are hidden, and the menu lists them under the same groups as
-above, each with its shortcut if you have bound one in Settings. The menu works from the
-keyboard: arrow keys, Home/End, or a panel's first letter to move; Enter to open; Esc to close
-and return focus to the button.
+Below about 640 px only the selected tab shows its name. Panels that still do not fit go into the
+overflow menu; its button shows how many. The menu lists them under the groups above, with any
+shortcut you bound, and works from the keyboard: arrow keys, Home/End or a first letter to move,
+Enter to open, Esc to close.
 
 ## Security checker
 
@@ -141,8 +142,12 @@ requests or go below 100 ms.
   configuration files, directory listings, phpinfo, Spring Actuator, Werkzeug and Laravel debug
   tools, API documentation, admin interfaces. A hit needs a content signature, not just HTTP 200, so
   single-page apps that answer every path with 200 are not flagged.
-- Check again: a finding about an exposed path or the response headers can be re-run alone after you fix the site. It uses the same limits as a scan and answers fixed, still present or could not check. The saved report is not changed.
-- Hardening helpers (separate from the scan): a `Content-Security-Policy-Report-Only` suggestion built from what the open page loads, and Subresource Integrity tags for its third-party scripts and stylesheets. Both are labelled generated and inferred. Integrity hashes need the files downloaded twice, within the usual size, time and private-address limits.
+- Check again: after you fix the site, a finding about an exposed path or the response headers can be
+  run again on its own, under the same limits as a scan. It answers fixed, still present or could not
+  check, and leaves the saved report as it was.
+- Hardening helpers, separate from the scan: a `Content-Security-Policy-Report-Only` suggestion built
+  from what the page loads, and Subresource Integrity tags for its third-party scripts and styles.
+  The integrity hashes need each file downloaded twice, within the usual limits.
 - Indicators that need a person: open-redirect style parameters, sequential IDs (possible IDOR),
   POST forms without a CSRF token field, upload forms, CORS behaviour that cannot be tested from an
   extension. These are labelled **Needs manual verification** with safe steps.
@@ -203,8 +208,8 @@ sidepanel.html       The workbench UI. Classic scripts that share one scope, in 
 agent.js, agent/*    The page agent (agent/security.js reads the page for the Security panel and
                      owns the scoped request gate). Injected on demand into the page's isolated
                      world, never at page load. It is versioned (AGENT_VERSION) so an outdated copy left in a tab
-                     is replaced. Values it could not observe directly are tagged:
-                     observed | extracted | inferred | generated | unavailable.
+                     is replaced. Each value it returns says where it came from: observed,
+                     extracted, inferred, generated or unavailable.
 netbridge.js         Isolated-world half of the capture handshake (holds the entry secret).
 netcap.js            Network capture and interception. Runs in the page's MAIN world so it can
                      wrap fetch / XHR / WebSocket / EventSource / sendBeacon. Can be registered
@@ -215,8 +220,10 @@ sandbox.html/.js     Runs Playground code on an opaque origin with its own stric
 Where data is stored: settings and interception rules go in `chrome.storage.local`, a command
 waiting for the panel to start and the Security tab's per-site confirmations go in
 `chrome.storage.session` (cleared when the browser closes), and Workspace projects, including saved
-security reports, go in IndexedDB. None of it leaves the browser. Everything is checked when it is read back (`lib/stored.js`): a damaged value is replaced by its default or left out, and Settings lists what was ignored. Workspace data is not encrypted,
-so treat saved security reports (which describe a site's weaknesses) like any other sensitive file.
+security reports, go in IndexedDB. None of it leaves the browser. Everything is checked when it is read back
+(`lib/stored.js`): a damaged value is replaced by its default or left out, and Settings lists what was
+ignored. Workspace data is stored in plain form unless you turn on encryption in Owner mode, so treat
+saved security reports (which describe a site's weaknesses) like any other sensitive file.
 
 Network capture isolation: the capture log lives in a closure inside the page's own JavaScript
 world (the only place `fetch` and XHR can be wrapped), but it is not exposed as a global. A random,
@@ -256,10 +263,11 @@ npm run e2e          # drives the real extension in Chromium against local train
 npm run e2e:features # panel features: security trend, compare, bundles, prototype, Owner mode
 npm run e2e:exports  # element, page and site exports against a local demo site
 npm run a11y         # axe-core over every panel, both themes, 1280 px and 360 px
+npm run e2e:layout   # every panel from 247 px to 1280 px: nothing cut off, overlapping or split
 ```
 
 The browser suites need Playwright and a Chromium build (set `PLAYWRIGHT_MODULE` and `CHROME_PATH`
-if they are not found). They start local servers (`e2e/fixtures.js`: a deliberately weak site, a clean
+if they are not found). They start local servers (`e2e/fixtures.js`: a weak test site, a clean
 single-page app that answers every path with 200, a "private" target that redirects must never reach,
 and a demo page for exports), load a scratch copy of the extension with host access granted, and check
 behaviour on the wire. `node e2e/run.js --shots <dir>` also saves screenshots.
@@ -268,7 +276,12 @@ Unit tests are in `test/` and cover the pure modules in `lib/`. See [CONTRIBUTIN
 for conventions and [docs/](docs/) for the security model, Owner mode, exports, accessibility and
 browser support.
 
-`npm run package` makes the release files in `release-out/`: `DevForge-<version>-extension.zip` (only the files Chrome loads: `manifest.json`, `background.js`, `sidepanel.html`, `sidepanel.css`, `agent.js`, `netcap.js`, `netbridge.js`, `sandbox.html`, `sandbox.js`, `agent/`, `lib/`, `panel/` and `icons/`), `DevForge-<version>-source.zip`, and a `.sha256` file for each. Files are stored in sorted order with a fixed timestamp, so two runs give the same checksum. `npm run check` fails if the version differs between `manifest.json`, `package.json`, `package-lock.json` and the newest `CHANGELOG.md` heading. Keep the manifest `description` at 132 characters or fewer.
+`npm run package` makes the release files in `release-out/`: `DevForge-<version>-extension.zip`, with
+only the files Chrome loads (the list is `EXTENSION` in `scripts/package.js`), `DevForge-<version>-source.zip`,
+and a `.sha256` file for each. Files are stored in sorted order with a fixed timestamp, so two runs give
+the same checksum. `npm run check` fails if the version differs between `manifest.json`, `package.json`,
+`package-lock.json` and the newest `CHANGELOG.md` heading. Keep the manifest `description` at 132
+characters or fewer.
 
 `tools/livecheck/` checks a release ZIP before it goes to the Chrome Web Store: the package, the
 permissions against their written reasons, and a run through every panel in Chromium with a report. It has
@@ -290,3 +303,8 @@ same file, so the exact release cannot be told apart. When this was checked (202
 releases were Acorn 8.19.0 and js-beautify 2.0.3. DevForge has not moved to them yet. To update one,
 replace the file with the new release, compare it with the package, then change the SHA-256 in
 `scripts/check.js` and the version here.
+
+The panel font is [Source Serif 4](https://github.com/adobe-fonts/source-serif) 4.004 by Adobe, under the
+SIL Open Font License 1.1 (`fonts/OFL.txt`). The two `.woff2` files are the latin and latin-ext
+subsets from the `@fontsource-variable/source-serif-4` 5.3.1 npm package, unchanged, and `npm run check`
+fails if either one changes.

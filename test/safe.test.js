@@ -65,7 +65,7 @@ test('isPrivateHost / blocksPrivate', () => {
   for (const host of ['example.com', '172.32.0.1', '8.8.8.8', 'fe80.example.com']) {
     assert.equal(S.isPrivateHost(host), false, host);
   }
-  // regression: a trailing dot named the same host but slipped past the name checks
+  // A trailing dot names the same host; it used to slip past the name checks.
   for (const host of ['localhost.', 'app.localhost.', 'printer.local.', 'db.internal.', 'LOCALHOST']) assert.equal(S.isPrivateHost(host), true, host);
   assert.equal(S.blocksPrivate('http://localhost./admin', 'https://example.com/'), true);
   assert.equal(S.blocksPrivate('http://2130706433/', 'https://example.com/'), true, 'decimal IPv4 is normalised by URL');
@@ -75,7 +75,7 @@ test('isPrivateHost / blocksPrivate', () => {
   assert.equal(S.blocksPrivate('not a url', 'https://example.com/'), true);
 });
 
-test('regression: workflow steps cannot navigate to javascript: or data: addresses', () => {
+test('workflow steps cannot navigate to javascript: or data: addresses', () => {
   assert.equal(S.webUrl('javascript:alert(1)', 'https://a.example/'), null);
   assert.equal(S.webUrl('data:text/html,<script>1</script>', 'https://a.example/'), null);
   assert.equal(S.webUrl('/next', 'https://a.example/x'), 'https://a.example/next');
@@ -85,7 +85,7 @@ test('regression: workflow steps cannot navigate to javascript: or data: address
   assert.match(S.workflowProblems({})[0], /list of steps/);
 });
 
-test('regression: the panel only accepts well-formed messages from the expected sender', () => {
+test('the panel only accepts well-formed messages from the expected sender', () => {
   const own = 'abcdefghijklmnop';
   const tab = { id: 7 };
   const ok = (m, sender, active = 7) => S.checkPanelMessage(m, sender, own, active);
@@ -106,6 +106,36 @@ test('regression: the panel only accepts well-formed messages from the expected 
   assert.equal(ok({ type: 'df:command', command: '__proto__' }, { id: own }), null);
   // extra fields are dropped from the normalised message
   assert.deepEqual(ok({ type: 'df:selected', handle: 'h3', evil: 1 }, { id: own, tab }), { type: 'df:selected', handle: 'h3' });
+});
+
+test('Builder messages: only from the active tab, with a well-formed section id', () => {
+  const own = 'abcdefghijklmnop';
+  const tab = { id: 7 };
+  const ok = (m, sender) => S.checkPanelMessage(m, sender, own, 7);
+  assert.deepEqual(ok({ type: 'df:builder', event: 'inserted', id: 'b3', x: 1 }, { id: own, tab }), { type: 'df:builder', event: 'inserted', id: 'b3' });
+  assert.deepEqual(ok({ type: 'df:builder', event: 'cancelled', id: 'b3' }, { id: own, tab }), { type: 'df:builder', event: 'cancelled' });
+  assert.deepEqual(ok({ type: 'df:builder', event: 'failed' }, { id: own, tab }), { type: 'df:builder', event: 'failed' });
+  // A section dragged on the page: the panel says so and redraws its list of changes.
+  assert.deepEqual(ok({ type: 'df:builder', event: 'moved', id: 'b2', x: 1 }, { id: own, tab }), { type: 'df:builder', event: 'moved', id: 'b2' });
+  assert.deepEqual(ok({ type: 'df:builder', event: 'move-failed', id: 'b2' }, { id: own, tab }), { type: 'df:builder', event: 'move-failed' });
+  assert.equal(ok({ type: 'df:builder', event: 'moved', id: '<b2>' }, { id: own, tab }), null);
+  assert.equal(ok({ type: 'df:builder', event: 'moved' }, { id: own, tab }), null);
+  assert.deepEqual(ok({ type: 'df:builder', event: 'edited', id: 'b9', text: 'x' }, { id: own, tab }), { type: 'df:builder', event: 'edited', id: 'b9' });
+  // The site's own text has no section id; a present id must still be well formed.
+  assert.deepEqual(ok({ type: 'df:builder', event: 'edited' }, { id: own, tab }), { type: 'df:builder', event: 'edited' });
+  assert.equal(ok({ type: 'df:builder', event: 'edited', id: '<b1>' }, { id: own, tab }), null);
+  assert.equal(ok({ type: 'df:builder', event: 'edited', id: null }, { id: own, tab }), null);
+  for (const bad of [{ type: 'df:builder' }, { type: 'df:builder', event: 'inserted' }, { type: 'df:builder', event: 'inserted', id: '<b1>' }, { type: 'df:builder', event: 'inserted', id: 'b1234567' }, { type: 'df:builder', event: 'removed', id: 'b1' }])
+    assert.equal(ok(bad, { id: own, tab }), null, JSON.stringify(bad));
+  // Sections the page dropped while drawing a part again: ids and a fixed reason only, never page text.
+  assert.deepEqual(ok({ type: 'df:builder', event: 'back', ids: ['b1', 'b22'], names: ['<x>'] }, { id: own, tab }), { type: 'df:builder', event: 'back', ids: ['b1', 'b22'] });
+  assert.deepEqual(ok({ type: 'df:builder', event: 'away', id: 'b4', why: 'keeps', name: 'x' }, { id: own, tab }), { type: 'df:builder', event: 'away', id: 'b4', why: 'keeps' });
+  for (const why of ['address', 'gone']) assert.deepEqual(ok({ type: 'df:builder', event: 'away', id: 'b4', why }, { id: own, tab }), { type: 'df:builder', event: 'away', id: 'b4', why });
+  for (const bad of [{ event: 'back' }, { event: 'back', ids: [] }, { event: 'back', ids: 'b1' }, { event: 'back', ids: ['b1', '<b2>'] }, { event: 'back', ids: [{ toString: () => 'b1' }] }, { event: 'back', ids: Array(201).fill('b1') }, { event: 'away', id: 'b1' }, { event: 'away', id: 'b1', why: 'the page <b>' }, { event: 'away', id: 'x', why: 'gone' }, { event: 'away', why: 'gone' }])
+    assert.equal(ok({ type: 'df:builder', ...bad }, { id: own, tab }), null, JSON.stringify(bad));
+  assert.equal(ok({ type: 'df:builder', event: 'back', ids: ['b1'] }, { id: own, tab: { id: 8 } }), null, 'another tab');
+  assert.equal(ok({ type: 'df:builder', event: 'cancelled' }, { id: own, tab: { id: 8 } }), null, 'another tab');
+  assert.equal(ok({ type: 'df:builder', event: 'cancelled' }, { id: own }), null, 'the service worker');
 });
 
 test('adversarial host matrix: parsing, not text matching, decides what is private', () => {
@@ -142,4 +172,11 @@ test('toCSV escapes the header row like the cells: quotes, commas and formula st
   assert.equal(S.toCSV([{ '=HYPERLINK("x")': 1, 'a,b': '=2+3', kind: 'fetch' }]), '"\'=HYPERLINK(""x"")","a,b",kind\n1,\'=2+3,fetch');
   assert.equal(S.toCSV([['=1', 'b']]), "'=1,b");
   assert.equal(S.toCSV([]), '');
+});
+
+test('csvFile adds one byte order mark so Excel reads UTF-8, and never two', () => {
+  const body = S.toCSV([{ name: 'Café', text: 'বাংলা' }]);
+  assert.equal(S.csvFile(body), '\ufeff' + body);
+  assert.equal(S.csvFile(S.csvFile(body)), '\ufeff' + body);
+  assert.equal(S.csvFile(''), '\ufeff');
 });

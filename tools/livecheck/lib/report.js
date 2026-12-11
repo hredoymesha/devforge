@@ -1,6 +1,7 @@
 // Turns the results into one HTML page and one JSON file.
 const fs = require('fs');
 const path = require('path');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -56,7 +57,7 @@ table{width:100%;border-collapse:collapse}td{border-top:1px solid var(--line);pa
 <h2>Needs your attention</h2>${attention.length ? `<table>${attention.map(row).join('')}</table>` : '<p>Nothing.</p>'}
 <h2>What a person does</h2>${live ? `<table>${items.filter((i) => i.area === 'Flow').map(row).join('')}</table>` : '<p>The live part did not run.</p>'}
 <h2>Package and permissions</h2><table>${items.filter((i) => ['Package', 'Manifest', 'Icons', 'Permissions', 'Security', 'Privacy'].includes(i.area) && i.level !== 'fail' && i.level !== 'warn').map(row).join('')}</table>
-${live ? `<h2>The extension and the network</h2><p class="sub">${live.network.fromExtension.length} request(s) came from the extension; ${live.network.external.length} went outside the test site.</p>` : ''}
+${live ? `<h2>The extension and the network</h2><p class="sub">${plural(live.network.fromExtension.length, 'request')} came from the extension; ${live.network.external.length} went outside the test site.</p>` : ''}
 ${live ? `<h2>Every panel (dark, wide)</h2><div class="g">${gallery}</div><p class="sub">More views are in the shots folder: light theme and a 360 px width.</p>` : ''}
 <p class="sub">This check runs the packaged ZIP in a test build of Chromium. It does not replace trying the extension by hand in Chrome (see checklist.html).</p>
 </main></body></html>`;

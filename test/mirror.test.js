@@ -1,0 +1,140 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const M = require('../lib/mirror.js');
+
+const O = 'https://example.com';
+
+test('pageLink: only pages of the same site, without the #part', () => {
+  const base = O + '/docs/intro.html';
+  assert.equal(M.pageLink('guide.html#top', base, O), O + '/docs/guide.html');
+  assert.equal(M.pageLink('/about', base, O), O + '/about');
+  assert.equal(M.pageLink('/shop/item.php?id=3', base, O), O + '/shop/item.php?id=3');
+  assert.equal(M.pageLink('../', base, O), O + '/');
+  for (const bad of ['#top', '', '   ', 'mailto:a@example.com', 'javascript:alert(1)', 'tel:123', 'data:text/html,x', 'https://other.example/', 'http://example.com/', 'https://example.com:8443/', '//cdn.example.com/x', '/files/report.pdf', '/img/logo.png', '/a.zip', null])
+    assert.equal(M.pageLink(bad, base, O), null, String(bad));
+  assert.equal(M.pageLink('/' + 'a'.repeat(3000), base, O), null);
+});
+
+test('sameSiteFile: any file of the same site, nothing from elsewhere', () => {
+  assert.equal(M.sameSiteFile('/img/logo.png', O + '/', O), O + '/img/logo.png');
+  assert.equal(M.sameSiteFile('style.css#x', O + '/a/', O), O + '/a/style.css');
+  assert.equal(M.sameSiteFile('https://cdn.example.net/x.js', O + '/', O), null);
+  assert.equal(M.sameSiteFile('data:image/png;base64,AAAA', O + '/', O), null);
+});
+
+test('startOf: http and https pages only', () => {
+  assert.deepEqual(M.startOf('https://example.com/a?b=1#c'), { url: 'https://example.com/a?b=1', origin: O });
+  assert.equal(M.startOf('chrome://settings').error, 'Only http and https pages can be mirrored.');
+  assert.equal(M.startOf('').error, 'Open a web page first.');
+});
+
+test('clampPages: 1 to 50, 20 when the number is not usable', () => {
+  assert.equal(M.clampPages(5), 5);
+  assert.equal(M.clampPages('12'), 12);
+  assert.equal(M.clampPages(500), 50);
+  assert.equal(M.clampPages(0), 20);
+  assert.equal(M.clampPages('abc'), 20);
+  assert.equal(M.clampPages(7.9), 7);
+});
+
+test('robotsRules: the DevForge group wins, else the * group; comments and blank values are ignored', () => {
+  const txt = ['# rules', 'User-agent: Googlebot', 'Disallow: /', '', 'User-agent: *', 'Disallow: /private/ # no', 'Allow: /private/open', 'Disallow:', 'Crawl-delay: 3'].join('\n');
+  assert.deepEqual(M.robotsRules(txt), { allow: ['/private/open'], disallow: ['/private/'], delay: 3 });
+  const own = 'User-agent: *\nDisallow: /\n\nUser-agent: DevForge\nDisallow: /tmp/\n';
+  assert.deepEqual(M.robotsRules(own), { allow: [], disallow: ['/tmp/'], delay: null });
+  // Two agent lines share one group.
+  assert.deepEqual(M.robotsRules('User-agent: a\nUser-agent: *\nDisallow: /x\n').disallow, ['/x']);
+  assert.deepEqual(M.robotsRules(''), { allow: [], disallow: [], delay: null });
+  assert.deepEqual(M.robotsRules('Disallow: /before-any-agent\n'), { allow: [], disallow: [], delay: null });
+});
+
+test('robotsAllows: the longest rule wins, Allow wins a tie, * and $ work', () => {
+  const r = { allow: ['/private/open', '/*.html$'], disallow: ['/private/', '/search', '/*?sort=', '/p/'], delay: null };
+  const ok = (p) => M.robotsAllows(r, O + p);
+  assert.equal(ok('/'), true);
+  assert.equal(ok('/private/x'), false);
+  assert.equal(ok('/private/open/page'), true);
+  assert.equal(ok('/searching'), false);
+  assert.equal(ok('/list?sort=asc'), false);
+  assert.equal(ok('/list?page=2'), true);
+  assert.equal(ok('/p/a.html'), true); // '/*.html$' (8 characters) is longer than '/p/' (3)
+  assert.equal(ok('/p/a.html?x'), false); // '$' ties it to the end
+  assert.equal(ok('/private/a.html'), false); // '/private/' (9) is longer than '/*.html$' (8)
+  assert.equal(M.robotsAllows(null, O + '/anything'), true);
+  assert.equal(M.robotsAllows({ allow: ['/a'], disallow: ['/a'] }, O + '/a'), true);
+});
+
+test('robotsMatch: many stars do not make it slow', () => {
+  const t = Date.now();
+  assert.equal(M.robotsMatch('/' + '*a'.repeat(200) + 'b$', '/' + 'a'.repeat(2000)), false);
+  assert.ok(Date.now() - t < 1000, 'took ' + (Date.now() - t) + ' ms');
+});
+
+test('delayFor: one second, longer when robots.txt asks, at most ten', () => {
+  assert.equal(M.delayFor(null), 1000);
+  assert.equal(M.delayFor({ delay: 3 }), 3000);
+  assert.equal(M.delayFor({ delay: 0.2 }), 1000);
+  assert.equal(M.delayFor({ delay: 600 }), 10000);
+  assert.equal(M.delayFor(null, 200), 200);
+});
+
+test('fileUrlFor: a file whose ending does not match its type gets the right one', () => {
+  assert.equal(M.fileUrlFor(O + '/w/load.php?modules=site', 'text/css; charset=utf-8'), O + '/w/load.php.css?modules=site');
+  assert.equal(M.fileUrlFor(O + '/w/load.php?only=scripts', 'text/javascript; charset=utf-8'), O + '/w/load.php.js?only=scripts');
+  assert.equal(M.fileUrlFor(O + '/logo', 'image/svg+xml'), O + '/logo.svg');
+  assert.equal(M.fileUrlFor(O + '/img/', 'image/png'), O + '/img/index.png');
+  assert.equal(M.fileUrlFor(O + '/f/a', 'font/woff2'), O + '/f/a.woff2');
+  // Already right, or a type with no fixed ending: unchanged.
+  assert.equal(M.fileUrlFor(O + '/css/site.css?v=2', 'text/css'), O + '/css/site.css?v=2');
+  assert.equal(M.fileUrlFor(O + '/a.MJS', 'application/javascript'), O + '/a.MJS');
+  assert.equal(M.fileUrlFor(O + '/p.jpeg', 'image/jpeg'), O + '/p.jpeg');
+  assert.equal(M.fileUrlFor(O + '/data.bin', 'application/octet-stream'), O + '/data.bin');
+  assert.equal(M.fileUrlFor(O + '/x', ''), O + '/x');
+});
+
+test('inlineType: small SVG images and fonts are written into the stylesheet, nothing else', () => {
+  assert.equal(M.inlineType('image/svg+xml; charset=utf-8', 900), 'image/svg+xml');
+  assert.equal(M.inlineType('font/woff2', 40000), 'font/woff2');
+  assert.equal(M.inlineType('application/font-woff', 40000), 'application/font-woff');
+  assert.equal(M.inlineType('image/svg+xml', 65 * 1024), null);
+  assert.equal(M.inlineType('font/woff2', 600 * 1024), null);
+  assert.equal(M.inlineType('image/png', 100), null);
+  assert.equal(M.inlineType('text/css', 100), null);
+  assert.equal(M.inlineType('', 100), null);
+});
+
+test('inlineCss: references to inlined files become data: addresses, the rest is untouched', () => {
+  const data = new Map([
+    [O + '/img/menu.svg', 'data:image/svg+xml;base64,PHN2Zy8+'],
+    [O + '/f/a.woff2', 'data:font/woff2;base64,d09GMg=='],
+  ]);
+  const css = '.m{mask-image:url(../img/menu.svg)}@font-face{src:url("/f/a.woff2#x") format("woff2")}.b{background:url(../img/bg.png)}.d{background:url(data:image/gif;base64,R0lG)}';
+  const out = M.inlineCss(css, O + '/css/site.css', (u) => data.get(u));
+  assert.equal(out, '.m{mask-image:url("data:image/svg+xml;base64,PHN2Zy8+")}@font-face{src:url("data:font/woff2;base64,d09GMg==") format("woff2")}.b{background:url(../img/bg.png)}.d{background:url(data:image/gif;base64,R0lG)}');
+  assert.equal(M.inlineCss('a{b:c}', O + '/', () => 'data:x'), 'a{b:c}');
+});
+
+test('dataUrl: bytes become a base64 data: address', () => {
+  assert.equal(M.dataUrl('image/svg+xml', new TextEncoder().encode('<svg/>')), 'data:image/svg+xml;base64,PHN2Zy8+');
+  const big = new Uint8Array(70000).map((_, i) => i % 251);
+  assert.deepEqual(Buffer.from(M.dataUrl('font/woff2', big).split(',')[1], 'base64'), Buffer.from(big));
+});
+
+test('pageFileUrl: a page without a page ending gets .html', () => {
+  assert.equal(M.pageFileUrl(O + '/about'), O + '/about.html');
+  assert.equal(M.pageFileUrl(O + '/docs/'), O + '/docs/');
+  assert.equal(M.pageFileUrl(O + '/a/b.htm?x=1'), O + '/a/b.htm?x=1');
+  assert.equal(M.pageFileUrl(O + '/shop/item.php?id=3'), O + '/shop/item.php.html?id=3');
+});
+
+test('indexHtml: page titles and addresses are escaped, links are encoded paths', () => {
+  const html = M.indexHtml(O + '/', [
+    { path: 'site/example.com/index.html', url: O + '/', title: 'Home' },
+    { path: 'site/example.com/a b.html', url: O + '/a%20b', title: '<script>alert(1)</script> & "x"' },
+  ]);
+  assert.ok(html.includes('<a href="site/example.com/index.html">Home</a>'));
+  assert.ok(html.includes('href="site/example.com/a%20b.html"'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('2 pages in this copy.'));
+});

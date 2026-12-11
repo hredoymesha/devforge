@@ -2,43 +2,52 @@
 
 ## Automated
 
-`npm run a11y` (`e2e/a11y.js`, axe-core 4.14.0) loads the real extension in Chromium and scans **every panel** (every
-tab listed in `panel/boot.js`) in **dark and light** themes at **1280 px and 360 px** wide, in each panel's
-initial state. Against the WCAG 2.x A and AA rules axe can decide automatically, it once reported four problems, all fixed since:
+`npm run a11y` (`e2e/a11y.js`, axe-core 4.14.0) loads the real extension in Chromium and scans every panel
+listed in `panel/boot.js`, in the dark and light themes, at 1280 px and 360 px, in each panel's first
+state. It fails on any serious or critical problem and currently reports none. Over time it found these,
+all fixed:
 
 | Found | Fix |
 | --- | --- |
-| Command-palette button's accessible name did not contain its visible text "⌘K" (WCAG 2.5.3) | name is now "⌘K Command palette" |
-| No `main` landmark (`<main>` had `role=tabpanel`), and content outside landmarks (`<nav role=tablist>` lost its navigation role) | `<main>` contains a `div[role=tabpanel]`; the tab strip lives in a real `<nav aria-label="Panels">` |
-| Network rows set apart by fading to 75 % opacity gave 3.4–4.0:1 text | set apart by italics instead; full-strength text |
-| (also computed) dark-theme primary buttons: white on blue 3.0:1; light-theme accent/ok/warn on tinted backgrounds 4.3:1 | dark text on the accent (6.4:1); darker accent, ok and warning colours (≥ 5:1) |
+| The command palette button's name did not contain its visible text (WCAG 2.5.3) | the name starts with the visible key, "Ctrl+K Command palette" (⌘K on a Mac) |
+| No `main` landmark (`<main>` had `role=tabpanel`), and the tab strip lost its navigation role | `<main>` holds a `div[role=tabpanel]`; the tab strip is a real `<nav aria-label="Panels">` |
+| Network rows faded to 75% opacity had 3.4 to 4.0:1 text | they are set in italics instead, at full strength |
+| Dark-theme primary buttons were white on blue (3.0:1); light-theme accent, ok and warning colours on tinted backgrounds were 4.3:1 | dark text on the accent (6.4:1); darker accent, ok and warning colours (5:1 or more) |
 
-The run currently reports 0 violations and exits non-zero on any serious or critical one. The e2e suite also
-checks, for every panel at **320 px** (WCAG 1.4.10 reflow): every control has a name, ids are unique, no positive
-`tabindex`, no horizontal scroll; plus: tab strip names/icons, `aria-selected` as strings, `role=alert` on Owner and
-Security messages, focus returns to the field after a rejected passphrase, `[hidden]` honoured, narrow tab bar. The overflow menu's keyboard model (arrows, Home/End, Esc, focus return) is
-implemented in `panel/boot.js` but is **not** covered by an automated test.
+`npm run e2e` also checks every panel at 320 px (WCAG 1.4.10 reflow): every control has a name, ids are
+unique, there is no positive `tabindex` and no sideways scroll. It also covers the tab strip names and
+icons, `aria-selected` values, `role=alert` on Owner and Security messages, focus going back to the field
+after a rejected passphrase, `[hidden]`, and the narrow tab bar.
+
+`npm run e2e:layout` opens every panel from 247 px to 1280 px in both densities. 247 px is the narrowest
+side panel at 150% zoom. It fails when the panel scrolls sideways, text is cut by its box, controls
+overlap, a word is split, a field hint is cut or a checkbox is squeezed.
+
+The overflow menu's keyboard handling (arrows, Home/End, Esc, focus return) lives in `panel/boot.js`. No
+automated test presses those keys yet.
 
 `prefers-reduced-motion` is honoured in `sidepanel.css`.
 
 ## Not covered
 
-* **No screen reader was run** (NVDA, JAWS, VoiceOver, TalkBack). Axe cannot judge whether labels make sense when
-  spoken, reading order, or live-region politeness.
-* axe sees only what is on screen when it runs: panel **initial** states. Results tables, the Security report, Owner
-  unlocked, error and loading states were checked by the e2e assertions above, not by axe.
-* Colour contrast is computed for the theme tokens and for what axe sees; hover/focus/active/disabled state colours
-  and every badge were not individually measured.
-* Browser zoom to 200–400 % and OS text-scaling in the real side panel were not exercised (only narrow widths).
+* No screen reader has been run (NVDA, JAWS, VoiceOver, TalkBack). Axe cannot tell whether labels make
+  sense when spoken, nor judge reading order or live-region politeness.
+* Axe sees only the first state of each panel. Results tables, the Security report, an unlocked Owner tab,
+  error and loading states are covered by the e2e checks above, not by axe.
+* Contrast is computed for the theme colours and for what axe sees. Hover, focus, active and disabled
+  colours and each badge were not measured one by one.
+* Zoom above 150% and the operating system's text scaling were not tried in the real side panel.
 * Touch-target sizes were not measured.
 
 ## Manual checklist (about 20 minutes)
 
-1. Unplug the mouse. From the address bar, reach the panel, then use only Tab / Shift+Tab / arrows / Enter / Esc to open
-   each tab, the overflow menu, the command palette (Ctrl+K), Settings, the Security setup, a scan, a finding's details, and
-   the Owner tab. Focus must always be visible and never trapped; Esc must close menus and dialogs and return focus.
-2. With a screen reader: each tab announces name and "selected"; errors and scan progress are announced without moving
-   focus; icon-only buttons have names; the report's severity is spoken as text, not colour.
-3. Zoom the panel to 200 % and set a 24 px minimum text size: no clipped controls, no sideways scrolling.
-4. Turn on "reduce motion" and "high contrast / forced colours": nothing disappears.
+1. Without the mouse, reach the panel from the address bar, then use only Tab, Shift+Tab, the arrows,
+   Enter and Esc to open each tab, the overflow menu, the command palette (Ctrl+K), Settings, the Security
+   setup, a scan, a finding's details and the Owner tab. Focus is always visible and never stuck; Esc
+   closes menus and dialogs and puts focus back.
+2. With a screen reader, each tab announces its name and "selected", errors and scan progress are read
+   out without moving focus, icon-only buttons have names, and a finding's severity is spoken as text.
+3. Zoom the panel to 200% and set a 24 px minimum font size. Nothing is clipped and nothing scrolls
+   sideways.
+4. Turn on reduced motion and high contrast (forced colours). Nothing disappears.
 5. Repeat in both themes.

@@ -68,7 +68,7 @@ registerTab('mutations', 'Mutations', async (v) => {
     class: 'grow',
     type: 'search',
     value: mutS.filter,
-    placeholder: 'Filter by element, attribute or value…',
+    placeholder: 'Element, attribute, value…',
     'aria-label': 'Filter mutations',
   });
 
@@ -94,7 +94,7 @@ registerTab('mutations', 'Mutations', async (v) => {
         ),
         r.rate && r.rate.length > 1 ? sparkline(r.rate) : '',
         r.dropped
-          ? h('div', { class: 'sev-warn' }, `${r.dropped} oldest record(s) dropped (2000 kept).`)
+          ? h('div', { class: 'sev-warn' }, `${plural(r.dropped, 'oldest record')} dropped (2000 kept).`)
           : ''
       );
       clear(hotBox);

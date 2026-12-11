@@ -17,13 +17,14 @@ const { chromium } = (() => {
   throw new Error('Playwright not found. Install it or set PLAYWRIGHT_MODULE.');
 })();
 const root = path.resolve(__dirname, '..');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 (async () => {
   const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><h1>Test page</h1><p id=p>hello</p><a href="/x">link</a><button>b</button>'); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port + '/';
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'axe-'));
-  for (const f of ['manifest.json','background.js','sidepanel.html','sidepanel.css','agent.js','agent','lib','panel','netcap.js','netbridge.js','sandbox.html','sandbox.js','icons']) fs.cpSync(path.join(root,f), path.join(dest,f), {recursive:true});
+  for (const f of ['manifest.json','background.js','sidepanel.html','sidepanel.css','agent.js','agent','lib','panel','netcap.js','netbridge.js','sandbox.html','sandbox.js','icons','fonts']) fs.cpSync(path.join(root,f), path.join(dest,f), {recursive:true});
   const m = JSON.parse(fs.readFileSync(path.join(dest,'manifest.json'))); m.host_permissions = ['<all_urls>']; fs.writeFileSync(path.join(dest,'manifest.json'), JSON.stringify(m));
   const ctx = await chromium.launchPersistentContext(path.join(dest,'p'), { headless:false, executablePath: process.env.CHROME_PATH || chromium.executablePath(), args:['--headless=new','--no-sandbox','--disable-extensions-except='+dest,'--load-extension='+dest]});
   let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent('serviceworker');
@@ -49,8 +50,8 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
     }
   }
   const bad = rows.filter((r) => r.impact === 'serious' || r.impact === 'critical' || process.argv.includes('--strict'));
-  for (const r of rows) console.log(`${r.impact || '?'}\t${r.id}\t${r.tab}/${r.theme}/${r.w}px\t${r.n} node(s)\t${r.sample[0] || ''}`);
-  console.log(`${rows.length} violation(s) across ${ids.length} panels x 2 themes x 2 widths`);
+  for (const r of rows) console.log(`${r.impact || '?'}\t${r.id}\t${r.tab}/${r.theme}/${r.w}px\t${plural(r.n, 'node')}\t${r.sample[0] || ''}`);
+  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels x 2 themes x 2 widths`);
   process.exitCode = bad.length ? 1 : 0;
   await ctx.close(); srv.close(); fs.rmSync(dest, { recursive: true, force: true });
 })().catch((e) => { console.error('ERR', e); process.exit(1); });

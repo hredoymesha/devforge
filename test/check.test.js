@@ -85,3 +85,15 @@ test('the manifest version must be one to four whole numbers, and version_name m
     }
   }
 });
+
+test('the bundled font files are hash-checked like the vendored scripts', () => {
+  const dir = copyRepo();
+  try {
+    fs.appendFileSync(path.join(dir, 'fonts', 'source-serif-4-latin.woff2'), 'x');
+    const r = runCheck(dir);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /fonts\/source-serif-4-latin\.woff2 does not match its recorded SHA-256/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

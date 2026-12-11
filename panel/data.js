@@ -63,15 +63,17 @@ registerTab('data', 'Data', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        `${rows.length} row(s)` +
+        `${plural(rows.length, 'row')}` +
           (kind === 'repeated'
             ? ` - container ${data.container}, ${data.count} items (inferred)`
             : '')
       )
     );
+    // More than five columns cannot fit a narrow panel; such a table scrolls sideways in its own box.
+    const fit = (t) => (t.querySelectorAll('th').length > 5 ? h('div', { class: 'table-x' }, t) : t);
     if (rows.length)
       out.append(
-        Array.isArray(rows[0])
+        fit(Array.isArray(rows[0])
           ? table(
               rows[0].map((_, i) => 'col ' + (i + 1)),
               rows.slice(0, 200)
@@ -86,13 +88,15 @@ registerTab('data', 'Data', async (v) => {
                   .slice(0, 200)
                   .map((r) =>
                     cols.map((c) =>
-                      r[c] != null && typeof r[c] === 'object'
-                        ? JSON.stringify(r[c])
-                        : String(r[c] ?? '')
+                      kind === 'links' && c === 'text' && !r[c]
+                        ? h('span', { class: 'sev-info' }, '(no text)')
+                        : r[c] != null && typeof r[c] === 'object'
+                          ? JSON.stringify(r[c])
+                          : String(r[c] ?? '')
                     )
                   )
               );
-            })(),
+            })()),
         h(
           'div',
           { class: 'row' },
@@ -103,7 +107,7 @@ registerTab('data', 'Data', async (v) => {
               'json',
               'application/json',
             ],
-            ['CSV', () => toCSV(rows), 'csv', 'text/csv'],
+            ['CSV', () => csvFile(toCSV(rows)), 'csv', 'text/csv'],
             ['Markdown', () => toMD(rows), 'md', 'text/markdown'],
             [
               'TXT',

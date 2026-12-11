@@ -892,7 +892,7 @@ function secAsvs(report) {
       cov.chapters.map((c) => [c.id + ' ' + c.name, String(c.findings), c.ids.join(', ') || '–']),
       { class: 'compact' }
     ),
-    h('div', { class: 'sev-info' }, 'Not mapped: ' + cov.notMapped + ' finding(s).')
+    h('div', { class: 'sev-info' }, 'Not mapped: ' + plural(cov.notMapped, 'finding') + '.')
   );
 }
 
@@ -1054,7 +1054,7 @@ registerTab('security', 'Security', async (v) => {
       SEC.autoSaved = false;
       SEC.autoSaveNote = '';
       SEC.selected = new Set();
-      SEC.pinned = true; // opened on purpose from the Workspace: keep it even on another site
+      SEC.pinned = true; // opened from the Workspace: keep it even on another site
       SEC.view = 'results';
       SEC.tab = 'overview';
     } else SEC.error = 'That saved report was made by an older version of DevForge and cannot be displayed. Use the export in Workspace.';
@@ -1062,4 +1062,4 @@ registerTab('security', 'Security', async (v) => {
   draw();
 }, { perTab: true });
 
-registerCommand('security-check', 'Security: assess this site', () => show('security'), 'security headers cookies vulnerabilities');
+registerCommand('security-check', 'Security: assess this site', () => show('security'), '', 'headers cookies vulnerabilities');

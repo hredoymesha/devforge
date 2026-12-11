@@ -6,6 +6,7 @@ const path = require('path');
 const { readZip } = require('./lib/zipread');
 const { writeZip } = require('./lib/zipwrite');
 const { audit } = require('./lib/audit');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
 const good = process.argv[2];
 if (!good) {
@@ -41,7 +42,7 @@ const cases = [
 ];
 
 
-// ---- live part: break the panel on purpose and expect the browser run to notice ----
+// ---- live part: break copies of the panel and expect the browser run to notice ----
 async function liveCases() {
   const site = require('./lib/site');
   const walk = require('./lib/walk');
@@ -99,6 +100,6 @@ fs.rmSync(dir, { recursive: true, force: true });
       if (!ok) bad++;
     }
   }
-  console.log(bad ? `${bad} case(s) were not caught` : 'All cases behave as expected.');
+  console.log(bad ? `${plural(bad, 'case')} not caught` : 'All cases behave as expected.');
 process.exit(bad ? 1 : 0);
 })();

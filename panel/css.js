@@ -30,7 +30,7 @@ registerTab('css', 'CSS', async (v) => {
       h(
         'div',
         { class: 'card' },
-        h('b', { class: 'sev-warn' }, c.blockedSheets.length + ' unreadable stylesheet(s)'),
+        h('b', { class: 'sev-warn' }, plural(c.blockedSheets.length, 'unreadable stylesheet')),
         c.blockedSheets.map((b) => h('div', { class: 'mono sev-info' }, b.source)),
         h(
           'div',
@@ -48,7 +48,7 @@ registerTab('css', 'CSS', async (v) => {
   const refreshHist = async () => {
     try {
       const hi = await call('history');
-      undoState.textContent = `${hi.undo} change(s), ${hi.redo} redoable`;
+      undoState.textContent = `${plural(hi.undo, 'change')}, ${hi.redo} redoable`;
     } catch (_) {
       /* edit history is not available until the page agent has an edit */
     }
@@ -194,27 +194,7 @@ registerTab('css', 'CSS', async (v) => {
                   { class: 'sev-info mono' },
                   r.source + (r.context.length ? ' · ' + r.context.join(' · ') : '')
                 ),
-                h(
-                  'div',
-                  { class: 'mono' },
-                  r.declarations.map((d) => {
-                    const win =
-                      winners[d.prop] &&
-                      winners[d.prop].from === r.selector &&
-                      winners[d.prop].value === d.value;
-                    return h(
-                      'div',
-                      {
-                        style: {
-                          textDecoration: win ? 'none' : 'line-through',
-                          opacity: win ? 1 : 0.55,
-                        },
-                        title: win ? 'wins the cascade' : 'overridden (or not winning)',
-                      },
-                      d.prop + ': ' + d.value + (d.important ? ' !important' : '') + ';'
-                    );
-                  })
-                )
+                ruleDeclarations(r, winners)
               )
             )
         : h(
@@ -228,16 +208,7 @@ registerTab('css', 'CSS', async (v) => {
     v.append(
       section('Inline style', codeBlock(c.inline.map((d) => `${d.prop}: ${d.value};`).join('\n')))
     );
-  if (Object.keys(c.variables).length)
-    v.append(
-      section(
-        'CSS variables used',
-        table(
-          ['Variable', 'Resolved value'],
-          Object.entries(c.variables).map(([k, x]) => [mono(k), mono(x || '(empty)')])
-        )
-      )
-    );
+  if (Object.keys(c.variables).length) v.append(variablesSection(c));
   if (Object.keys(c.inherited).length)
     v.append(
       section(
@@ -389,7 +360,7 @@ registerTab('css', 'CSS', async (v) => {
     )
   );
   const hi = await call('history');
-  undoState.textContent = `${hi.undo} change(s), ${hi.redo} redoable`;
+  undoState.textContent = `${plural(hi.undo, 'change')}, ${hi.redo} redoable`;
   if (hi.log.length)
     v.append(
       section(
@@ -470,4 +441,80 @@ async function fetchBlocked(blocked, v) {
       ...out.map((o) => codeBlock(o.slice(0, 20000)))
     )
   );
+}
+
+// Frameworks such as Tailwind set dozens of custom properties on every element (--tw-ring-color,
+// --tw-shadow and so on). Past this many, a rule's custom properties fold away behind one line.
+const MANY_CUSTOM = 6;
+
+function ruleDeclarations(r, winners) {
+  const line = (d) => {
+    const win =
+      winners[d.prop] && winners[d.prop].from === r.selector && winners[d.prop].value === d.value;
+    return h(
+      'div',
+      {
+        style: { textDecoration: win ? 'none' : 'line-through', opacity: win ? 1 : 0.55 },
+        title: win ? 'wins the cascade' : 'overridden (or not winning)',
+      },
+      d.prop + ': ' + d.value + (d.important ? ' !important' : '') + ';'
+    );
+  };
+  const custom = r.declarations.filter((d) => d.prop.startsWith('--'));
+  if (custom.length <= MANY_CUSTOM) return h('div', { class: 'mono' }, r.declarations.map(line));
+  return h(
+    'div',
+    { class: 'mono' },
+    r.declarations.filter((d) => !d.prop.startsWith('--')).map(line),
+    h(
+      'details',
+      { class: 'css-custom' },
+      h('summary', null, plural(custom.length, 'custom property', 'custom properties')),
+      custom.map(line)
+    )
+  );
+}
+
+// Variables this element's styles read through var() come first. The ones only declared on it
+// (usually a framework's defaults, read by nothing here) are folded away.
+function variablesSection(c) {
+  const read = new Set();
+  for (const d of [...c.rules.flatMap((r) => r.declarations), ...c.inline])
+    for (const m of String(d.value).matchAll(/var\((--[\w-]+)/g)) read.add(m[1]);
+  const rows = (names) => names.map((k) => [mono(k), mono(c.variables[k] || '(empty)')]);
+  const names = Object.keys(c.variables);
+  const used = names.filter((k) => read.has(k));
+  const unused = names.filter((k) => !read.has(k));
+  const parts = [];
+  if (used.length) parts.push(table(['Variable', 'Resolved value'], rows(used)));
+  else parts.push(h('div', { class: 'sev-info' }, 'None of these is read by the styles of this element.'));
+  if (unused.length)
+    parts.push(
+      h(
+        'details',
+        { class: 'css-unused' },
+        h('summary', null, 'Declared here but not read by this element (' + unused.length + ')'),
+        table(['Variable', 'Value'], rows(unused))
+      )
+    );
+  if (names.length > 12) {
+    const filter = h('input', {
+      type: 'search',
+      placeholder: 'Filter variables',
+      'aria-label': 'Filter variables',
+      on: {
+        input: (e) => {
+          const q = e.target.value.trim().toLowerCase();
+          for (const tr of box.querySelectorAll('tbody tr'))
+            tr.hidden = !!q && !tr.cells[0].textContent.toLowerCase().includes(q);
+          // A match among the folded rows opens the fold so it can be seen.
+          const fold = box.querySelector('details.css-unused');
+          if (fold && q) fold.open = [...fold.querySelectorAll('tbody tr')].some((tr) => !tr.hidden);
+        },
+      },
+    });
+    parts.unshift(filter);
+  }
+  const box = section('CSS variables (' + names.length + ')', ...parts);
+  return box;
 }

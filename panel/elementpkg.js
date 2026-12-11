@@ -54,19 +54,38 @@ async function elpkgSettleWidth(want) {
 
 // The same part at three window widths. Chrome resizes only a normal window, so other states are
 // skipped with a note. The window is put back in a finally block, even when a shot fails.
+// Older Chrome (116) refuses a window size that is not mostly on screen, which a window taller than
+// the screen already is. Then the same width is asked for again at the screen's height.
+async function elpkgResize(windowId, bounds) {
+  try {
+    return await chrome.windows.update(windowId, bounds);
+  } catch (e) {
+    if (!/bounds/i.test(e.message) || !(bounds.height > screen.availHeight)) throw e;
+    return chrome.windows.update(windowId, { ...bounds, top: screen.availTop, height: screen.availHeight });
+  }
+}
+
 async function elpkgWidthShots(handle, add, notes) {
   const t = await activeTab();
   const before = await chrome.windows.get(t.windowId);
-  if (before.state !== 'normal') {
+  // A maximised window is made normal for the pictures and maximised again after. Full screen and
+  // minimised are left alone.
+  if (before.state !== 'normal' && before.state !== 'maximized') {
     notes.push({ path: '(preview-responsive/)', note: 'Not written: the browser window is ' + before.state + '. Restore it to a normal window and try again.' });
     return null;
   }
-  const frame = before.width - (await exec(() => innerWidth));
+  let now = before;
+  if (before.state === 'maximized') {
+    await chrome.windows.update(t.windowId, { state: 'normal' });
+    now = await chrome.windows.get(t.windowId);
+  }
+  // Browser frame and side panel: the window is this much wider than the page inside it.
+  const frame = Math.max(0, now.width - (await exec(() => innerWidth)));
   const shots = [];
   let restored = false;
   try {
     for (const w of DFResponsive.WIDTHS) {
-      await chrome.windows.update(t.windowId, { state: 'normal', width: w + frame, height: before.height });
+      await elpkgResize(t.windowId, { state: 'normal', width: w + frame, height: now.height });
       const measured = await elpkgSettleWidth(w);
       const png = await elpkgPreview(handle);
       const file = png ? 'preview-responsive/' + w + 'px.png' : null;
@@ -77,8 +96,13 @@ async function elpkgWidthShots(handle, add, notes) {
     notes.push({ path: '(preview-responsive/)', note: 'Stopped early: ' + e.message });
   } finally {
     try {
-      await chrome.windows.update(t.windowId, { state: 'normal', left: before.left, top: before.top, width: before.width, height: before.height });
-      restored = true;
+      const back =
+        before.state === 'maximized'
+          ? await chrome.windows.update(t.windowId, { state: 'maximized' })
+          : await elpkgResize(t.windowId, { state: 'normal', left: before.left, top: before.top, width: before.width, height: before.height });
+      restored = before.state === 'maximized' ? back.state === 'maximized' : back.width === before.width && back.height === before.height;
+      if (!restored && before.state === 'maximized') notes.push({ path: '(window)', note: 'The window could not be maximised again. Maximise it by hand.' });
+      else if (!restored) notes.push({ path: '(window)', note: 'The window was taller than the screen, so it was put back at the screen height (' + back.height + 'px) and its old width.' });
     } catch (e) {
       notes.push({ path: '(window)', note: 'The window size could not be put back: ' + e.message });
     }
@@ -216,7 +240,7 @@ async function elpkgLateFiles(add, notes, css) {
     'Resources the page loaded after its first render, what was saved, and what was not and why.'
   );
   if (!items.length) notes.push({ path: 'loaded-later/', note: 'No resources loaded after the first render were seen. ' + note });
-  else notes.push({ path: 'loaded-later/', note: saved + ' of ' + items.length + ' resource(s) that loaded later were saved. ' + note });
+  else notes.push({ path: 'loaded-later/', note: saved + ' of ' + plural(items.length, 'resource') + ' that loaded later were saved. ' + note });
   return report;
 }
 
@@ -259,7 +283,7 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
   add(
     'html/in-context.html',
     '<!-- Opening tags of the ancestors (attributes limited to id, class, role, lang, dir and data-*), then the part. ' +
-      (ctx.previous ? 'Previous sibling: ' + ctx.previous + '. ' : '') + (ctx.next ? 'Next sibling: ' + ctx.next + '. ' : '') + (ctx.siblings ? ctx.siblings + ' element(s) share this parent. ' : '') + '-->\n' +
+      (ctx.previous ? 'Previous sibling: ' + ctx.previous + '. ' : '') + (ctx.next ? 'Next sibling: ' + ctx.next + '. ' : '') + (ctx.siblings ? plural(ctx.siblings, 'element') + ' share this parent. ' : '') + '-->\n' +
       ctxLines.join('\n') + (ctxLines.length ? '\n' : '') + body.join('\n') + '\n' + ctx.chain.map((x, i) => indent(depth - 1 - i) + '</' + x.tag + '>').join('\n') + '\n',
     'Where the part sits: the opening tags of its ancestors around it. For understanding the layout, not for pasting.'
   );

@@ -135,6 +135,32 @@ for (const ev of ['devforge:net-key', 'devforge:bridge-ready', 'devforge:netcap-
 <script>var n=document.createElement('noscript');n.appendChild(document.createTextNode('</noscript><img src=x onerror=alert(1)>'));document.getElementById('host').appendChild(n)</script>`
       );
     }
+    if (p === '/shift')
+      // One shift whose element stays on the page, and one whose element is removed straight after.
+      return html(
+        res,
+        `<!doctype html><title>shift</title><div id="top"></div><p id="stays">This paragraph moves down.</p><div id="gone-wrap"></div><p id="below">Below</p>
+<script>
+setTimeout(() => { document.getElementById('top').style.height = '200px'; }, 300);
+setTimeout(() => { const g = document.getElementById('gone-wrap'); g.innerHTML = '<div id="gone" style="height:150px">x</div>'; }, 700);
+setTimeout(() => { document.getElementById('gone-wrap').remove(); }, 1100);
+</script>`
+      );
+    if (p === '/oklch')
+      return html(
+        res,
+        `<!doctype html><title>oklch</title>
+<div style="background: oklch(0.2 0.02 260); padding: 8px"><p id="dark-bg" style="color: oklch(0.98 0 0)">Light text on a dark oklch background</p></div>
+<h1 id="grad" style="background: linear-gradient(90deg, #06f, #0cf); -webkit-background-clip: text; background-clip: text; color: transparent">Gradient heading</h1>
+<p id="plain" style="color: #333">Plain grey text on white</p>`
+      );
+    if (p === '/cards')
+      return html(
+        res,
+        `<!doctype html><title>cards</title>
+${Array.from({ length: 30 }, (_, i) => `<meta name="m${i}" content="v${i}">`).join('')}
+<ul id="cards"><li class="card"><h3>One</h3><a href="/one">Read</a></li><li class="card"><h3>Two</h3><a href="/two">Read</a></li><li class="card"><h3>Three</h3><a href="/three">Read</a></li></ul>`
+      );
     if (p === '/links')
       return html(
         res,
@@ -144,7 +170,13 @@ for (const ev of ['devforge:net-key', 'devforge:bridge-ready', 'devforge:netcap-
 <a id="opener" href="https://other.example/c" target="_blank" rel="opener">opener on</a>
 <a id="named" href="https://other.example/d" target="popup">named</a>
 <a id="named-safe" href="https://other.example/e" target="popup" rel="noreferrer">named safe</a>
-<a id="same" href="/x" target="popup" rel="opener">same origin</a>`
+<a id="same" href="/x" target="popup" rel="opener">same origin</a>
+<a id="badge" href="/app"><span style="display:block">Get it on</span><span style="display:block">Google Play</span></a>
+<a id="icon" href="/social" aria-label="Follow us"><svg width="16" height="16"></svg></a>
+<a id="logo" href="/home"><img src="data:," alt="Home page"></a>
+<a id="svg-title" href="/sponsor"><svg width="16" height="16"><title>Sponsor logo</title></svg></a>
+<span id="lab">Partner site</span><a id="labelled" href="/partner" aria-labelledby="lab"><svg width="16" height="16"></svg></a>
+<a id="bare" href="/bare"><svg width="16" height="16"></svg></a>`
       );
     if (p === '/hostile-proto')
       // Runs first thing (after document_start scripts) and poisons the built-ins an entry point might
@@ -199,10 +231,90 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
 </script></body></html>`);
       }, 1200);
     }
+    if (p === '/pc-slow') {
+      // For Page Compare's "Open and take B": the last heading arrives 1.5 s after the first, so a
+      // snapshot taken before the page has loaded misses it.
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.write('<!doctype html><html><head><title>pc slow</title></head><body><h1>Loading page</h1>');
+      return setTimeout(() => res.end('<h2>Arrived at the end</h2></body></html>'), 1500);
+    }
     if (p === '/.well-known/security.txt') return text(res, 'not found', 'text/plain', 404);
     return text(res, '<h1>Not Found</h1>', 'text/html', 404);
   });
 
+
+  // A small site for "Mirror this site": pages that link to each other, a page robots.txt keeps out,
+  // redirects inside and out of the site, a file that is not a page and a long chain of pages for
+  // the page limit.
+  const MIRROR_PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
+  const mpage = (title, body, head = '') => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
+  const mirror = await listen((req, res, u) => {
+    const p = u.pathname;
+    if (p === '/robots.txt') return text(res, 'User-agent: *\nDisallow: /private/\n');
+    if (p === '/')
+      return html(
+        res,
+        mpage(
+          'Mirror home',
+          `<h1>Mirror home</h1><a href="/about">About</a> <a href="/docs/">Docs</a> <a href="/docs/intro.html#top">Intro</a> <a href="/private/plans">Plans</a>
+<a href="/report.pdf">Report</a> <a href="https://other.example/">Elsewhere</a> <a href="mailto:a@example.com">Mail</a> <a href="/old">Old</a> <a href="/away">Away</a>
+<a href="/notes">Notes</a> <a href="/chain/1">Chain</a> <img src="/img/logo.png" alt="logo">`,
+          '<link rel="stylesheet" href="/css/site.css"><link rel="stylesheet" href="/style.php?v=1"><style>.tag{mask-image:url(/img/icon.svg)}</style><script src="/js/app.js"></script>'
+        )
+      );
+    if (p === '/about') return html(res, mpage('About us', '<h1>About us</h1><a href="/">Home</a> <a href="/missing">Gone</a>'));
+    if (p === '/docs/') return html(res, mpage('Docs', '<h1>Docs</h1><a href="intro.html">Intro</a> <img src="../img/logo.png" srcset="../img/logo.png 1x, /img/big.png 2x" alt="">', '<link rel="stylesheet" href="../css/site.css">'));
+    if (p === '/docs/intro.html') return html(res, mpage('Intro', '<h1 id="top">Intro</h1><a href="../about">About</a> <a href="/docs/">Back</a>'));
+    if (p === '/private/plans') return html(res, mpage('Plans', '<h1>Secret plans</h1>'));
+    if (p === '/old') {
+      res.writeHead(301, { location: '/about' });
+      return res.end();
+    }
+    if (p === '/away') {
+      res.writeHead(302, { location: `http://127.0.0.1:${sink.port}/secret` });
+      return res.end();
+    }
+    if (p === '/notes') return text(res, 'plain notes');
+    if (p === '/slow-start') return html(res, mpage('Slow start', '<a href="/slow-page">Slow</a> <a href="/about">About</a>'));
+    if (p === '/slow-page') {
+      // Answers after 6 s, past the 2 s limit the test sets.
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.write('<!doctype html><title>slow</title>');
+      return setTimeout(() => res.end('<p>late</p>'), 6000);
+    }
+    // Pages built by a script after they load, the way single-page apps work. The server HTML has no
+    // heading and no links; the script adds them a moment later.
+    if (p === '/app/' || p === '/app/second') return html(res, mpage('App', '<div id="root">Loading</div>', '<script src="/js/build.js"></script>'));
+    if (p === '/js/build.js')
+      return text(
+        res,
+        `document.addEventListener('DOMContentLoaded', () => setTimeout(() => {
+  const second = location.pathname === '/app/second';
+  document.getElementById('root').innerHTML = second ? '<h1>Second, built by script</h1><a href="/app/">Back</a>' : '<h1>Built by script</h1><a href="/app/second">Second</a>';
+}, 600));`,
+        'application/javascript'
+      );
+    if (p.startsWith('/chain/')) {
+      const n = Number(p.slice(7)) || 1;
+      return html(res, mpage('Chain ' + n, `<h1>Chain ${n}</h1><a href="/chain/${n + 1}">Next</a>`));
+    }
+    if (p === '/css/site.css') return text(res, 'body{background:url(../img/bg.png)}@font-face{font-family:x;src:url(/fonts/a.woff2)}h1::before{content:"";display:inline-block;width:9px;height:9px;background:red;-webkit-mask-image:url(../img/icon.svg);mask-image:url(../img/icon.svg)}h1::after{content:"";display:inline-block;width:9px;height:9px;background:blue;-webkit-mask-image:url(/icons?name=dot);mask-image:url(/icons?name=dot)}', 'text/css');
+    // An icon behind an address with no file ending, like Wikipedia's load.php?image=….
+    if (p === '/icons') return text(res, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><circle cx="4" cy="4" r="4"/></svg>', 'image/svg+xml');
+    if (p === '/img/icon.svg') return text(res, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>', 'image/svg+xml');
+    // A stylesheet behind a script address, the way Wikipedia serves its CSS from load.php.
+    if (p === '/style.php') return text(res, 'h1{color:rgb(1,2,3)}', 'text/css; charset=utf-8');
+    if (p === '/js/app.js') return text(res, `var key="${FAKE.aws}";`, 'application/javascript');
+    if (p === '/img/logo.png' || p === '/img/bg.png' || p === '/img/big.png') {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      return res.end(MIRROR_PNG);
+    }
+    if (p === '/fonts/a.woff2') {
+      res.writeHead(200, { 'content-type': 'font/woff2' });
+      return res.end(Buffer.from('774f4632000100000000000000000000', 'hex'));
+    }
+    return text(res, '<h1>Not Found</h1>', 'text/html', 404);
+  });
 
   // Bytes that look like a font and an image, so downloads have real binary content to carry.
   const FONT_BYTES = Buffer.from('774f4632000100000000000000000000', 'hex');
@@ -308,7 +420,7 @@ customElements.define('fancy-card', FancyCard);
       return text(
         res,
         `.rich{font-family:Georgia,serif;color:#333;line-height:1.4}
-.rich .badge{background-size:cover;padding:4px;mask-image:url(/demo/img/mask.png)}
+.rich .badge{background-size:cover;padding:4px;-webkit-mask-image:url(/demo/img/mask.png);mask-image:url(/demo/img/mask.png)}
 .rich .note::before{content:url(/demo/img/icon-before.png)}
 .rich .vue-like[data-v-7ba5bd90]{color:#06c}
 .unrelated-sheet-rule{color:red}`,
@@ -427,9 +539,10 @@ document.getElementById('data').addEventListener('click', function () { fetch('/
     spa,
     sink,
     demo,
+    mirror,
     FAKE,
     async close() {
-      for (const s of [vuln, spa, sink, demo]) await new Promise((r) => s.server.close(r));
+      for (const s of [vuln, spa, sink, demo, mirror]) await new Promise((r) => s.server.close(r));
     },
   };
 }

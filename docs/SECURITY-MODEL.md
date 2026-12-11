@@ -22,9 +22,9 @@ only place `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon
   page script could ask for the key. A test fails if that option is ever used.
 
 Limits: on-demand capture starts after the page's own scripts. A page that replaced a built-in
-before DevForge was injected can weaken that guarantee. When capture starts on demand, the panel checks
-22 built-ins through a clean frame and warns in the Network tab if the page replaced any of them. Capture from page start (Settings) runs
-before page scripts and is the stronger mode. Until the document has loaded, a page script can send
+before DevForge was injected can weaken that guarantee. When capture starts on demand, the panel
+checks 22 built-ins through a clean frame and warns in the Network tab if the page replaced any of
+them. Capture from page start (Settings) runs before page scripts and is the stronger mode. Until the document has loaded, a page script can send
 `netbridge.js` a fake key; that can only make capture unreachable, it never reveals the real key.
 
 ## 2. Downloads of page-derived addresses
@@ -155,12 +155,12 @@ form and give a wrong string, never an error.
 
 ## 8. Findings in other formats
 
-- **SARIF 2.1.0** (`lib/sarif.js`). Each finding is one result. The result keeps the title, the rule
+- SARIF 2.1.0 (`lib/sarif.js`). Each finding is one result. The result keeps the title, the rule
   id, the severity and the address without its query string or fragment. Details and evidence are not
   written, so a value that a finding quotes stays in the report. The file is checked against the
-  fields SARIF 2.1.0 requires before it is saved. The optional `$schema` field is left out so the file
-  names no address outside the AI sites.
-- **OWASP ASVS 4.0.3** (chapter level). Each theme is placed in one chapter. Requirement numbers are
+  fields SARIF 2.1.0 requires before it is saved. The optional `$schema` field is left out, so the code holds
+  no web address apart from the AI chat sites.
+- OWASP ASVS 4.0.3, at chapter level. Each theme is placed in one chapter. Requirement numbers are
   not given, because they were not checked against the ASVS text. A theme that fits no chapter is
   shown as not mapped.
 

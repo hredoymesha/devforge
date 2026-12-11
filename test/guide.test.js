@@ -31,6 +31,15 @@ test('the tab order and the overflow groups know the Guide tab', () => {
   assert.match(boot, /\['Start', \['home', 'guide'\]\]/);
 });
 
+// A tab missing from ORDER sorts to the front of the tab bar, and the a11y and layout runs, which
+// read ORDER, would skip it.
+test('every registered tab is in the tab order', () => {
+  const order = read('panel/boot.js').match(/const ORDER = \[([\s\S]*?)\];/)[1];
+  const listed = [...order.matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+  assert.deepEqual(tabIds.filter((id) => !listed.includes(id)), []);
+  assert.deepEqual(listed.filter((id) => !tabIds.includes(id)), []);
+});
+
 test('sentences are short: average under 15 words, none over 25', () => {
   const s = G.readingStats();
   assert.ok(s.sentences > 100);

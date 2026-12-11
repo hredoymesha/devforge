@@ -111,13 +111,13 @@ async function secRunScan(opts) {
     data.scripts.inline = facts.inlineScripts || [];
     setCheck('page', 'done');
     setCheck('cookies', 'done', 'Script-visible cookies and web-storage key names. Names only.');
-    setCheck('libraries', 'done', facts.scripts.length + ' script address(es) examined.');
+    setCheck('libraries', 'done', plural(facts.scripts.length, 'script address', 'script addresses') + ' examined.');
     check();
 
     /* ---- observed traffic from the Network tab ---- */
     if (typeof net !== 'undefined' && net.captureOn && net.rows.size) {
       data.traffic = { entries: [...net.rows.values()] };
-      setCheck('traffic', 'done', net.rows.size + ' captured request(s) analysed.');
+      setCheck('traffic', 'done', plural(net.rows.size, 'captured request') + ' analysed.');
     } else {
       setCheck('traffic', 'skipped', 'Network capture was off. Turn it on in the Network tab, use the site, then scan again to include the requests the page makes.');
     }
@@ -207,7 +207,7 @@ async function secRunScan(opts) {
       setCheck(
         'scripts',
         failedScripts || skippedScripts ? 'partial' : 'done',
-        data.scripts.items.length + ' same-origin script(s) read from cache or server' + (skippedScripts ? '; ' + skippedScripts + ' more were not read (level limit)' : '') + (failedScripts ? '; ' + failedScripts + ' could not be read' : '') + '. Third-party scripts are not fetched.',
+        plural(data.scripts.items.length, 'same-origin script') + ' read from cache or server' + (skippedScripts ? '; ' + skippedScripts + ' more were not read (level limit)' : '') + (failedScripts ? '; ' + failedScripts + ' could not be read' : '') + '. Third-party scripts are not fetched.',
         used - before
       );
 
@@ -230,7 +230,7 @@ async function secRunScan(opts) {
       setCheck(
         'probes',
         ran < probes.length ? 'partial' : 'done',
-        ran < probes.length ? 'Request limit reached after ' + ran + ' of ' + probes.length + ' paths. Raise the limit or choose a deeper level to run the rest.' : ran + ' path(s) requested. A hit needs a matching file signature, not just HTTP 200.',
+        ran < probes.length ? 'Request limit reached after ' + ran + ' of ' + probes.length + ' paths. Raise the limit or choose a deeper level to run the rest.' : plural(ran, 'path') + ' requested. A hit needs a matching file signature, not just HTTP 200.',
         used - before
       );
     }
@@ -246,7 +246,7 @@ async function secRunScan(opts) {
     const exact = await secExactCookies(target.origin);
     if (exact) {
       data.cookies = { exact: true, list: exact };
-      setCheck('cookie-flags', 'done', exact.length + ' cookie(s); values are never read.');
+      setCheck('cookie-flags', 'done', plural(exact.length, 'cookie') + '; values are never read.');
     } else setCheck('cookie-flags', 'skipped', 'Optional permission not granted, so HttpOnly and SameSite flags are unknown. Use "Allow cookie flag checks" to enable it.');
   } catch (e) {
     setCheck('cookie-flags', 'failed', e.message);

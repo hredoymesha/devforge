@@ -39,7 +39,7 @@ test('discoverCssUrls lists web addresses once, ignores data: and fragments', ()
   assert.deepEqual(Site.discoverCssUrls(css, 'https://a.example/s/x.css').sort(), ['https://a.example/i.png', 'https://a.example/more.css', 'https://cdn.example/f.css']);
 });
 
-test('regression: a stylesheet of "url(" and spaces no longer freezes the rewrite', () => {
+test('a stylesheet of "url(" and spaces no longer freezes the rewrite', () => {
   const hostile = 'url(' + ' '.repeat(8000);
   const t = Date.now();
   Site.rewriteCss(hostile, 'https://a.example/x.css', 'x.css', MAP);
@@ -48,13 +48,13 @@ test('regression: a stylesheet of "url(" and spaces no longer freezes the rewrit
   assert.ok(Date.now() - t < 500, 'took ' + (Date.now() - t) + ' ms');
 });
 
-test('regression: file names cannot carry control or direction-changing characters', () => {
+test('file names cannot carry control or direction-changing characters', () => {
   const rlo = String.fromCharCode(0x202e);
   assert.ok(!Site.sanitizePath('photo' + rlo + 'gpj.exe').includes(rlo));
   assert.equal(Site.sanitizePath('a/b' + String.fromCharCode(0) + 'c'), 'a/b_c');
 });
 
-test('regression: ZIP entry names drop NUL and direction controls, trailing dots and colons', async () => {
+test('ZIP entry names drop NUL and direction controls, trailing dots and colons', async () => {
   const names = async (paths) => {
     const buf = Buffer.from(await Zip.build(paths.map((p) => ({ path: p, data: 'x' }))).arrayBuffer());
     const out = [];

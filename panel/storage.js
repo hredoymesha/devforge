@@ -323,7 +323,7 @@ registerTab('storage', 'Storage', async (v) => {
       };
       const note = res.capped ? ' The export stopped at ' + fmtBytes(DFStorageView.LIMITS.exportBytes) + ', so it is partial.' : res.more ? ' The export stopped at ' + DFStorageView.LIMITS.exportRecords + ' records, so it is partial.' : '';
       await saveGuarded('idb-' + slug(db) + '-' + slug(st.name) + '-' + stamp() + '.json', JSON.stringify(doc, null, 2) + '\n', 'application/json');
-      status('Exported ' + res.rows.length + ' record(s).' + note, res.more || res.capped ? '' : 'ok');
+      status('Exported ' + plural(res.rows.length, 'record') + '.' + note, res.more || res.capped ? '' : 'ok');
     } catch (e) {
       toast(e.message);
     }
@@ -410,7 +410,8 @@ registerTab('storage', 'Storage', async (v) => {
     if (!safe) return;
     const root = 'cache-' + slug(name) + '-' + stamp();
     download(root + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-    status('Cache exported: ' + files.length - 1 + ' file(s), ' + fmtBytes(total) + '.' + (stopped ? ' ' + stopped : ''), stopped ? '' : 'ok');
+    // files includes manifest.json, which is not a cached response.
+    status('Cache exported: ' + plural(files.length - 1, 'file') + ', ' + fmtBytes(total) + '.' + (stopped ? ' ' + stopped : ''), stopped ? '' : 'ok');
   };
 
   const unregisterSw = async (scope) => {

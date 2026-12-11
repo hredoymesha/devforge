@@ -294,7 +294,7 @@ test('detectors stay fast on hostile text (time budget)', () => {
   }
 });
 
-test('regression: an app that answers every path with a changing HTML shell triggers no probe' + where(), () => {
+test('an app that answers every path with a changing HTML shell triggers no probe' + where(), () => {
   const r = gen.rng(SEED + 11);
   const words = ['Dashboard', 'Sign in', 'Admin', 'Loading', 'Debug console', 'Index', 'Stack overview', 'Error budget', 'Log in', 'Welcome', 'Docs', 'API reference', 'Status'];
   for (let i = 0; i < 300; i++) {

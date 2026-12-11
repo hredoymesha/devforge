@@ -44,7 +44,7 @@ const BUNDLE_GROUPS = [
     ['network', 'Network payloads and HTTP archive (HAR)', 'Needs Network capture to be on. Responses as JSON / XML / text files plus one .har.'],
   ]],
   ['Application', [
-    ['cookies', 'Cookies (those scripts can read)', 'HttpOnly cookies are hidden from scripts by design.'],
+    ['cookies', 'Cookies (those scripts can read)', 'HttpOnly cookies cannot be read by scripts.'],
     ['local', 'localStorage', ''],
     ['session', 'sessionStorage', ''],
     ['idb', 'IndexedDB and Cache Storage overview', 'Database and store names with record counts, not the records.'],
@@ -296,7 +296,7 @@ function bundleSection() {
   const boxes = [];
   const refresh = () => {
     const n = picked.size + wsPicked.size;
-    summary.textContent = n ? n + ' item(s) selected' : 'Nothing selected yet';
+    summary.textContent = n ? plural(n, 'item') + ' selected' : 'Nothing selected yet';
     for (const b of buttons) b.disabled = !n;
   };
   const groupEl = ([title, list]) => {
@@ -335,7 +335,7 @@ function bundleSection() {
       }
     }
     const bad = report.filter((r) => r.status === 'failed' || r.status === 'skipped' || r.status === 'partial');
-    status(files.length - 2 + ' file(s) exported' + (bad.length ? '; ' + bad.length + ' item(s) incomplete: see _manifest.json (' + bad.map((b) => b.item + ': ' + b.status).join(', ') + ')' : '.'), bad.length ? '' : 'ok');
+    status(plural(files.length - 2, 'file') + ' exported' + (bad.length ? '; ' + plural(bad.length, 'item') + ' incomplete: see _manifest.json (' + bad.map((b) => b.item + ': ' + b.status).join(', ') + ')' : '.'), bad.length ? '' : 'ok');
   };
   const buttons = [
     h('button', { class: 'primary', id: 'bundle-zip', disabled: true, on: { click: () => run('zip') } }, icon('download', 14), ' Download selected as one ZIP'),

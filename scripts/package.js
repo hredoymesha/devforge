@@ -10,8 +10,9 @@ const crypto = require('node:crypto');
 const DFZip = require('../lib/zip.js');
 
 const root = path.resolve(__dirname, '..');
-const EXTENSION = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'agent', 'lib', 'panel', 'icons'];
-const SKIP_DIRS = new Set(['node_modules', '.git', 'release-out', 'dist', 'build', 'coverage']);
+const EXTENSION = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'agent', 'lib', 'panel', 'icons', 'fonts'];
+// '0 Info' holds local plans and notes; it is git-ignored and never shipped.
+const SKIP_DIRS = new Set(['node_modules', '.git', 'release-out', 'dist', 'build', 'coverage', '0 Info']);
 const SKIP_FILE = /\.(zip|crx|pem|log|bak)$|^\.env|^\.DS_Store$|^Thumbs\.db$/i;
 const STAMP = new Date(2026, 0, 1, 0, 0, 0); // local fields, so the DOS time is the same everywhere
 
@@ -71,4 +72,4 @@ if (require.main === module) {
     process.exit(1);
   });
 }
-module.exports = { main, extensionFiles, EXTENSION };
+module.exports = { main, extensionFiles, EXTENSION, SKIP_DIRS };

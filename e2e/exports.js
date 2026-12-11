@@ -10,6 +10,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { startFixtures, FAKE } = require('./fixtures.js');
 const { splitReports } = require('./violations.js');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
 function loadPlaywright() {
   for (const id of ['playwright', process.env.PLAYWRIGHT_MODULE, '/opt/node-tools/node_modules/playwright']) {
@@ -24,7 +25,7 @@ function loadPlaywright() {
 }
 const { chromium } = loadPlaywright();
 const root = path.resolve(__dirname, '..');
-const EXT_FILES = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons'];
+const EXT_FILES = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons', 'fonts'];
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -78,7 +79,7 @@ async function openPanel(env, targetUrl) {
     const ttv = await panel.evaluate(() => window.__ttv || []).catch(() => []);
     // Every session here exports pages, and exporting parses their markup in the panel.
     const failing = splitReports(ttv).other;
-    check('no Trusted Types violation in this panel session', failing.length === 0, failing.length + ' refusal(s), first 5: ' + failing.slice(0, 5).join(' | '));
+    check('no Trusted Types violation in this panel session', failing.length === 0, plural(failing.length, 'refusal') + ', first 5: ' + failing.slice(0, 5).join(' | '));
     await close();
     await target.close();
   };
@@ -125,6 +126,40 @@ async function main() {
     console.log('\nExport: one part');
     const { panel, target, errors } = await openPanel(env, demo);
     await selectPart(panel, '#promo');
+    // The blue selection box is hidden before a picture is taken. A scroll or a window resize during the
+    // capture (the 3 widths) must not draw it again, or it shows up in preview.png.
+    {
+      const rect = await target.evaluate(() => {
+        const r = document.querySelector('#promo').getBoundingClientRect();
+        return { x: Math.max(0, r.x), y: Math.max(0, r.y), width: Math.min(r.width, 300), height: Math.min(r.height, 120) };
+      });
+      // Share of pixels tinted blue like the box (the test page itself has no blue in this area).
+      const blueShare = (png) =>
+        panel.evaluate(async (b64) => {
+          const img = new Image();
+          img.src = 'data:image/png;base64,' + b64;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let blue = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i + 2] - d[i] > 20) blue++;
+          return blue / (d.length / 4);
+        }, png.toString('base64'));
+      const shown = await blueShare(await target.screenshot({ clip: rect }));
+      await panel.evaluate(() => call('clearHighlight'));
+      await target.waitForTimeout(150);
+      await target.evaluate(() => {
+        document.dispatchEvent(new Event('scroll'));
+        window.dispatchEvent(new Event('resize'));
+      });
+      await target.waitForTimeout(250);
+      const after = await blueShare(await target.screenshot({ clip: rect }));
+      check('a hidden selection box stays hidden when the page scrolls or the window is resized', shown > 0.02 && after < shown / 10, JSON.stringify({ shown, after }));
+    }
     await panel.evaluate(() => show('export'));
     await panel.waitForSelector('#el-zip');
     const zip = await saveDownload(panel, () => panel.click('#el-zip'), scratch);

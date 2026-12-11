@@ -113,7 +113,8 @@ async function runSiteDownload(opts, ui) {
     queue = [],
     files = [],
     report = [],
-    fetched = new Map();
+    fetched = new Map(),
+    inline = new Map();
   const counts = { saved: 0, failed: 0, skipped: 0, mapFiles: 0 };
   let total = 0,
     inflight = 0,
@@ -162,7 +163,10 @@ async function runSiteDownload(opts, ui) {
     const path = DFSite.urlToPath(n, used);
     queue.push({ url: n, kind, path, via });
   };
-  scan.resources.forEach((r) => enqueue(r.url, r.kind, (r.via || [])[0]));
+  // The scan lists a url() from a stylesheet with no known ending as "other"; it is an image (an
+  // icon from load.php?image=…), so the images option decides.
+  const fromCss = (r) => (r.via || []).some((v) => v === 'css url()' || v === 'style attr');
+  scan.resources.forEach((r) => enqueue(r.url, (!r.kind || r.kind === 'other') && fromCss(r) ? 'image' : r.kind, (r.via || [])[0]));
   // Resources the page loaded after its first render, when the user watched for them (agent/late.js).
   if (opts.late) {
     const got = await call('lateList').catch(() => null);
@@ -222,6 +226,13 @@ async function runSiteDownload(opts, ui) {
     }
     total += r.bytes.length;
     counts.saved++;
+    // Saved under the ending its type calls for, so the snapshot opens from disk (a stylesheet sent
+    // from load.php is saved as load.php….css). Small SVGs and fonts also go into the stylesheets.
+    const typed = DFMirror.fileUrlFor(it.url, r.type);
+    if (typed !== it.url) it.path = DFSite.urlToPath(typed, used);
+    if (/^text\/css\b/i.test(r.type || '') && it.kind !== 'css') it.kind = 'css';
+    const mime = DFMirror.inlineType(r.type, r.bytes.length);
+    if (mime) inline.set(it.url, DFMirror.dataUrl(mime, r.bytes));
     okMap.set(it.url, it.path);
     files.push({ path: it.path, data: r.bytes });
     report.push({
@@ -236,7 +247,9 @@ async function runSiteDownload(opts, ui) {
       const text = r.bytes.length < 12e6 ? dec.decode(r.bytes) : '';
       if (it.kind === 'css') {
         fetched.set(it.url, { text, path: it.path, kind: 'css' });
-        DFSite.discoverCssUrls(text, it.url).forEach((u) => enqueue(u, null, 'css:' + it.path));
+        // A stylesheet names images and fonts. One without a known ending (an icon served from
+        // load.php?image=…) counts as an image, so the images option decides, not "unknown types".
+        DFSite.discoverCssUrls(text, it.url).forEach((u) => enqueue(u, DFSite.kindFromUrl(u) || 'image', 'css:' + it.path));
       }
       if (it.kind === 'html') fetched.set(it.url, { text, path: it.path, kind: 'html' });
       if ((it.kind === 'css' || it.kind === 'js') && opts.sourceMaps) {
@@ -275,10 +288,7 @@ async function runSiteDownload(opts, ui) {
       status: res.error ? 'failed' : 'extracted',
       reason:
         res.error ||
-        res.files.length +
-          ' original source file(s) with embedded content; ' +
-          res.skippedNoContent +
-          ' listed without content',
+        plural(res.files.length, 'original source file') + ' with embedded content; ' + res.skippedNoContent + ' listed without content',
       path: dir,
     });
   }
@@ -317,12 +327,12 @@ async function runSiteDownload(opts, ui) {
   let rewrittenCss = 0;
   for (const [url, f] of fetched) {
     if (f.kind === 'css' && f.text) {
-      const out = DFSite.rewriteCss(f.text, url, f.path, okMap);
+      const out = DFSite.rewriteCss(DFMirror.inlineCss(f.text, url, (u) => inline.get(u)), url, f.path, okMap);
       if (out !== f.text) rewrittenCss++;
       const e = files.find((x) => x.path === f.path);
       if (e) e.data = enc.encode(out);
     } else if (f.kind === 'html' && f.text && url !== DFSite.norm(pageUrl)) {
-      const out = DFSite.rewriteHtml(f.text, url, f.path, okMap).html;
+      const out = DFSite.rewriteHtml(f.text, url, f.path, okMap, { css: (t) => DFMirror.inlineCss(t, url, (u) => inline.get(u)) }).html;
       const e = files.find((x) => x.path === f.path);
       if (e) e.data = enc.encode(out);
     }
@@ -331,7 +341,7 @@ async function runSiteDownload(opts, ui) {
   let snapshot = null;
   try {
     const dom = await call('fullDom', !!opts.keepScripts);
-    const rw = DFSite.rewriteHtml(dom, scan.base, 'index.html', okMap);
+    const rw = DFSite.rewriteHtml(dom, scan.base, 'index.html', okMap, { css: (t) => DFMirror.inlineCss(t, scan.base, (u) => inline.get(u)) });
     snapshot = rw.rewritten;
     extra.push({ path: 'index.html', data: enc.encode(rw.html) });
   } catch (e) {
@@ -436,7 +446,7 @@ async function runSiteDownload(opts, ui) {
         '',
         'A copy of the files that ' + pageUrl + ' loads, made on ' + summary.generatedAt + (cancelled ? ' (cancelled, so it is partial)' : '') + '.',
         '',
-        'Saved: ' + counts.saved + ' files (' + kinds + '), ' + fmtBytes(total) + ' in total. ' + counts.failed + ' could not be downloaded and ' + counts.skipped + ' were skipped on purpose; ' + (counts.mapFiles ? counts.mapFiles + ' original source files were recovered from source maps.' : 'no source maps with embedded sources were found.'),
+        'Saved: ' + plural(counts.saved, 'file') + ' (' + kinds + '), ' + fmtBytes(total) + ' in total. ' + counts.failed + ' could not be downloaded and ' + counts.skipped + ' were skipped (`_devforge/report.json` gives the reason for each). ' + (counts.mapFiles ? plural(counts.mapFiles, 'original source file') + ' came back from source maps.' : 'No source maps with embedded sources were found.'),
         '',
         '## Where things are',
         '',
@@ -543,7 +553,7 @@ registerTab('site', 'Site', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        `${s.resources.length} resource URL(s) discovered (DOM + readable CSS + Performance entries), ${s.inlineScripts.length} inline script(s), ${s.inlineStyles.length} inline style block(s). Observed, not exhaustive: lazy-loaded files not yet requested are not listed.`
+        `${plural(s.resources.length, 'resource URL')} discovered (DOM + readable CSS + Performance entries), ${plural(s.inlineScripts.length, 'inline script')}, ${plural(s.inlineStyles.length, 'inline style block')}. Observed, not exhaustive: lazy-loaded files not yet requested are not listed.`
       ),
       table(
         ['Kind', 'URLs', 'Third-party'],
@@ -555,8 +565,7 @@ registerTab('site', 'Site', async (v) => {
         ? h(
             'div',
             { class: 'sev-warn' },
-            s.unreadableSheets.length +
-              ' cross-origin stylesheet(s) have unreadable rules; they are still downloaded as files, which also reveals their @imports and fonts.'
+            plural(s.unreadableSheets.length, 'cross-origin stylesheet') + ' with rules that cannot be read. They are still downloaded as files, which also shows their @imports and fonts.'
           )
         : '',
       siteS.tech.length
@@ -574,8 +583,7 @@ registerTab('site', 'Site', async (v) => {
         ? h(
             'div',
             { class: 'sev-info' },
-            s.captured.length +
-              ' API response(s) from Network capture can be included (nothing is re-requested).'
+            plural(s.captured.length, 'API response') + ' from Network capture can be included (nothing is requested again).'
           )
         : h(
             'div',
@@ -688,7 +696,7 @@ registerTab('site', 'Site', async (v) => {
                   h(
                     'div',
                     { class: c.failed ? 'sev-warn' : 'sev-ok' },
-                    `${res.summary.cancelled ? 'CANCELLED (partial). ' : ''}Saved ${c.saved} file(s) (${fmtBytes(res.summary.totalBytes)}), ${c.mapFiles} original source file(s) from source maps, ${c.failed} failed, ${c.skipped} skipped. ZIP: ${res.files.length} entries.`
+                    `${res.summary.cancelled ? 'CANCELLED (partial). ' : ''}Saved ${plural(c.saved, 'file')} (${fmtBytes(res.summary.totalBytes)}), ${plural(c.mapFiles, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped. ZIP: ${res.files.length} entries.`
                   ),
                   perm.denied.length
                     ? h(
@@ -762,6 +770,7 @@ registerTab('site', 'Site', async (v) => {
     ),
     prog,
     out,
+    siteMirrorSection(),
     siteBundleSection()
   );
   if (siteS.scan) draw();

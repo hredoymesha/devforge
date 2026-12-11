@@ -38,9 +38,88 @@ function issueTable(issues, onSel) {
       )
     : h('div', { class: 'empty sev-info' }, 'No issues found by these checks.');
 }
+// Style rules whose selector matches nothing on the page now. A guess, and the view says so.
+function unusedCssView(r) {
+  const readable = r.sheets.filter((x) => x.readable);
+  const blocked = r.sheets.filter((x) => !x.readable);
+  const sum = (k) => readable.reduce((n, x) => n + x[k], 0);
+  const rules = sum('rules');
+  const unused = sum('unused');
+  const host = (() => {
+    try {
+      return new URL(DF.state.url).host;
+    } catch (_) {
+      return 'page';
+    }
+  })();
+  const listText = () =>
+    ['/* Style rules that matched nothing on ' + host + ' when DevForge checked. A guess: check before you delete. */']
+      .concat(
+        ...readable
+          .filter((x) => x.list.length)
+          .map((x) => ['', '/* ' + x.source.replace(/\*\//g, '* /') + ' */', ...x.list.map((l) => l.selector)])
+      )
+      .join('\n') + '\n';
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '-');
+  const nb = (t) => String(t).replace(/ /g, '\u00a0');
+  // A stylesheet address can be very long; the table shows the site and path, the tooltip all of it.
+  const short = (src) => {
+    try {
+      const u = new URL(src);
+      return u.origin + u.pathname + (u.search ? '?…' : '');
+    } catch (_) {
+      return src;
+    }
+  };
+  const srcEl = (src) => h('span', { class: 'mono', title: src }, short(src));
+  return section(
+    'Unused CSS (a guess): ' + plural(unused, 'rule') + ' of ' + rules + ' match nothing now',
+    h(
+      'div',
+      { class: 'card sev-warn', id: 'aud-unused-note' },
+      'This is a guess. It checks only what this page shows right now. A rule can be for another page, a menu that is closed, a message that has not appeared, or content that loads later. Check before you delete anything.'
+    ),
+    readable.length
+      ? table(
+          ['Stylesheet', 'Rules', 'Match nothing now', 'Size of those', 'For other screens or print', 'Could not test'],
+          readable.map((x) => [srcEl(x.source), x.rules, nb(x.unused + ' (' + pct(x.unused, x.rules) + ')'), nb(fmtBytes(x.unusedBytes)), x.inactive, x.unknown])
+        )
+      : h('div', { class: 'sev-info' }, 'No stylesheet on this page could be read.'),
+    blocked.length
+      ? h(
+          'div',
+          { class: 'sev-info' },
+          h('b', null, plural(blocked.length, 'stylesheet') + ' from another site could not be read, so ' + (blocked.length === 1 ? 'it is' : 'they are') + ' not counted: '),
+          blocked.map((x) => h('div', null, srcEl(x.source)))
+        )
+      : '',
+    readable
+      .filter((x) => x.list.length)
+      .map((x) =>
+        h(
+          'details',
+          { class: 'aud-unused-sheet' },
+          h('summary', { title: x.source }, short(x.source) + ' (' + plural(x.unused, 'rule') + (x.unused > x.list.length ? ', first ' + x.list.length + ' shown' : '') + ')'),
+          table(['Selector', 'Size'], x.list.map((l) => [mono(l.selector), nb(fmtBytes(l.bytes))]))
+        )
+      ),
+    r.stopped ? h('div', { class: 'sev-warn' }, 'Stopped after ' + plural(r.checked, 'rule') + ' to keep the page responsive. The numbers above cover those only.') : '',
+    h('div', { class: 'sev-info' }, 'States such as :hover and :focus, and parts such as ::before, are left off a selector before it is tested. Styles inside shadow DOM are not checked, and a nested rule counts with the rule around it.'),
+    unused
+      ? h(
+          'div',
+          { class: 'row' },
+          h('button', { id: 'aud-unused-dl', on: { click: () => saveGuarded('unused-css-' + host.replace(/[^\w.-]/g, '_') + '-' + stamp() + '.txt', listText(), 'text/plain') } }, 'Download the list')
+        )
+      : ''
+  );
+}
+
 registerTab('audit', 'Audit', async (v) => {
   const out = h('div');
-  const run = (label, fn) => async () => {
+  const run = (label, fn) => async (ev) => {
+    // Highlight the button whose results are on screen.
+    for (const b of ev.currentTarget.parentElement.querySelectorAll('button')) b.classList.toggle('primary', b === ev.currentTarget);
     clear(out).append(loading(label));
     try {
       await fn(out);
@@ -91,8 +170,11 @@ registerTab('audit', 'Audit', async (v) => {
                     'DOM nodes': p.domCount,
                     'max depth': p.maxDepth,
                     resources: p.resourceCount,
-                    timing: p.timing ? JSON.stringify(p.timing) : '-',
-                    paints: JSON.stringify(p.paints),
+                    'first byte': p.timing ? p.timing.ttfb + ' ms' : '-',
+                    'DOM ready': p.timing ? p.timing.domContentLoaded + ' ms' : '-',
+                    'page loaded': p.timing ? p.timing.load + ' ms' : '-',
+                    'page size': p.timing && p.timing.transferSize ? Math.round(p.timing.transferSize / 1024) + ' KB' : '-',
+                    ...Object.fromEntries(Object.entries(p.paints).map(([k, ms]) => [k.replace(/-/g, ' '), ms + ' ms'])),
                     'long tasks': p.longTasks,
                   }),
                   h('h2', null, 'Optimization suggestions'),
@@ -132,7 +214,7 @@ registerTab('audit', 'Audit', async (v) => {
                           click: async () => {
                             try {
                               await call('observeLongTasks');
-                              toast('Observing long tasks - interact, then run Performance again.');
+                              toast('Watching for long tasks. Use the page, then run Performance again.');
                             } catch (e) {
                               toast(e.message);
                             }
@@ -259,6 +341,18 @@ registerTab('audit', 'Audit', async (v) => {
           },
         },
         'Responsive'
+      ),
+      h(
+        'button',
+        {
+          id: 'aud-unused-css',
+          on: {
+            click: run('Checking which style rules match the page', async (o) => {
+              clear(o).append(unusedCssView(await call('cssUsage')));
+            }),
+          },
+        },
+        'Unused CSS'
       )
     ),
     h(

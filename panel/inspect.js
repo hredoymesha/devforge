@@ -177,7 +177,7 @@ function componentSection(d) {
           { class: 'row' },
           tagEl('observed'),
           h('b', null, c.framework),
-          c.hops ? h('span', { class: 'sev-info' }, `found ${c.hops} level(s) up`) : ''
+          c.hops ? h('span', { class: 'sev-info' }, `found ${plural(c.hops, 'level')} up`) : ''
         ),
         ...c.chain.map((x, i) =>
           h(
@@ -520,14 +520,9 @@ function renderDetails() {
     section(
       'Typography & visual',
       kv({
-        font:
-          d.typography.fontFamily.slice(0, 60) +
-          ' ' +
-          d.typography.fontSize +
-          '/' +
-          d.typography.lineHeight +
-          ' w' +
-          d.typography.fontWeight,
+        'font family': d.typography.fontFamily,
+        'size / line': d.typography.fontSize + ' / ' + d.typography.lineHeight,
+        weight: d.typography.fontWeight,
         color: colorSwatch(d.typography.color),
         background: colorSwatch(d.visual.background),
         'bg image': d.visual.backgroundImage,
@@ -641,7 +636,7 @@ async function inspectSearch() {
       h(
         'div',
         { class: 'sev-info' },
-        res.length + ' result(s)' + (res.length >= 200 ? ' (first 200)' : '')
+        plural(res.length, 'result') + (res.length >= 200 ? ' (first 200)' : '')
       ),
       ...res.map((n) => nodeRow(n, 0))
     );
@@ -701,7 +696,7 @@ registerTab('inspect', 'Inspect', async (v) => {
       h('input', {
         id: 'insp-q',
         class: 'grow',
-        placeholder: 'Search DOM, CSS selector or XPath…',
+        placeholder: 'Text, selector or XPath…',
         'aria-label': 'Search',
         on: { keydown: (e) => e.key === 'Enter' && inspectSearch() },
       }),
@@ -742,7 +737,7 @@ registerTab('inspect', 'Inspect', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        `${pi.domCount} elements · ${pi.shadowHosts} shadow host(s) · ${pi.iframes.length} iframe(s)` +
+        `${pi.domCount} elements · ${plural(pi.shadowHosts, 'shadow host')} · ${plural(pi.iframes.length, 'iframe')}` +
           (pi.iframes.some((f) => !f.accessible)
             ? ` (${pi.iframes.filter((f) => !f.accessible).length} cross-origin: not inspectable)`
             : '')

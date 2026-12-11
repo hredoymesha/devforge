@@ -16,7 +16,7 @@ npm run verify:all    # lint, static checks, unit tests
 To try a change, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and
 select the repository folder. Reload the extension after each change.
 
-The browser suites (`npm run e2e`, `e2e:features`, `e2e:exports`, `a11y`) need Playwright and a
+The browser suites (`npm run e2e`, `e2e:features`, `e2e:exports`, `a11y`, `e2e:layout`) need Playwright and a
 Chromium build; see the README. Run them after changing `panel/`, `agent/`, `agent.js` or
 `sidepanel.css`.
 
@@ -33,7 +33,8 @@ Chromium build; see the README. Run them after changing `panel/`, `agent/`, `age
 | `test/` | Unit tests (`node --test`). |
 | `e2e/` | Browser tests and local training sites. |
 
-`lib/acorn.js` and `lib/beautifier.min.js` are vendored third-party code. Do not edit them.
+`lib/acorn.js`, `lib/beautifier.min.js` and the two font files in `fonts/` are vendored third-party files.
+Do not edit them; `npm run check` compares their SHA-256.
 
 ## Rules that matter
 
@@ -66,6 +67,8 @@ Chromium build; see the README. Run them after changing `panel/`, `agent/`, `age
 - Code style: two spaces, single quotes, semicolons, about 100 columns. Comments explain intent or
   non-obvious browser behaviour, not what a line does.
 - User-visible text is plain and concrete: say what happened and what to do.
+- Fonts come from two tokens at the top of `sidepanel.css`: `--font` for text and `--mono` for code,
+  selectors, addresses and values. `test/fonts.test.js` fails on any other `font-family`.
 - Update `README.md` and `CHANGELOG.md` when behaviour, permissions or commands change.
 
 ## Pull requests

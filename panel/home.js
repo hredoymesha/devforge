@@ -113,7 +113,7 @@ async function homeGlance(box) {
     return card(
       'home-card-sec',
       'Security of this site',
-      h('div', { class: high ? 'sev-error' : 'sev-ok' }, last.findings.length + ' finding(s)' + (high ? ', ' + high + ' high' : '')),
+      h('div', { class: high ? 'sev-error' : 'sev-ok' }, plural(last.findings.length, 'finding') + (high ? ', ' + high + ' high' : '')),
       h('div', { class: 'sev-info' }, 'Last scan ' + new Date(last.scannedAt).toLocaleDateString() + (t ? '. ' + t.message : '. Scan again later to see a trend.')),
       h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => { DF.state.secReport = last; show('security'); } } }, 'Open last report'))
     );
@@ -127,14 +127,14 @@ async function homeGlance(box) {
       'home-card-perf',
       'Performance of this page',
       sum ? h('div', { class: sum.rating === 'good' ? 'sev-ok' : sum.rating === 'poor' ? 'sev-error' : 'sev-warn' }, 'LCP ' + fmtMs(sum.latest)) : h('div', { class: 'sev-info' }, 'No readings yet.'),
-      h('div', { class: 'sev-info' }, sum ? sum.n + ' check(s)' + (sum.delta != null ? ', ' + fmtMs(Math.abs(sum.delta)) + (sum.delta <= 0 ? ' faster' : ' slower') + ' than the previous one' : '') + '.' : 'Open the Perf tab to take a first reading.'),
+      h('div', { class: 'sev-info' }, sum ? plural(sum.n, 'check') + (sum.delta != null ? ', ' + fmtMs(Math.abs(sum.delta)) + (sum.delta <= 0 ? ' faster' : ' slower') + ' than the previous one' : '') + '.' : 'Open the Perf tab to take a first reading.'),
       h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('perf') } }, 'Open Perf'))
     );
   });
 
   await add(async () => {
     const u = await DFKeep.usage();
-    return card('home-card-data', 'Stored on this device', h('div', null, u.itemCount + ' Workspace item(s), ' + fmtBytes(u.itemBytes + u.localBytes)), h('div', { class: 'sev-info' }, u.autoSavedScans + ' automatically saved scan(s), ' + u.perfPoints + ' performance reading(s). Nothing leaves this browser.'), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Clean up')));
+    return card('home-card-data', 'Stored on this device', h('div', null, plural(u.itemCount, 'Workspace item') + ', ' + fmtBytes(u.itemBytes + u.localBytes)), h('div', { class: 'sev-info' }, plural(u.autoSavedScans, 'automatically saved scan') + ', ' + plural(u.perfPoints, 'performance reading') + '. Nothing leaves this browser.'), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Clean up')));
   });
 
   clear(box).append(...cards);

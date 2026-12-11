@@ -45,7 +45,7 @@ test('kinds that were not seen are left to default-src; the policy says it is ge
   assert.ok(r.notes.some((n) => /Resources that load later/.test(n)));
 });
 
-test('inline handlers and style attributes are reported honestly instead of being allowed silently', () => {
+test('inline handlers and style attributes are reported, not allowed silently', () => {
   const f = FACTS();
   f.inline.handlers = 3;
   f.inline.styleAttributes = 1;

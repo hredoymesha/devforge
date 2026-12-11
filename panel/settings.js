@@ -1,41 +1,21 @@
 const CAPS = [
-  [
-    'A',
-    'DOM tree, attributes, computed styles, box model, selectors/XPath, readable CSS rules',
-    'Fully implemented',
-  ],
-  [
-    'A',
-    'HTML/CSS/data/ZIP export, screenshots (visible/element), accessibility & performance audits, passive security checks and report, local workspace',
-    'Fully implemented',
-  ],
-  [
-    'B',
-    'Cross-origin stylesheets and assets',
-    'Needs per-site permission you grant; CORS-blocked otherwise',
-  ],
-  [
-    'B',
-    'Blocking, mocking, delaying and redirecting requests',
-    'fetch/XHR/beacon made by page scripts, while capture is on (Network → Interception rules)',
-  ],
-  [
-    'B',
-    'Network bodies/headers',
-    'fetch/XHR/WebSocket only after you enable capture; earlier & browser-initiated requests are timing-only',
-  ],
-  ['B', 'iframes / Shadow DOM', 'Same-origin iframes and open shadow roots only'],
-  [
-    'C',
-    'Real :hover/:focus forcing, console capture, full source maps, blocking browser-initiated loads (img/CSS/script)',
-    'Requires the debugger permission, which DevForge deliberately does not request; emulation or paste-in provided',
-  ],
-  ['C', 'Reading AI replies automatically', 'No API or scraping; you paste the reply'],
-  [
-    'D',
-    'Server-side PHP/SQL, private APIs/credentials, original unminified source without source maps, addEventListener enumeration, closed shadow roots, cross-origin iframe content',
-    'Not possible; reported as unavailable, never fabricated',
-  ],
+  ['Works fully', [
+    ['Reading the page', 'Elements, attributes, computed styles, box model, selectors and XPath, readable CSS rules.'],
+    ['Exports and checks', 'HTML, CSS, data and ZIP exports, screenshots, accessibility and performance audits, passive security checks, the local Workspace.'],
+  ]],
+  ['Works with limits', [
+    ['Stylesheets and files from other sites', 'Only for sites you allow; otherwise the browser blocks them (CORS).'],
+    ['Blocking, mocking, delaying and redirecting requests', 'Only requests made by page scripts (fetch, XHR, beacon), while capture is on. Set them in Network → Interception rules.'],
+    ['Request bodies and headers', 'Only after you turn capture on. Earlier requests, and ones the browser makes itself, show timing only.'],
+    ['Frames and shadow DOM', 'Same-site frames and open shadow roots only.'],
+  ]],
+  ['Only in some cases', [
+    ['Real :hover and :focus, console capture, full source maps, blocking images and styles', 'These need the debugger permission, which DevForge does not ask for. It offers emulation or paste-in instead.'],
+    ['Reading AI replies by itself', 'There is no API or scraping. You paste the reply.'],
+  ]],
+  ['Not possible in an extension', [
+    ['Server code, private APIs and keys, original source without source maps, listeners added with addEventListener, closed shadow roots, frames from other sites', 'DevForge says so and never makes anything up.'],
+  ]],
 ];
 
 // A number box bound to a setting, clamped on change.
@@ -170,10 +150,10 @@ function housekeepingSection(s) {
       clear(out).append(
         kv({
           'Settings, history, rules': fmt(u.localBytes),
-          'Session state (temporary)': fmt(u.sessionBytes) + ' in ' + u.sessionKeys + ' key(s)',
+          'Session state (temporary)': fmt(u.sessionBytes) + ' in ' + plural(u.sessionKeys, 'key'),
           'Workspace items': u.itemCount + ' (' + fmt(u.itemBytes) + ')',
           'Automatically saved scans': String(u.autoSavedScans),
-          'Performance history': u.perfPoints + ' measurement(s) on ' + u.perfPages + ' page(s)',
+          'Performance history': plural(u.perfPoints, 'measurement') + ' on ' + plural(u.perfPages, 'page'),
           'Acknowledged findings': String(u.acknowledgements),
         })
       );
@@ -197,9 +177,9 @@ function housekeepingSection(s) {
     h(
       'div',
       { class: 'row' },
-      act('Clear temporary data now', async () => { const r = await DFKeep.cleanTemporary(); return 'Cleared ' + r.sessionKeys + ' session item(s)' + (r.captureCleared ? ' and the capture log' : ''); }),
-      act('Clear performance history', async () => 'Removed ' + (await DFKeep.clearPerfHistory()) + ' measurement(s)'),
-      act('Delete automatically saved scans', async () => { if (!confirm('Delete every automatically saved scan report? Reports you saved yourself stay.')) return 'Cancelled'; return 'Deleted ' + (await DFKeep.deleteAutoSaved()) + ' report(s)'; }, true),
+      act('Clear temporary data now', async () => { const r = await DFKeep.cleanTemporary(); return 'Cleared ' + plural(r.sessionKeys, 'session item') + (r.captureCleared ? ' and the capture log' : ''); }),
+      act('Clear performance history', async () => 'Removed ' + plural(await DFKeep.clearPerfHistory(), 'measurement')),
+      act('Delete automatically saved scans', async () => { if (!confirm('Delete every automatically saved scan report? Reports you saved yourself stay.')) return 'Cancelled'; return 'Deleted ' + plural(await DFKeep.deleteAutoSaved(), 'report'); }, true),
       act('Forget acknowledged findings', async () => { if (!confirm('Forget every acknowledgement you recorded in the Security tab?')) return 'Cancelled'; await DFKeep.clearAcknowledgements(); return 'Acknowledgements cleared'; }, true)
     ),
     h('div', { class: 'sev-info' }, 'Temporary data means the session state, the in-page capture log and old automatic history. Your Workspace items, Owner vault and settings are never touched by the automatic clean-up.')
@@ -208,6 +188,7 @@ function housekeepingSection(s) {
 
 
 // Runs in the page's own world, the way any page script could, and reports what it can see of DevForge.
+// It is sent to the page as source, so it can use nothing from the panel (not even plural()).
 function footprintProbe() {
   const rows = [];
   const add = (name, ok, detail) => rows.push({ name, ok, detail: detail || '' });
@@ -220,9 +201,9 @@ function footprintProbe() {
   const nameLike = extra.filter((k) => /devforge|__df|^df[A-Z_]/i.test(k));
   add('No window global carries a DevForge name', nameLike.length === 0, nameLike.join(', '));
   const hidden = extra.filter((k) => /^_[0-9a-f]{20}$/.test(k));
-  add('Capture channel (only while capture is on): one unlabelled entry point', true, hidden.length ? hidden.length + ' hidden entry point(s), not enumerable, unusable without a 256-bit key' : 'capture is not running on this page');
+  add('Capture channel (only while capture is on): one unlabelled entry point', true, hidden.length ? hidden.length + (hidden.length === 1 ? ' hidden entry point' : ' hidden entry points') + ', not enumerable, unusable without a 256-bit key' : 'capture is not running on this page');
   const marked = [...document.querySelectorAll('[id^="__df_"],[data-devforge],[class*="devforge"]')];
-  add('No visible DevForge elements in the page', marked.length === 0, marked.length ? marked.length + ' element(s), normally only while picking or highlighting' : '');
+  add('No visible DevForge elements in the page', marked.length === 0, marked.length ? marked.length + (marked.length === 1 ? ' element' : ' elements') + ', normally only while picking or highlighting' : '');
   const native = (fn) => {
     try {
       return /\{\s*\[native code\]\s*\}/.test(Function.prototype.toString.call(fn));
@@ -296,6 +277,21 @@ registerTab('settings', 'Settings', async (v) => {
           { id: 'set-density', 'aria-label': 'Density', on: { change: (e) => setDensity(e.target.value) } },
           h('option', { value: 'comfortable', selected: s.density !== 'compact' }, 'comfortable'),
           h('option', { value: 'compact', selected: s.density === 'compact' }, 'compact')
+        ),
+        h(
+          'select',
+          {
+            id: 'set-start-tab',
+            'aria-label': 'Open the panel at',
+            on: {
+              change: (e) => {
+                s.startTab = e.target.value;
+                saveSettings();
+              },
+            },
+          },
+          h('option', { value: 'home', selected: s.startTab !== 'last' }, 'open at Home'),
+          h('option', { value: 'last', selected: s.startTab === 'last' }, 'open at the last tab')
         )
       )
     ),
@@ -319,8 +315,11 @@ registerTab('settings', 'Settings', async (v) => {
           c.title,
           h('input', {
             value: s.shortcuts[c.id] || '',
-            placeholder: c.hint ? c.hint + ' (browser)' : 'press keys…',
+            // The browser-level key is shown as the hint. The note above says where Chrome sets it.
+            placeholder: c.hint || 'press keys…',
+            title: c.hint ? c.hint + ' is set by Chrome, at chrome://extensions/shortcuts' : null,
             readonly: true,
+            class: 'shortcut-key',
             'aria-label': 'Shortcut for ' + c.title,
             on: {
               keydown: (e) => {
@@ -347,7 +346,8 @@ registerTab('settings', 'Settings', async (v) => {
               },
             },
           }),
-        ])
+        ]),
+        { class: 'shortcuts' }
       )
     ),
     section(
@@ -363,7 +363,7 @@ registerTab('settings', 'Settings', async (v) => {
           ['declarativeNetRequest', 'Blocks DevForge\'s own downloads from reaching private, loopback or link-local addresses, at every redirect step. It only blocks. It cannot read or change pages. Chrome lists it as "Block content on any page"; DevForge\'s rule blocks only its own requests.'],
           ['Site access (all sites)', 'Lets DevForge work on the page in front without asking for each site. Settings → Site access can limit DevForge to sites you list. Chrome\'s own Site access setting for the extension still applies.'],
           ['cookies (optional)', 'Asked for only from the Security tab, for one site, to read whether cookies are HttpOnly, Secure and SameSite. Cookie values are never read into reports.'],
-          ['debugger (not requested)', 'Deliberately absent: it would show Chrome\'s debugging bar and nothing here needs it.'],
+          ['debugger (not requested)', 'Not used: it would show Chrome\'s debugging bar, and no feature here needs it.'],
         ]
       )
     ),
@@ -421,7 +421,7 @@ registerTab('settings', 'Settings', async (v) => {
     ),
     section(
       'What websites can see of DevForge',
-      h('div', { class: 'sev-info' }, 'DevForge keeps its work out of the pages it inspects: the page agent runs in an isolated world that page scripts cannot read, results stay in this panel, and nothing is written to the site\'s storage. The network capture is the one part that must run inside the page, so it hides its state and its wrappers behave like the originals. A determined page can still notice some effects (timing, extra work on its requests); this is reduction, not invisibility.'),
+      h('div', { class: 'sev-info' }, 'DevForge keeps its work out of the pages it inspects: the page agent runs in an isolated world that page scripts cannot read, results stay in this panel, and nothing is written to the site\'s storage. The network capture is the one part that must run inside the page, so it hides its state and its wrappers behave like the originals. A determined page can still notice some effects (timing, extra work on its requests), so this keeps DevForge\'s traces small; it cannot remove them.'),
       (() => {
         const out = h('div');
         return h(
@@ -445,30 +445,21 @@ registerTab('settings', 'Settings', async (v) => {
       )
     ),
     section(
-      'Capability matrix (what is and is not possible)',
-      h(
-        'div',
-        { class: 'sev-info' },
-        'A = fully possible · B = possible with restrictions · C = only in some contexts · D = impossible in a browser extension'
-      ),
-      table(
-        ['Class', 'Capability', 'Reality'],
-        CAPS.map((c) => [c[0], c[1], c[2]])
-      )
+      'What DevForge can and cannot do',
+      CAPS.map(([group, rows]) => [h('h3', null, group), table(['What', 'Details'], rows)])
     ),
     section(
-      'Provenance labels',
+      'What the labels mean',
+      h('div', { class: 'row' }, ['observed', 'extracted', 'inferred', 'generated', 'reconstructed', 'unavailable'].map(tagEl)),
       h(
-        'div',
-        { class: 'row' },
-        ['observed', 'extracted', 'inferred', 'generated', 'reconstructed', 'unavailable'].map(
-          tagEl
-        )
-      ),
-      h(
-        'div',
-        { class: 'sev-info' },
-        'observed = read directly · extracted = copied from DOM/CSS · inferred = heuristic · generated = produced by DevForge/AI · reconstructed = rebuilt from partial info · unavailable = the browser does not expose it.'
+        'ul',
+        null,
+        h('li', null, 'observed: read straight from the page'),
+        h('li', null, 'extracted: copied from the page\'s HTML or CSS'),
+        h('li', null, 'inferred: a best guess from what DevForge could see'),
+        h('li', null, 'generated: written by DevForge or by an AI'),
+        h('li', null, 'reconstructed: rebuilt from partial information'),
+        h('li', null, 'unavailable: the browser does not let an extension see it')
       )
     )
   );

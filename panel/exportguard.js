@@ -28,7 +28,7 @@ function guardDialog(result, { allowOmit }) {
         'div',
         { class: 'card' },
         h('b', { id: 'guard-title' }, 'Secrets check'),
-        h('p', { id: 'guard-body' }, 'DevForge found ' + n + ' value' + (n === 1 ? '' : 's') + ' that look like secrets, in ' + files + ' file' + (files === 1 ? '' : 's') + '. It matches on shape, so some may be harmless. Nothing is sent anywhere. What should this export do?'),
+        h('p', { id: 'guard-body' }, 'DevForge found ' + n + (n === 1 ? ' value that looks like a secret' : ' values that look like secrets') + ', in ' + files + ' file' + (files === 1 ? '' : 's') + '. It matches on shape, so some may be harmless. Nothing is sent anywhere. What should this export do?'),
         h('ul', { class: 'guard-list' }, ...list),
         option('guard-mask', 'Mask them', 'Replace each value with [REDACTED:type]. The rest stays as it is.', true),
         option('guard-keep', 'Keep, with a warning', 'Leave the files as they are and add a note that lists them.'),

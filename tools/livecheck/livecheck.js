@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks a DevForge extension ZIP before it goes to the Chrome Web Store.
-//   node livecheck.js --zip DevForge-4.5.0-extension.zip [--headed] [--slow 150] [--url https://example.com]
+//   node livecheck.js --zip DevForge-<version>-extension.zip [--headed] [--slow 150] [--url https://example.com]
 const fs = require('fs');
 const path = require('path');
 const { audit } = require('./lib/audit');

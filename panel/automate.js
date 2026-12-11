@@ -41,10 +41,36 @@ registerTab('auto', 'Automate', async (v) => {
   };
   const sel = h('input', {
       class: 'grow',
-      placeholder: 'CSS selector (or use selected element)',
+      placeholder: 'CSS selector',
+      title: 'Leave it empty to use the element you picked.',
       'aria-label': 'Selector',
     }),
     val = h('input', { class: 'grow', placeholder: 'value / ms / url', 'aria-label': 'Value' });
+  // A test file to run the workflow outside the browser, in Playwright or Cypress.
+  const testButton = (kind, label, name) =>
+    h(
+      'button',
+      {
+        id: 'auto-' + kind,
+        title: 'Download the steps as a ' + label.replace(' test', '') + ' test file.',
+        on: {
+          click: async () => {
+            if (!wf.steps.length) return toast('No steps');
+            let text;
+            try {
+              text = DFTestGen[kind](wf.steps, { url: DF.state.url, date: new Date().toISOString().slice(0, 10) });
+            } catch (e) {
+              return toast(e.message);
+            }
+            const safe = await guardText(text, name);
+            if (safe == null) return;
+            download(name, safe, 'text/javascript');
+            status('Saved ' + name + '. ' + (kind === 'playwright' ? 'Run it with npx playwright test.' : 'Put it in cypress/e2e/ and run it with npx cypress run.'), 'ok');
+          },
+        },
+      },
+      label
+    );
   const useSel = () => sel.value || (DF.state.info && DF.state.info.selectors[0].selector);
   v.append(
     section(
@@ -189,7 +215,7 @@ registerTab('auto', 'Automate', async (v) => {
                             {
                               on: {
                                 click: () =>
-                                  download(
+                                  saveGuarded(
                                     'workflow-result-' + stamp() + '.json',
                                     JSON.stringify(r.data, null, 2),
                                     'application/json'
@@ -236,15 +262,13 @@ registerTab('auto', 'Automate', async (v) => {
           {
             on: {
               click: () =>
-                download(
-                  'workflow-' + stamp() + '.json',
-                  JSON.stringify(wf.steps, null, 2),
-                  'application/json'
-                ),
+                saveGuarded('workflow-' + stamp() + '.json', JSON.stringify(wf.steps, null, 2), 'application/json'),
             },
           },
           'Export'
-        )
+        ),
+        testButton('playwright', 'Playwright test', 'devforge-workflow.spec.js'),
+        testButton('cypress', 'Cypress test', 'devforge-workflow.cy.js')
       ),
       out
     ),

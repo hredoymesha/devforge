@@ -270,3 +270,124 @@ test('density: settings from 4.4 get the comfortable default, compact is kept an
   assert.equal(bad.value.density, 'comfortable');
   assert.ok(bad.ignored.some((l) => l.startsWith('density:')));
 });
+
+test('startTab: older settings open at Home, "last" is kept and anything else is named', () => {
+  const defaults = { ...DEFAULTS, startTab: 'home' };
+  assert.equal(S.settings({ theme: 'dark', lastTab: 'network' }, defaults).value.startTab, 'home');
+  assert.equal(S.settings({ startTab: 'last' }, defaults).value.startTab, 'last');
+  const bad = S.settings({ startTab: 'tokens' }, defaults);
+  assert.equal(bad.value.startTab, 'home');
+  assert.ok(bad.ignored.some((l) => l.startsWith('startTab:')));
+});
+
+test('Builder sections: a good one is kept, odd fields are dropped, a damaged one is refused with a reason', () => {
+  const tree = { t: 'section', c: ['wrap'], k: ['Hi'] };
+  const good = S.builderSection({ version: 1, kind: 'hero', name: 'Hero', mode: 'css', tree, extraCss: '.a{color:red}', style: { '--dfb-bg': '#112233', color: 'red', 'padding-block': '30px' }, vars: { '--dfb-font': 'Georgia', bad: 'x' } });
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.value, { version: 1, kind: 'hero', mode: 'css', tree, name: 'Hero', extraCss: '.a{color:red}', style: { '--dfb-bg': '#112233', 'padding-block': '30px' }, vars: { '--dfb-font': 'Georgia' } });
+  const tw = S.builderSection({ version: 1, kind: 'footer', mode: 'tw', tree, extraCss: '.x{}', style: { '--dfb-bg': '#000000' } });
+  assert.deepEqual([tw.value.name, tw.value.extraCss, tw.value.style], ['footer', '', {}]);
+  const refused = [
+    [null, 'not a saved section'],
+    [{ version: 2, kind: 'hero', mode: 'css', tree }, 'version'],
+    [{ version: 1, kind: 'Hero"', mode: 'css', tree }, 'section name'],
+    [{ version: 1, kind: 'hero', mode: 'js', tree }, 'styled'],
+    [{ version: 1, kind: 'hero', mode: 'css', tree: 'x' }, 'no element'],
+    [{ version: 1, kind: 'hero', mode: 'css', tree: { t: 'div', k: ['x'.repeat(500000)] } }, 'too large'],
+    [{ version: 1, kind: 'hero', mode: 'css', tree, extraCss: 5 }, 'extra CSS'],
+  ];
+  for (const [p, why] of refused) {
+    const r = S.builderSection(p);
+    assert.equal(r.ok, false);
+    assert.match(r.why, new RegExp(why));
+  }
+  const polluted = S.builderSection(JSON.parse('{"version":1,"kind":"hero","mode":"css","tree":{"t":"p"},"style":{"__proto__":{"x":1}},"vars":{"__proto__":{"y":1}}}'));
+  assert.equal(polluted.ok, true);
+  assert.equal({}.x, undefined);
+  assert.deepEqual(polluted.value.style, {});
+});
+
+/* ---------- Page Compare snapshots ---------- */
+
+test('Page Compare: a kept snapshot comes back with only the fields Compare reads, within limits', () => {
+  const snap = {
+    url: 'https://shop.example/cart',
+    title: 'Cart',
+    takenAt: '2026-12-05T10:00:00.000Z',
+    viewport: { width: 1200, height: 800, dpr: 1 },
+    pageHeight: 2400,
+    meta: { description: 'x', extra: { nested: true } },
+    dom: {
+      elements: 10,
+      tags: { div: 4, 'bad tag': 1, p: -1 },
+      headings: [{ level: 1, text: 'Cart' }, { level: 9, text: 'no' }, 'no'],
+      text: ['a', 5, 'x'.repeat(300)],
+      links: { list: ['https://shop.example/', 7], over: 2 },
+      images: 'not a list',
+      forms: 1,
+    },
+    styles: [{ key: 'body', style: { color: 'red', bad: { x: 1 } } }, { style: {} }],
+    tokens: { colors: ['#fff', 3], variables: { '--a': '1px', '--b': 2 } },
+    perf: { ttfb: 80, lcp: 'slow', other: 5 },
+    script: 'should not come back',
+  };
+  const shot = 'data:image/png;base64,iVBORw0KGgo=';
+  const r = S.pageCompare({ A: snap, B: null, shots: { A: shot, B: shot } });
+  assert.deepEqual(r.ignored, []);
+  const a = r.value.A;
+  assert.equal(a.url, 'https://shop.example/cart');
+  assert.deepEqual(a.dom.tags, { div: 4 });
+  assert.deepEqual(a.dom.headings, [{ level: 1, text: 'Cart' }]);
+  assert.deepEqual(a.dom.text, ['a']);
+  assert.deepEqual(a.dom.links, { list: ['https://shop.example/'], over: 2 });
+  assert.deepEqual(a.dom.images, { list: [], over: 0 });
+  assert.deepEqual(a.styles, [{ key: 'body', style: { color: 'red' } }]);
+  assert.deepEqual(a.tokens.colors, ['#fff']);
+  assert.deepEqual(a.tokens.variables, { '--a': '1px' });
+  assert.equal(a.perf.ttfb, 80);
+  assert.equal(a.perf.lcp, null);
+  assert.equal('other' in a.perf, false);
+  assert.deepEqual(a.meta, { description: 'x' });
+  assert.equal('script' in a, false);
+  assert.equal(r.value.B, null);
+  // A screenshot only comes back with its snapshot.
+  assert.deepEqual(Object.keys(r.value.shots), ['A']);
+});
+
+test('Page Compare: unusable snapshots and screenshots are left out with a note', () => {
+  assert.deepEqual(S.pageCompare(undefined), { value: { A: null, B: null, shots: {} }, ignored: [] });
+  assert.equal(S.pageCompare('x').ignored.length, 1);
+  const r = S.pageCompare({
+    A: { url: 'https://a.example/', takenAt: 'not a date', dom: {} },
+    B: { url: 'https://b.example/', takenAt: '2026-12-05T10:00:00Z', dom: {} },
+    shots: { B: 'javascript:alert(1)' },
+  });
+  assert.equal(r.value.A, null);
+  assert.ok(r.value.B);
+  assert.deepEqual(r.value.shots, {});
+  assert.deepEqual(r.ignored, ['Kept snapshot A was not usable and was left out.', 'The screenshot of snapshot B was not usable and was left out.']);
+});
+
+test('Page Compare snapshot file: read back with its screenshot, or refused with a reason', () => {
+  const P = require('../lib/pagecompare.js');
+  const snap = { url: 'https://shop.example/cart', title: 'Cart', takenAt: '2026-12-05T10:00:00.000Z', dom: { elements: 10, text: ['a'] }, script: 'should not come back' };
+  const shot = 'data:image/png;base64,iVBORw0KGgo=';
+  const file = JSON.parse(JSON.stringify({ ...P.snapshotFile(snap), screenshot: shot }));
+  const r = S.snapshotFile(file);
+  assert.deepEqual(r.ignored, []);
+  assert.equal(r.value.snapshot.url, 'https://shop.example/cart');
+  assert.equal(r.value.snapshot.takenAt, '2026-12-05T10:00:00.000Z');
+  assert.equal('script' in r.value.snapshot, false);
+  assert.equal(r.value.screenshot, shot);
+  // Without a screenshot.
+  assert.equal(S.snapshotFile(P.snapshotFile(snap)).value.screenshot, null);
+  // A bad screenshot is left out; the snapshot is still read.
+  const bad = S.snapshotFile({ ...file, screenshot: 'data:text/html,<script>x</script>' });
+  assert.equal(bad.value.screenshot, null);
+  assert.deepEqual(bad.ignored, ['The screenshot in the file was not usable and was left out.']);
+  // Not a snapshot file, a later version, a damaged snapshot.
+  assert.equal(S.snapshotFile({ A: snap }).error, 'It is not a DevForge snapshot file.');
+  assert.equal(S.snapshotFile(null).error, 'It is not a DevForge snapshot file.');
+  assert.equal(S.snapshotFile({ ...file, version: 2 }).error, 'It was saved by a version of DevForge this one does not know.');
+  assert.equal(S.snapshotFile({ ...file, snapshot: { ...snap, takenAt: 'yesterday' } }).error, 'The snapshot in it is damaged or incomplete.');
+});

@@ -56,7 +56,7 @@ test('simulate: achromatopsia returns grey, protanopia changes red noticeably', 
   assert.deepEqual(C.simulate('#123456', 'normal'), C.parse('#123456'));
 });
 
-test('regression: a ratio that only rounds up to 4.5 does not pass AA', () => {
+test('a ratio that only rounds up to 4.5 does not pass AA', () => {
   const fg = 'rgb(25,133,120)';
   assert.equal(C.ratio(fg, '#fff'), 4.5); // shown rounded
   assert.ok(C.exact(fg, '#fff') < 4.5);
@@ -64,7 +64,21 @@ test('regression: a ratio that only rounds up to 4.5 does not pass AA', () => {
   assert.equal(C.grade(C.exact('#000', '#fff')).aaaNormal, true);
 });
 
-test('regression: suggest() returns a colour whose exact ratio reaches the target', () => {
+test('suggest() returns a colour whose exact ratio reaches the target', () => {
   const s = C.suggest('rgb(25,133,120)', '#ffffff', 4.5);
   assert.ok(s && C.exact(s.hex, '#ffffff') >= 4.5);
+});
+
+test('parse reads oklab(), oklch() and color(srgb) the way modern CSS and Chrome write them', () => {
+  const near = (c, r, g, b) => assert.ok(Math.abs(c.r - r) <= 1 && Math.abs(c.g - g) <= 1 && Math.abs(c.b - b) <= 1, JSON.stringify(c));
+  near(C.parse('oklch(1 0 0)'), 255, 255, 255);
+  near(C.parse('oklch(0% 0 0)'), 0, 0, 0);
+  near(C.parse('oklab(0.627955 0.224863 0.125846)'), 255, 0, 0);
+  near(C.parse('oklch(62.7955% 0.257683 29.2339)'), 255, 0, 0);
+  near(C.parse('color(srgb 0 0.5 1)'), 0, 128, 255);
+  assert.equal(C.parse('oklch(0.5 0.1 200 / 0.25)').a, 0.25);
+  assert.equal(C.parse('oklab(0.999994 0.0000455678 0.0000200868 / 0.1)').a, 0.1);
+  assert.equal(C.parse('color(display-p3 1 0 0)'), null);
+  assert.equal(C.parse('oklch(nope)'), null);
+  assert.equal(C.ratio('oklch(1 0 0)', 'oklch(0 0 0)'), 21);
 });

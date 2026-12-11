@@ -37,9 +37,9 @@ const PROTO_CONTROLS = {
   typography: ['Text', [['font-size', 'Font size', 'num', ['px', 'rem', 'em', '%']], ['font-weight', 'Weight', 'sel', ['300', '400', '500', '600', '700', '800']], ['line-height', 'Line height', 'num', ['', 'px', 'em']], ['letter-spacing', 'Letter spacing', 'num', ['px', 'em']], ['text-align', 'Align', 'sel', ['left', 'center', 'right', 'justify']], ['font-family', 'Font', 'text', 'e.g. Georgia, serif']]],
   colors: ['Colours', [['color', 'Text colour', 'color'], ['background-color', 'Background', 'color']]],
   size: ['Size and display', [['display', 'Display', 'sel', ['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'none']], ['width', 'Width', 'text', 'e.g. 320px, 50%, auto'], ['height', 'Height', 'text', 'e.g. 48px, auto'], ['max-width', 'Max width', 'text', 'e.g. 720px']]],
-  spacing: ['Spacing', [['padding', 'Padding', 'text', 'one to four values, e.g. 8px 16px'], ['margin', 'Margin', 'text', 'e.g. 0 auto']]],
+  spacing: ['Spacing', [['padding', 'Padding', 'text', 'e.g. 8px 16px'], ['margin', 'Margin', 'text', 'e.g. 0 auto']]],
   border: ['Border and corners', [['border-radius', 'Corner radius', 'num', ['px', '%', 'rem']], ['border', 'Border', 'text', 'e.g. 1px solid #ccc']]],
-  effects: ['Effects', [['opacity', 'Opacity', 'range'], ['box-shadow', 'Shadow', 'text', 'e.g. 0 2px 8px rgba(0,0,0,.2)']]],
+  effects: ['Effects', [['opacity', 'Opacity', 'range'], ['box-shadow', 'Shadow', 'text', 'e.g. 0 2px 8px #0003']]],
   'flex-container': ['Flex container (this element lays out its children)', [['flex-direction', 'Direction', 'sel', ['row', 'row-reverse', 'column', 'column-reverse']], ['justify-content', 'Justify', 'sel', ['flex-start', 'center', 'flex-end', 'space-between', 'space-around', 'space-evenly']], ['align-items', 'Align items', 'sel', ['stretch', 'flex-start', 'center', 'flex-end', 'baseline']], ['flex-wrap', 'Wrap', 'sel', ['nowrap', 'wrap']], ['gap', 'Gap', 'num', ['px', 'rem']]]],
   'grid-container': ['Grid container', [['grid-template-columns', 'Columns', 'text', 'e.g. repeat(3, 1fr)'], ['gap', 'Gap', 'num', ['px', 'rem']]]],
   'flex-item': ['Flex item (inside a flex parent)', [['flex-grow', 'Grow', 'num', ['']], ['flex-shrink', 'Shrink', 'num', ['']], ['align-self', 'Align self', 'sel', ['auto', 'flex-start', 'center', 'flex-end', 'stretch']], ['order', 'Order', 'num', ['']]]],
@@ -71,7 +71,7 @@ registerTab('proto', 'Prototype', async (v) => {
       }
       const r = await call('protoApply', css, { important: PR.important });
       clear(resultBox).append(
-        h('div', { class: 'sev-info' }, r.rules.length + ' rule(s) applied · ' + r.method),
+        h('div', { class: 'sev-info' }, plural(r.rules.length, 'rule') + ' applied · ' + r.method),
         skipped.length ? h('div', { class: 'sev-warn' }, 'Not applied: ' + skipped.join('; ')) : '',
         r.rules.some((x) => x.matches === 0 || x.matches === -1)
           ? h('div', { class: 'sev-warn' }, 'These rules match nothing on this page: ' + r.rules.filter((x) => x.matches <= 0).map((x) => x.selector + (x.matches < 0 ? ' (invalid selector)' : '')).join(', '))
@@ -90,7 +90,15 @@ registerTab('proto', 'Prototype', async (v) => {
   async function refreshState() {
     try {
       const s = await call('protoState');
-      stateLine.textContent = s.active ? (s.on ? 'Prototype is showing on the page.' : 'Original is showing (prototype switched off).') : hasWork() ? 'Not applied to the page yet (or the page was reloaded). Press Apply.' : 'Nothing applied.';
+      stateLine.textContent = s.active
+        ? s.on
+          ? 'Prototype is showing on the page.'
+          : 'Original is showing (prototype switched off).'
+        : hasWork()
+          ? 'Not applied to the page yet (or the page was reloaded). Press Apply.'
+          : !selectorKey()
+            ? 'Pick an element, then change a value below.'
+            : (PR.analysis ? 'Page analysed. ' : '') + 'Nothing is applied yet. Change a value below and it shows on the page.';
       toggleBtn.textContent = s.on ? 'Show original' : 'Show prototype';
       toggleBtn.disabled = !s.active;
     } catch (e) {
@@ -175,7 +183,7 @@ registerTab('proto', 'Prototype', async (v) => {
     if (!PR.sel || !sels.some((s) => s.selector === PR.sel)) PR.sel = sels[0].selector;
     const L = el.layout;
     out.append(
-      h('div', { class: 'card' }, h('div', null, h('b', null, '<' + d.tag + '>'), ' ', h('span', { class: 'sev-info' }, L.display + (L.inFlex ? ' · item in a flex ' + (L.parentDirection || 'row') : L.inGrid ? ' · item in a grid' : '') + (L.isFlexContainer ? ' · flex container' : L.isGridContainer ? ' · grid container' : '') + (L.textual ? ' · has text' : '') + ' · ' + L.children + ' child element(s)')), h('div', { class: 'row' }, h('label', null, 'Apply to ', h('select', { id: 'proto-sel', on: { change: (e) => { PR.sel = e.target.value; draw(); } } }, sels.map((s) => h('option', { value: s.selector, selected: s.selector === PR.sel }, s.selector + (s.matches != null ? ' (' + s.matches + ')' : ''))))), h('button', { on: { click: () => { delete variant().vars[selectorKey()]; sched(); draw(); } } }, 'Reset this element'))),
+      h('div', { class: 'card' }, h('div', null, h('b', null, '<' + d.tag + '>'), ' ', h('span', { class: 'sev-info' }, L.display + (L.inFlex ? ' · item in a flex ' + (L.parentDirection || 'row') : L.inGrid ? ' · item in a grid' : '') + (L.isFlexContainer ? ' · flex container' : L.isGridContainer ? ' · grid container' : '') + (L.textual ? ' · has text' : '') + ' · ' + plural(L.children, 'child element'))), h('div', { class: 'row' }, h('label', null, 'Apply to ', h('select', { id: 'proto-sel', on: { change: (e) => { PR.sel = e.target.value; draw(); } } }, sels.map((s) => h('option', { value: s.selector, selected: s.selector === PR.sel }, s.selector + (s.matches != null ? ' (' + s.matches + ')' : ''))))), h('button', { on: { click: () => { delete variant().vars[selectorKey()]; sched(); draw(); } } }, 'Reset this element'))),
       h('div', { class: 'sev-info' }, 'Only controls that fit this element\'s layout are shown. Values you leave empty stay as the site made them.')
     );
     for (const g of el.groups) {
@@ -242,6 +250,7 @@ registerTab('proto', 'Prototype', async (v) => {
   async function analyse() {
     PR.analysis = await call('protoAnalyze', DF.state.h || null);
     draw();
+    refreshState();
   }
   function analysisCard() {
     const a = PR.analysis;
@@ -250,7 +259,7 @@ registerTab('proto', 'Prototype', async (v) => {
     return h(
       'div',
       { class: 'card', id: 'proto-analysis' },
-      h('div', null, h('b', null, 'This page: '), (t.frameworks.length ? t.frameworks.join(', ') + ' · ' : '') + t.vars.length + ' theme variable(s) · ' + (t.prefersDark ? 'dark scheme preferred' : 'light scheme') + ' · body ' + t.body.fontSize + ' ' + t.body.fontFamily.split(',')[0]),
+      h('div', null, h('b', null, 'This page: '), (t.frameworks.length ? t.frameworks.join(', ') + ' · ' : '') + plural(t.vars.length, 'theme variable') + ' · ' + (t.prefersDark ? 'dark scheme preferred' : 'light scheme') + ' · body ' + t.body.fontSize + ' ' + t.body.fontFamily.split(',')[0]),
       h('div', { class: 'sev-info' }, 'Your changes are written as rules for the selected element only, so the rest of the layout, theme and structure stay as they are.')
     );
   }

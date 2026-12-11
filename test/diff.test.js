@@ -107,7 +107,7 @@ test('capturesToMarkdown lists changed, added and removed requests', () => {
   assert.match(md, /## Only in A[\s\S]*x\.test\/gone/);
 });
 
-test('regression: the same check on two addresses is two findings', () => {
+test('the same check on two addresses is two findings', () => {
   const f = (resource) => ({ id: 'csp-missing', title: 'No CSP', severity: 'medium', resource });
   const prev = { findings: [f('https://a.test/')] };
   const cur = { findings: [f('https://a.test/'), f('https://a.test/login')] };

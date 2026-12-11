@@ -11,6 +11,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { startFixtures } = require('./fixtures.js');
 const { splitReports } = require('./violations.js');
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
 function loadPlaywright() {
   for (const id of ['playwright', process.env.PLAYWRIGHT_MODULE, '/opt/node-tools/node_modules/playwright']) {
@@ -25,7 +26,7 @@ function loadPlaywright() {
 }
 const { chromium } = loadPlaywright();
 const root = path.resolve(__dirname, '..');
-const EXT_FILES = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons'];
+const EXT_FILES = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepanel.css', 'agent.js', 'agent', 'lib', 'panel', 'netcap.js', 'netbridge.js', 'sandbox.html', 'sandbox.js', 'icons', 'fonts'];
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -33,8 +34,10 @@ function check(name, ok, detail = '') {
   console.log((ok ? '  ok   ' : '  FAIL ') + name + (ok || !detail ? '' : '\n         ' + String(detail).slice(0, 500)));
 }
 
-async function launch(extDir, profile) {
+// opts.bfcache: Playwright turns the back/forward cache off by default; real Chrome has it on.
+async function launch(extDir, profile, opts = {}) {
   const ctx = await chromium.launchPersistentContext(profile, {
+    ...(opts.bfcache ? { ignoreDefaultArgs: ['--disable-back-forward-cache'] } : {}),
     headless: false,
     executablePath: process.env.CHROME_PATH || chromium.executablePath(),
     args: ['--headless=new', '--no-sandbox', '--host-resolver-rules=MAP example.com 127.0.0.1', '--disable-extensions-except=' + extDir, '--load-extension=' + extDir],
@@ -44,7 +47,7 @@ async function launch(extDir, profile) {
   return { ctx, sw, id: sw.url().split('/')[2] };
 }
 
-// parsesPageMarkup: this session parses page markup in the panel on purpose (see violations.js).
+// parsesPageMarkup: this session parses page markup in the panel, as the feature requires (see violations.js).
 async function openPanel(env, targetUrl, opts = {}) {
   const target = await env.ctx.newPage();
   await target.goto(targetUrl);
@@ -79,7 +82,7 @@ async function openPanel(env, targetUrl, opts = {}) {
   panel.close = async () => {
     const ttv = await panel.evaluate(() => window.__ttv || []).catch(() => []);
     const failing = opts.parsesPageMarkup ? splitReports(ttv).other : ttv;
-    check('no Trusted Types violation in this panel session', failing.length === 0, failing.length + ' refusal(s), first 5: ' + failing.slice(0, 5).join(' | '));
+    check('no Trusted Types violation in this panel session', failing.length === 0, plural(failing.length, 'refusal') + ', first 5: ' + failing.slice(0, 5).join(' | '));
     await close();
     await target.close();
   };
@@ -241,7 +244,7 @@ async function main() {
       check('the Site rewrite changes nothing but <base> when no address is saved (seed ' + seed + ')', rewrite.length === 0, JSON.stringify(rewrite.slice(0, 2)));
 
       const flat = await panel.evaluate(() => DFSite.rewriteHtml('<math><style><mi>keep</mi></style></math><style>a{b:red}</style>', 'https://a.example/', 'index.html', new Map()).html);
-      check('regression: a <style> inside <math> keeps its child elements', /<style><mi>keep<\/mi><\/style>/.test(flat) && /<style>a\{b:red\}<\/style>/.test(flat), flat);
+      check('a <style> inside <math> keeps its child elements', /<style><mi>keep<\/mi><\/style>/.test(flat) && /<style>a\{b:red\}<\/style>/.test(flat), flat);
 
       // A stylesheet-sized hostile style attribute must not stall the agent's address scan.
       await target.evaluate((css) => {
@@ -417,11 +420,32 @@ async function main() {
         const old = await openPanel(env, vuln);
         await old.panel.waitForSelector('#tabs button');
         await old.panel.waitForTimeout(600);
-        check('4.2.0 settings are read: theme and last tab are kept', (await old.panel.evaluate(() => DF.state.settings.theme + '|' + DF.state.tab)) === 'dark|tokens');
+        const oldState = await old.panel.evaluate(() => DF.state.settings.theme + '|' + DF.state.tab);
+        check('4.2.0 settings are read: the theme is kept and the panel opens at Home', oldState === 'dark|home', oldState);
         const saved = await env.sw.evaluate(() => chrome.storage.local.get('settings'));
         check('the migrated settings are saved with the new version and nothing is reported', saved.settings.schemaVersion === 2 && saved.settings.theme === 'dark' && (await old.panel.evaluate(() => DF.state.stored.ignored.length)) === 0, JSON.stringify(saved.settings).slice(0, 200));
         check('no page errors with 4.2.0 settings', old.errors.length === 0, old.errors.join(' | '));
         await old.panel.close();
+
+        // 4. "Open at the last tab", and a tab picked while the panel is still starting.
+        await putStored({ settings: { schemaVersion: 2, startTab: 'last', lastTab: 'tokens' } });
+        const last = await openPanel(env, vuln);
+        await last.panel.waitForSelector('#tabs button');
+        await last.panel.waitForTimeout(600);
+        check('with "open at the last tab" the panel opens where it was left', (await last.panel.evaluate(() => DF.state.tab)) === 'tokens');
+        await last.panel.close();
+        await putStored({ settings: { schemaVersion: 2 } });
+        const quick = await env.ctx.newPage();
+        // Hold start-up on the tab lookup for a second, so the pick below lands while it waits.
+        await quick.addInitScript(() => {
+          const query = chrome.tabs.query.bind(chrome.tabs);
+          chrome.tabs.query = (q) => new Promise((r) => setTimeout(r, 1000)).then(() => query(q));
+        });
+        await quick.goto(`chrome-extension://${env.id}/sidepanel.html`);
+        await quick.evaluate(() => show('perf'));
+        await quick.waitForTimeout(2000);
+        check('a tab picked during start-up is not replaced by the start tab', (await quick.evaluate(() => DF.state.tab)) === 'perf');
+        await quick.close();
       } finally {
         await env.sw.evaluate(async (b) => {
           await chrome.storage.local.remove(['settings', 'netRules', 'perfHistory']);
@@ -686,6 +710,8 @@ async function main() {
       const cacheRoot = zipped.files[0].path.split('/')[0];
       const cacheFiles = Object.fromEntries(zipped.files.map((f) => [f.path.slice(cacheRoot.length + 1), new TextDecoder().decode(f.data)]));
       const manifest = JSON.parse(cacheFiles['manifest.json'] || '{}');
+      const cacheStatus = await lab.panel.evaluate(() => document.querySelector('#status-text').textContent);
+      check('the status line counts the exported files', /^Cache exported: 2 files, /.test(cacheStatus), cacheStatus);
       check('the cache export holds each body under a safe name and a manifest', manifest.entries && manifest.entries.length === 2 && Object.values(cacheFiles).includes('alpha') && Object.values(cacheFiles).includes('bravo') && manifest.entries.every((e) => e.file && e.file.startsWith('cache/')), Object.keys(cacheFiles).join(', '));
 
       lab.panel.once('dialog', (d) => d.accept());
@@ -923,11 +949,20 @@ async function main() {
     /* ---------- performance history ---------- */
     console.log('\nPerformance history');
     if (run('Perf')) {
-      const { panel, target } = await openPanel(env, vuln);
-      await panel.evaluate(async (u) => {
-        await chrome.storage.local.set({ perfHistory: { [DFKeep.keyFor(DFPerfHist.keyFor(u))]: [{ t: Date.now() - 86400000 * 2, lcp: 3200, fcp: 1100, ttfb: 300, inp: null, cls: 0.02 }, { t: Date.now() - 86400000, lcp: 2800, fcp: 1000, ttfb: 280, inp: null, cls: 0.02 }] } });
-        DF.state.url = u;
-      }, vuln);
+      const { panel, target, tabId } = await openPanel(env, vuln);
+      // The key is salted. On a busy machine the panel may not have read its salt yet, and a key made now
+      // would not be the one the panel uses, so wait until the salt in use is the stored one.
+      const saltIn = (p) => p.evaluate(async () => { const s = (await chrome.storage.local.get('installSalt')).installSalt; return !!s && DFKeep.keyFor('x') === 'k' + DFHash.sha256(s + '|x').slice(0, 24); });
+      for (let i = 0; i < 100 && !(await saltIn(panel)); i++) await panel.waitForTimeout(100);
+      const seed = (p, setUrl) =>
+        p.evaluate(
+          async ([u, set]) => {
+            await chrome.storage.local.set({ perfHistory: { [DFKeep.keyFor(DFPerfHist.keyFor(u))]: [{ t: Date.now() - 86400000 * 2, lcp: 3200, fcp: 1100, ttfb: 300, inp: null, cls: 0.02 }, { t: Date.now() - 86400000, lcp: 2800, fcp: 1000, ttfb: 280, inp: null, cls: 0.02 }] } });
+            if (set) DF.state.url = u;
+          },
+          [vuln, setUrl]
+        );
+      await seed(panel, true);
       await panel.evaluate(() => show('perf'));
       await panel.waitForSelector('.perf-chart', { timeout: 10000 });
       check('after several checks the Perf tab shows a history chart', (await panel.locator('.perf-chart circle').count()) >= 2);
@@ -937,6 +972,25 @@ async function main() {
       await panel.click('button:has-text("Clear this page")');
       await panel.waitForTimeout(500);
       check('history for the page can be cleared', (await panel.locator('.perf-chart').count()) === 0 || (await panel.locator('#perf-hist-hint').count()) === 1);
+      // Perf opened before the panel has read its salt: the reading must still go under the salted key.
+      await seed(panel, false);
+      const slow = await env.ctx.newPage();
+      await slow.addInitScript(() => {
+        const get = chrome.storage.local.get.bind(chrome.storage.local);
+        chrome.storage.local.get = (keys, ...rest) => {
+          const p = get(keys, ...rest);
+          return keys === 'installSalt' ? new Promise((done) => setTimeout(() => done(p), 1500)) : p;
+        };
+      });
+      await slow.goto(`chrome-extension://${env.id}/sidepanel.html`);
+      await slow.evaluate((id) => {
+        chrome.tabs.query = async () => [await chrome.tabs.get(id)];
+        show('perf');
+      }, tabId);
+      const early = await slow.waitForSelector('.perf-chart', { timeout: 10000 }).then(() => true, () => false);
+      const keys = await panel.evaluate(async (u) => [Object.keys((await chrome.storage.local.get('perfHistory')).perfHistory || {}), DFKeep.keyFor(DFPerfHist.keyFor(u))], vuln);
+      check('Perf opened before the salt is read keeps the reading with the earlier ones', early && keys[0].length === 1 && keys[0][0] === keys[1], JSON.stringify(keys));
+      await slow.close();
       await target.close();
       await panel.close();
     }
@@ -1018,21 +1072,35 @@ async function main() {
         window.__before = document.querySelectorAll('style').length + ':' + document.adoptedStyleSheets.length;
       });
       const origColor = await target.evaluate(() => getComputedStyle(document.querySelector('h1') || document.body).color);
+      const stateText = () => panel.waitForTimeout(250).then(() => panel.locator('#proto-state').innerText());
+      await panel.evaluate(() => {
+        DF.state.h = null;
+        DF.state.info = null;
+        show('proto');
+      });
+      await panel.waitForSelector('#proto-analyse');
+      const noPick = await stateText();
+      check('before a pick, the state line says to pick an element', /^Pick an element/.test(noPick), noPick);
       await panel.evaluate(async () => {
         const d = await call('selectBySelector', 'h1');
         DF.state.h = d.h;
         DF.state.info = d;
+        show('proto');
       });
-      await panel.evaluate(() => show('proto'));
       await panel.waitForSelector('#proto-analyse');
+      const picked = await stateText();
+      check('after a pick, the state line says nothing is applied yet and what to do', /Nothing is applied yet\. Change a value/.test(picked), picked);
       await panel.click('#proto-analyse');
       await panel.waitForSelector('#proto-analysis');
       check('analysis reads the page\'s theme and the element\'s layout', /theme variable/.test(await panel.locator('#proto-analysis').innerText()));
+      const analysed = await stateText();
+      check('after Analyse, the state line says the page was analysed, not that something failed', /^Page analysed\. Nothing is applied yet/.test(analysed), analysed);
       await panel.fill('#proto-color', '#ff0000');
       await panel.dispatchEvent('#proto-color', 'change');
       await panel.waitForTimeout(500);
       const redNow = await target.evaluate(() => getComputedStyle(document.querySelector('h1')).color);
       check('the visual dashboard changes the element on the page', redNow === 'rgb(255, 0, 0)', redNow);
+      check('once a change shows, the state line says so', /showing on the page/.test(await stateText()));
       check('the generated CSS is shown', /color: #ff0000 !important/.test(await panel.locator('#proto-generated').innerText()));
       const dom = await target.evaluate(() => document.querySelectorAll('style').length + ':' + document.adoptedStyleSheets.length);
       check('the preview adds no element to the page\'s DOM', dom.split(':')[0] === (await target.evaluate(() => window.__before)).split(':')[0], dom);
@@ -1063,6 +1131,2022 @@ async function main() {
       await panel.click('#proto-reset');
       await panel.waitForTimeout(500);
       check('Reset page restores the original', (await target.evaluate(() => getComputedStyle(document.querySelector('h1')).color)) === origColor && (await target.evaluate(() => getComputedStyle(document.querySelector('h1')).letterSpacing)) !== '7px');
+      await panel.fill('#proto-css', 'body { outline: 3px solid rgb(1, 2, 3); }');
+      await panel.waitForTimeout(600);
+      await target.reload();
+      check('nothing from the prototype is left after a reload', (await target.evaluate(() => getComputedStyle(document.body).outlineColor)) !== 'rgb(1, 2, 3)' && (await target.evaluate(() => document.adoptedStyleSheets.length)) === 0);
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- Builder ---------- */
+    console.log('\nBuilder');
+    if (run('Builder')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await target.evaluate(() => {
+        document.body.insertAdjacentHTML(
+          'afterbegin',
+          '<main id="bm" style="padding:40px 0"><h2 id="b-anchor" style="height:120px;margin:0">Anchor</h2><p id="b-after">After</p></main>' +
+            // A form whose controls are named after DOM methods the agent uses to insert nodes.
+            '<form id="clob"><input name="insertBefore"><input name="appendChild"><input name="parentNode"><input name="nextSibling"></form>' +
+            '<button id="b-page-btn" onclick="window.__pageClicks=(window.__pageClicks||0)+1">page button</button>'
+        );
+        window.scrollTo(0, 0);
+      });
+      const sheetsBefore = await target.evaluate(() => document.adoptedStyleSheets.length);
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card');
+      check('the library lists nine sections', (await panel.locator('.build-card').count()) === 9);
+      // The list is filled after the cards are drawn (it asks the page), so wait for it.
+      check('with nothing added, the list says so', await panel.locator('#build-none').waitFor({ timeout: 5000 }).then(() => true, () => false));
+
+      // Place a hero with a real mouse: top half of the anchor means above it.
+      await panel.click('.build-card[data-section="hero"] >> text=Place on page');
+      await panel.waitForFunction(() => /blue line/.test(document.querySelector('#build-state').textContent), null, { timeout: 5000 }).catch(() => {});
+      check('the panel explains how to place it', /blue line/.test(await panel.locator('#build-state').innerText()));
+      const box = await target.locator('#b-anchor').boundingBox();
+      await target.bringToFront();
+      await target.mouse.move(box.x + 20, box.y + 15);
+      await target.waitForTimeout(150);
+      check('while placing, the guide line is drawn on the page', await target.evaluate(() => !!document.getElementById('__df_build_host')));
+      check('the page agent is placing', (await panel.evaluate(() => call('builderState'))).placing === true);
+      await target.mouse.click(box.x + 20, box.y + 15);
+      await target.waitForTimeout(400);
+      const hero = await target.evaluate(() => {
+        const s = document.querySelector('[data-df-build]');
+        return s && { cls: s.className, next: s.nextElementSibling && s.nextElementSibling.id, h1: s.querySelector('h1').textContent, pad: getComputedStyle(s).paddingTop, scripts: s.querySelectorAll('script').length };
+      });
+      check('the click put the hero above the element under the mouse', hero && hero.next === 'b-anchor' && /dfb-hero/.test(hero.cls), JSON.stringify(hero));
+      check('the section is styled from its own CSS', hero && hero.pad === '80px', JSON.stringify(hero));
+      check('the click did not reach the page', (await target.evaluate(() => window.__pageClicks || 0)) === 0);
+      // Link rules a site sets with more weight than a class (Wikipedia's skin uses a:not([role=button]))
+      // must not recolour the section's buttons: blue text on a blue button cannot be read.
+      const btnColours = await target.evaluate(() => {
+        const st = document.createElement('style');
+        st.id = 'b-site-links';
+        st.textContent = 'a:not([role=button]):not(.x){color:rgb(51,102,204);text-decoration:underline} a:not([role=button]):not(.x):visited{color:rgb(106,96,176)}';
+        document.head.append(st);
+        const pick = (sel) => {
+          const cs = getComputedStyle(document.querySelector('[data-df-build] ' + sel));
+          return { color: cs.color, bg: cs.backgroundColor, line: cs.textDecorationLine };
+        };
+        const r = { primary: pick('[class*="__btn--primary"]'), secondary: pick('[class*="__btn--secondary"]') };
+        st.remove();
+        return r;
+      });
+      check('site link rules do not recolour the section buttons', btnColours.primary.color === 'rgb(255, 255, 255)' && btnColours.secondary.color === btnColours.primary.bg && btnColours.primary.line === 'none', JSON.stringify(btnColours));
+      await panel.bringToFront();
+      await panel.waitForSelector('#build-list table');
+      check('the panel lists the placed section', /Hero/.test(await panel.locator('#build-list').innerText()));
+
+      // Esc cancels placing and leaves the page alone.
+      await panel.click('.build-card[data-section="footer"] >> text=Place on page');
+      await panel.waitForFunction(() => /blue line/.test(document.querySelector('#build-state').textContent) && /Footer/.test(document.querySelector('#build-state').textContent), null, { timeout: 5000 }).catch(() => {});
+      await target.bringToFront();
+      await target.mouse.move(box.x + 20, box.y + 100);
+      await target.keyboard.press('Escape');
+      await target.waitForTimeout(300);
+      check('Esc ends placing without adding anything', (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 1 && (await panel.evaluate(() => call('builderState'))).placing === false);
+      await target.click('#b-page-btn');
+      check('after placing ends, clicks reach the page again', (await target.evaluate(() => window.__pageClicks || 0)) === 1);
+
+      // Add at the end of the page; its form must not send anything.
+      await panel.bringToFront();
+      await panel.click('.build-card[data-section="contact"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const last = await target.evaluate(() => document.body.lastElementChild.getAttribute('data-df-build') && document.body.lastElementChild.className);
+      check('"Add at the end" puts the section last in the page', /dfb-contact/.test(last || ''), last);
+      const narrow = await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-contact__inner')).maxWidth);
+      check("a section's own width wins over the shared rules", narrow === '576px', narrow);
+      const urlBefore = target.url();
+      await target.evaluate(() => {
+        const f = document.querySelector('.dfb-contact form');
+        f.querySelectorAll('input,textarea').forEach((i) => (i.value = i.type === 'email' ? 'a@b.test' : 'x'));
+      });
+      await target.click('.dfb-contact button[type="submit"]');
+      await target.waitForTimeout(400);
+      check('the inserted contact form does not submit', target.url() === urlBefore && (await target.evaluate(() => !!document.querySelector('.dfb-contact'))));
+
+      // A hostile tree is cleaned again on the page, and DOM methods shadowed by a form do not matter.
+      const evil = await panel.evaluate(() =>
+        call(
+          'builderInsert',
+          {
+            kind: 'evil',
+            name: 'Evil',
+            tree: { t: 'section', k: [{ t: 'script', k: ['window.__pwned=1'] }, { t: 'a', a: { href: 'javascript:window.__pwned=2', onclick: 'window.__pwned=3' }, k: ['x'] }, { t: 'img', a: { src: 'x.png', onerror: 'window.__pwned=4' } }, { t: 'iframe', a: { src: 'https://example.com' } }, { t: 'p', k: ['<b onmouseover=1>text</b>'] }] },
+            css: '',
+          },
+          { selector: '#clob', where: 'after' }
+        )
+      );
+      await target.waitForTimeout(300);
+      const evilOnPage = await target.evaluate(() => {
+        const s = document.querySelector('[data-df-build="' + 'b' + document.querySelectorAll('[data-df-build]').length + '"]') || document.querySelector('.dfb-evil');
+        return { prev: s.previousElementSibling && s.previousElementSibling.id, script: s.querySelectorAll('script,iframe').length, href: s.querySelector('a').getAttribute('href'), onclick: s.querySelector('a').getAttribute('onclick'), onerror: s.querySelector('img').getAttribute('onerror'), text: s.querySelector('p').textContent, pwned: window.__pwned || 0 };
+      });
+      check('a hostile section loses script, iframe, handlers and javascript: links', evilOnPage.script === 0 && evilOnPage.href === null && evilOnPage.onclick === null && evilOnPage.onerror === null && evilOnPage.pwned === 0, JSON.stringify(evilOnPage));
+      check('markup inside text stays text', evilOnPage.text === '<b onmouseover=1>text</b>');
+      check('the panel is told what was left out', evil.removed.length >= 4, JSON.stringify(evil.removed));
+      check('inserting next to a form with clobbering names works', evilOnPage.prev === 'clob', JSON.stringify(evilOnPage));
+
+      // Copy text: the Tailwind version has no DevForge classes, the CSS version carries its styles.
+      const code = await panel.evaluate(() => ({ css: builderCode(DFSections.byId('pricing'), 'css'), tw: builderCode(DFSections.byId('pricing'), 'tw') }));
+      check('the HTML and CSS copy includes the scoped styles', /^<style>/.test(code.css) && /dfb-pricing__plan/.test(code.css));
+      check('the Tailwind copy uses only Tailwind classes', /class="[^"]*rounded-lg/.test(code.tw) && !/dfb/.test(code.tw));
+
+      // Move, copy, hide, remove; each change can be undone and done again.
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-list table');
+      const heroRow = () => panel.locator('#build-list tr', { hasText: 'Hero' }).first();
+      const rowBtn = (name) => heroRow().getByRole('button', { name, exact: true });
+      const heroAt = () =>
+        target.evaluate(() => {
+          const all = document.querySelectorAll('.dfb-hero');
+          const s = all[0];
+          return s && { n: all.length, prev: s.previousElementSibling && s.previousElementSibling.id, next: s.nextElementSibling && s.nextElementSibling.id, display: getComputedStyle(s).display };
+        });
+      const settle = () => panel.waitForTimeout(250);
+      // Things the page does not draw are skipped, so one press always moves the section past something visible.
+      await target.evaluate(() => document.querySelector('#b-anchor').insertAdjacentHTML('afterend', '<script>/* x */</script><div id="b-gone" style="display:none">gone</div>'));
+      check('the list of changes names each section added', /Added Hero/.test(await panel.locator('#build-changes').innerText()), await panel.locator('#build-history').innerText());
+      await rowBtn('Move Hero down').click();
+      await settle();
+      check('Down moves the section below the next element', (await heroAt()).prev === 'b-anchor', JSON.stringify(await heroAt()));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo puts a moved section back', (await heroAt()).next === 'b-anchor', JSON.stringify(await heroAt()));
+      await panel.click('#build-redo');
+      await settle();
+      check('Redo moves it again', (await heroAt()).prev === 'b-anchor', JSON.stringify(await heroAt()));
+      await rowBtn('Move Hero down').click();
+      await settle();
+      check('Down skips scripts and hidden elements', (await heroAt()).prev === 'b-after', JSON.stringify(await heroAt()));
+      await panel.click('#build-undo');
+      await settle();
+      await rowBtn('Move Hero up').click();
+      await settle();
+      check('Up moves it back above', (await heroAt()).next === 'b-anchor', JSON.stringify(await heroAt()));
+      await rowBtn('Move Hero up').click();
+      await settle();
+      check('Up on the first section says so and changes nothing', /already first/.test(await panel.locator('#status-text').innerText()) && (await heroAt()).next === 'b-anchor', await panel.locator('#status-text').innerText());
+
+      await rowBtn('Duplicate').click();
+      await settle();
+      const dup = await target.evaluate(() => {
+        const all = [...document.querySelectorAll('.dfb-hero')];
+        return { n: all.length, adjacent: all.length === 2 && all[0].nextElementSibling === all[1], ids: new Set(all.map((e) => e.dataset.dfBuild)).size };
+      });
+      check('Duplicate puts a copy right below the section', dup.n === 2 && dup.adjacent && dup.ids === 2, JSON.stringify(dup));
+      check('the copy is listed', (await panel.locator('#build-list tr', { hasText: 'Hero' }).count()) === 2);
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo takes the copy away', (await heroAt()).n === 1 && (await panel.locator('#build-list tr', { hasText: 'Hero' }).count()) === 1);
+
+      await rowBtn('Hide').click();
+      await settle();
+      check('Hide hides the section and the list says so', (await heroAt()).display === 'none' && /hidden/.test(await heroRow().innerText()) && (await rowBtn('Show').isDisabled()), await heroRow().innerText());
+      await rowBtn('Unhide').click();
+      await settle();
+      check('Unhide shows it again', (await heroAt()).display !== 'none');
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo of Unhide hides it again', (await heroAt()).display === 'none');
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo of Hide shows it', (await heroAt()).display !== 'none');
+      await panel.click('#build-redo');
+      await settle();
+      check('Redo hides it again', (await heroAt()).display === 'none' && /Hid Hero/.test(await panel.locator('#build-history').innerText()));
+      await panel.click('#build-undo');
+      await settle();
+
+      await rowBtn('Remove').click();
+      await settle();
+      check('Remove takes it off the page', !(await heroAt()));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo puts a removed section back in the same place', ((await heroAt()) || {}).next === 'b-anchor' && /Hero/.test(await panel.locator('#build-list').innerText()), JSON.stringify(await heroAt()));
+
+      const countAll = () => target.evaluate(() => ({ n: document.querySelectorAll('[data-df-build]').length, sheets: document.adoptedStyleSheets.length }));
+      const before = await countAll();
+      await panel.click('#build-clear');
+      await settle();
+      check('Remove all takes every section off', (await countAll()).n === 0);
+      await panel.click('#build-undo');
+      await settle();
+      const back = await countAll();
+      check('one undo brings every section and its styles back', back.n === before.n && back.sheets === before.sheets && ((await heroAt()) || {}).next === 'b-anchor', JSON.stringify({ before, back }));
+      check('each comes back in its own place', await target.evaluate(() => document.querySelector('#clob').nextElementSibling.hasAttribute('data-df-build') && /dfb-contact/.test(document.body.lastElementChild.className)));
+
+      // Dragging on the page: a grip appears on the section under the mouse; drop it below "After".
+      await target.evaluate(() => {
+        window.__htmlClicks = 0;
+        document.documentElement.addEventListener('click', () => window.__htmlClicks++);
+        window.scrollTo(0, 0);
+      });
+      await panel.click('#build-arrange');
+      await settle();
+      check('the drag button shows it is on', (await panel.getAttribute('#build-arrange', 'aria-pressed')) === 'true' && (await panel.evaluate(() => call('builderState'))).arranging === true);
+      await target.bringToFront();
+      // The grip sits 4 px inside the section's top left corner.
+      const gripPoint = async () => {
+        const b = await target.locator('.dfb-hero').boundingBox();
+        return [Math.max(4, b.x + 4) + 12, Math.max(4, b.y + 4) + 8];
+      };
+      const pointAt = async ([x, y]) => {
+        await target.mouse.move(x + 30, y + 30);
+        await target.mouse.move(x, y);
+        await target.waitForTimeout(150);
+      };
+      const gripShown = ([x, y]) => target.evaluate(([px, py]) => (document.elementFromPoint(px, py) || {}).id === '__df_build_host', [x, y]);
+      const g1 = await gripPoint();
+      await pointAt(g1);
+      check('pointing at a section shows its drag grip', await gripShown(g1));
+      const ab = await target.locator('#b-after').boundingBox();
+      // The gap opens where the section will land and the content below moves down, so aim the way a
+      // person does: look again where the target is now, until the gap sits right below it.
+      const aimBelow = async (sel) => {
+        for (let i = 0; i < 5; i++) {
+          const b = await target.locator(sel).boundingBox();
+          await target.mouse.move(b.x + 20, b.y + b.height * 0.8, { steps: 4 });
+          await target.waitForTimeout(80);
+          if (await target.evaluate((s) => { const g = document.getElementById('__df_build_gap'); return !!g && g.previousElementSibling === document.querySelector(s); }, sel)) return true;
+        }
+        return false;
+      };
+      const dragLook = () =>
+        target.evaluate(() => {
+          const s = document.querySelector('.dfb-hero');
+          return { gap: !!document.getElementById('__df_build_gap'), opacity: getComputedStyle(s).opacity, select: getComputedStyle(document.documentElement).userSelect, text: String(getSelection()) };
+        });
+      await target.mouse.down();
+      const aimed = await aimBelow('#b-after');
+      const during = await dragLook();
+      check('while dragging, a gap opens below the element under the mouse', aimed && during.gap, JSON.stringify(during));
+      check('while dragging, the section is dimmed and page text cannot be selected', during.opacity === '0.35' && during.select === 'none', JSON.stringify(during));
+      await target.mouse.up();
+      await target.waitForTimeout(400);
+      check('dropping the grip below an element moves the section there', (await heroAt()).prev === 'b-after', JSON.stringify(await heroAt()));
+      const afterDrop = await dragLook();
+      check('after the drop the gap is gone and the section and page look as before', !afterDrop.gap && afterDrop.opacity === '1' && afterDrop.select !== 'none' && afterDrop.text === '', JSON.stringify(afterDrop));
+      check('letting go does not click the page', (await target.evaluate(() => window.__htmlClicks)) === 0);
+      // Read before the panel comes to the front: bringing it forward redraws the list on its own.
+      const told = await panel.waitForFunction(() => /Section moved/.test(document.querySelector('#status-text').textContent) && /Moved Hero/.test(document.querySelector('#build-history').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+      check('the panel is told about the drag at once', told, await panel.evaluate(() => document.querySelector('#status-text').textContent + ' | ' + document.querySelector('#build-history').textContent));
+      await panel.bringToFront();
+      await panel.waitForFunction(() => /Moved Hero/.test(document.querySelector('#build-history').textContent), null, { timeout: 3000 }).catch(() => {});
+      check('the panel lists the drag as a change', /Moved Hero/.test(await panel.locator('#build-history').innerText()));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo puts a dragged section back', (await heroAt()).next === 'b-anchor', JSON.stringify(await heroAt()));
+
+      // Esc while dragging leaves the section where it is. Dragging must still be on for this to mean anything.
+      check('dragging stays on after a section was moved', (await panel.evaluate(() => call('builderState'))).arranging === true && (await panel.getAttribute('#build-arrange', 'aria-pressed')) === 'true');
+      await target.bringToFront();
+      const g2 = await gripPoint();
+      await pointAt(g2);
+      check('the grip shows again before the second drag', await gripShown(g2));
+      await target.mouse.down();
+      await target.mouse.move(ab.x + 20, ab.y + ab.height * 0.8, { steps: 6 });
+      await target.keyboard.press('Escape');
+      await target.mouse.up();
+      await target.waitForTimeout(300);
+      check('Esc while dragging cancels the move', (await heroAt()).next === 'b-anchor', JSON.stringify(await heroAt()));
+      await target.click('#b-page-btn');
+      check('after a drag ends, clicks reach the page again', (await target.evaluate(() => window.__pageClicks || 0)) === 2);
+
+      await panel.bringToFront();
+      await panel.click('#build-arrange');
+      await settle();
+      check('the drag button turns dragging off', (await panel.getAttribute('#build-arrange', 'aria-pressed')) === 'false' && (await panel.evaluate(() => call('builderState'))).arranging === false);
+      await panel.click('#build-arrange');
+      await settle();
+      await panel.evaluate(() => show('home'));
+      await settle();
+      check('leaving the Builder tab turns dragging off', (await panel.evaluate(() => call('builderState'))).arranging === false);
+
+      // Grab a section anywhere, not only by the grip. A plain click still reaches the page.
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-arrange');
+      await panel.click('#build-arrange');
+      await settle();
+      await target.bringToFront();
+      await target.evaluate(() => window.scrollTo(0, 0));
+      const h1 = await target.locator('.dfb-hero h1').boundingBox();
+      const mid = [h1.x + h1.width / 2, h1.y + h1.height / 2];
+      const clicksBefore = await target.evaluate(() => window.__htmlClicks);
+      await pointAt(mid);
+      await target.mouse.down();
+      await target.mouse.up();
+      await target.waitForTimeout(200);
+      check('a plain click on a section while dragging is on still reaches the page', (await target.evaluate(() => window.__htmlClicks)) === clicksBefore + 1 && (await heroAt()).next === 'b-anchor');
+      await target.mouse.move(mid[0], mid[1]);
+      await target.mouse.down();
+      await target.mouse.move(mid[0] + 2, mid[1] + 2);
+      await target.waitForTimeout(80);
+      check('a small movement does not start a drag', !(await dragLook()).gap && (await dragLook()).opacity === '1');
+      const aimed2 = await aimBelow('#b-after');
+      await target.mouse.up();
+      await target.waitForTimeout(400);
+      check('pressing anywhere on a section and dragging moves it', aimed2 && (await heroAt()).prev === 'b-after', JSON.stringify(await heroAt()));
+      check('no page text is selected after dragging from a heading', (await dragLook()).text === '');
+      await panel.evaluate(() => call('builderUndo'));
+      check('undo puts it back', (await heroAt()).next === 'b-anchor');
+
+      // Near the bottom of the window the page scrolls by itself while dragging.
+      await target.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="b-tall" style="height:3000px"></div>'));
+      await target.evaluate(() => window.scrollTo(0, 0));
+      const vh = await target.evaluate(() => innerHeight);
+      const h1b = await target.locator('.dfb-hero h1').boundingBox();
+      await pointAt([h1b.x + 30, h1b.y + 10]);
+      await target.mouse.down();
+      await target.mouse.move(h1b.x + 30, h1b.y + 40, { steps: 3 });
+      await target.mouse.move(h1b.x + 30, vh - 8, { steps: 6 });
+      await target.waitForTimeout(700);
+      const scrolled = await target.evaluate(() => scrollY);
+      await target.keyboard.press('Escape');
+      await target.mouse.up();
+      await target.waitForTimeout(200);
+      check('dragging near the bottom edge scrolls the page', scrolled > 100, String(scrolled));
+      check('Esc after scrolling leaves the section where it was', (await heroAt()).next === 'b-anchor' && !(await dragLook()).gap);
+      await target.evaluate(() => {
+        document.getElementById('b-tall').remove();
+        window.scrollTo(0, 0);
+      });
+
+      // Editing text on the page.
+      await panel.bringToFront();
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-edit');
+      await panel.click('#build-edit');
+      await settle();
+      const es = await panel.evaluate(() => call('builderState'));
+      check('the edit button turns editing on and dragging off', es.editing === true && es.arranging === false && (await panel.getAttribute('#build-edit', 'aria-pressed')) === 'true');
+      await target.bringToFront();
+      const oldTitle = await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent);
+      await target.evaluate(() => {
+        window.__pageKeys = 0;
+        document.addEventListener('keydown', () => window.__pageKeys++);
+      });
+      const t1 = await target.locator('.dfb-hero h1').boundingBox();
+      await target.mouse.click(t1.x + t1.width / 2, t1.y + t1.height / 2);
+      await target.waitForTimeout(150);
+      check('clicking text in a section makes it editable', await target.evaluate(() => document.querySelector('.dfb-hero h1').getAttribute('contenteditable') === 'plaintext-only' && document.activeElement === document.querySelector('.dfb-hero h1')));
+      await target.keyboard.type(' today');
+      await target.keyboard.press('Enter');
+      await target.waitForTimeout(200);
+      const edited = await target.evaluate(() => ({ text: document.querySelector('.dfb-hero h1').textContent, ce: document.querySelector('.dfb-hero [contenteditable]') }));
+      check('Enter keeps the new text', edited.text === oldTitle + ' today' && !edited.ce, JSON.stringify(edited));
+      check('typing does not reach the page keyboard handlers', (await target.evaluate(() => window.__pageKeys)) === 0);
+      const toldEdit = await panel.waitForFunction(() => /Text changed/.test(document.querySelector('#status-text').textContent) && /Edited text in Hero/.test(document.querySelector('#build-history').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+      check('the panel is told about the edit and lists it', toldEdit);
+      await target.mouse.click(t1.x + t1.width / 2, t1.y + t1.height / 2);
+      await target.keyboard.press('Control+A');
+      await target.keyboard.type('zzz');
+      await target.keyboard.press('Escape');
+      await target.waitForTimeout(150);
+      check('Esc puts the old text back', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === oldTitle + ' today');
+      const hash = await target.evaluate(() => location.hash);
+      const link = await target.locator('.dfb-hero a').first().boundingBox();
+      await target.mouse.click(link.x + link.width / 2, link.y + link.height / 2);
+      await target.waitForTimeout(150);
+      check('a link in a section does not open while editing', (await target.evaluate(() => location.hash)) === hash);
+      await target.keyboard.press('Escape');
+      const sec = await target.locator('.dfb-hero').boundingBox();
+      await target.mouse.click(sec.x + 3, sec.y + 3);
+      await target.waitForTimeout(100);
+      check('the section box itself is not editable', await target.evaluate(() => !document.querySelector('[data-df-build][contenteditable], [data-df-build] [contenteditable]')));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo puts the old text back', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === oldTitle);
+      await panel.click('#build-redo');
+      await settle();
+      check('Redo brings the edit back', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === oldTitle + ' today');
+      await rowBtn('Duplicate').click();
+      await settle();
+      check('Duplicate copies the edited text', await target.evaluate((t) => [...document.querySelectorAll('.dfb-hero h1')].every((e) => e.textContent === t) && document.querySelectorAll('.dfb-hero').length === 2, oldTitle + ' today'));
+      await panel.click('#build-undo');
+      await settle();
+      await panel.click('#build-undo');
+      await settle();
+      check('two undos remove the copy and the edit', (await heroAt()).n === 1 && (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === oldTitle);
+
+      // The style panel of a placed section.
+      const heroLook = () => target.evaluate(() => { const s = document.querySelector('.dfb-hero'); const c = getComputedStyle(s); const b = s.querySelector('[class*="__btn"]'); return { bg: c.backgroundColor, color: c.color, pad: c.paddingTop, side: c.paddingLeft, align: c.textAlign, btn: b ? getComputedStyle(b).borderTopLeftRadius : '', inline: s.getAttribute('style') || '' }; });
+      const doneCount = () => panel.evaluate(async () => (await call('builderHistory')).done.length);
+      const setInput = (sel, v, evs) => panel.evaluate(([s, val, names]) => { const e = document.querySelector(s); e.value = val; for (const n of names) e.dispatchEvent(new Event(n, { bubbles: true })); }, [sel, v, evs]);
+      const look0 = await heroLook();
+      await rowBtn('Style Hero').click();
+      await panel.waitForSelector('#build-style', { timeout: 3000 });
+      check('Style opens the style panel for that section', /Style of Hero/.test(await panel.locator('#build-style legend').innerText()) && (await rowBtn('Style Hero').getAttribute('aria-expanded')) === 'true');
+      // The panel opens below the list, often out of sight: it is scrolled into view and its first control gets focus.
+      const boxSeen = await panel.evaluate(() => { const r = document.querySelector('#build-style').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight - 100 && document.activeElement === document.querySelector('#build-style-dfb-bg'); });
+      check('the style panel is scrolled into view and its first control has focus', boxSeen);
+      // With the site's colours matched, the softer text is a color-mix(); the picker must show the colour the page shows.
+      const leadHex = await target.evaluate(() => {
+        const c = getComputedStyle(document.querySelector('.dfb-hero [class*="__lead"]')).color;
+        let m = /^rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(c);
+        let rgb = m && [m[1], m[2], m[3]].map(Number);
+        if (!rgb && (m = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(c))) rgb = [m[1], m[2], m[3]].map((x) => Number(x) * 255);
+        return rgb ? '#' + rgb.map((x) => Math.round(x).toString(16).padStart(2, '0')).join('') : c;
+      });
+      const mutedShown = await panel.inputValue('#build-style-dfb-muted');
+      check('the colour pickers show the colours the page shows', mutedShown === leadHex, mutedShown + ' vs ' + leadHex);
+      check('the panel starts from what the page shows', (await panel.inputValue('#build-style-padding-block')) === String(parseInt(look0.pad, 10)) && (await panel.inputValue('#build-style-dfb-bg')) === '#ffffff', await panel.inputValue('#build-style-padding-block') + ' ' + look0.pad);
+      const n0 = await doneCount();
+      await setInput('#build-style-dfb-bg', '#ff0000', ['input']);
+      await settle();
+      check('a colour shows on the page while it is picked', (await heroLook()).bg === 'rgb(255, 0, 0)' && (await doneCount()) === n0);
+      await setInput('#build-style-dfb-bg', '#00aa00', ['input', 'change']);
+      await settle();
+      check('letting go of the colour keeps it as one change', (await heroLook()).bg === 'rgb(0, 170, 0)' && (await doneCount()) === n0 + 1 && /Changed the style of Hero/.test(await panel.locator('#build-changes').innerText()));
+      for (const v of ['10', '20', '30']) await setInput('#build-style-padding-block', v, ['input']);
+      await settle();
+      check('moving a slider changes the page at once', (await heroLook()).pad === '30px' && (await panel.locator('#build-style output').first().innerText()) !== '');
+      await setInput('#build-style-padding-block', '40', ['input', 'change']);
+      await settle();
+      check('one slider move is one change', (await heroLook()).pad === '40px' && (await doneCount()) === n0 + 2);
+      await setInput('#build-style-padding-inline', '0', ['input', 'change']);
+      await setInput('#build-style-dfb-radius', '20', ['input', 'change']);
+      await setInput('#build-style-text-align', 'center', ['change']);
+      await settle();
+      const l2 = await heroLook();
+      check('sides, corners and alignment change', l2.side === '0px' && l2.btn === '20px' && l2.align === 'center', JSON.stringify(l2));
+      // A site that colours its headings itself (Wikipedia does) must not keep them from the section's text colour.
+      await target.evaluate(() => document.head.insertAdjacentHTML('beforeend', '<style id="b-hcol">h1,h2,.x h1{color:rgb(1,2,3)}</style>'));
+      const textColours = () => target.evaluate(() => { const s = document.querySelector('.dfb-hero'); return { h1: getComputedStyle(s.querySelector('h1')).color, lead: getComputedStyle(s.querySelector('[class*="__lead"]')).color }; });
+      await setInput('#build-style-dfb-text', '#fafafa', ['input', 'change']);
+      await settle();
+      check("headings follow the section's text colour even when the site colours headings", (await textColours()).h1 === 'rgb(250, 250, 250)', JSON.stringify(await textColours()));
+      const muted = await panel.$('#build-style-dfb-muted');
+      if (muted) await setInput('#build-style-dfb-muted', '#cccccc', ['input', 'change']);
+      await settle();
+      check('the softer text has its own colour', (await textColours()).lead === 'rgb(204, 204, 204)', JSON.stringify(await textColours()));
+      for (let i = 0; i < (muted ? 2 : 1); i++) {
+        await panel.click('#build-undo');
+        await settle();
+      }
+      await target.evaluate(() => document.getElementById('b-hcol').remove());
+      await panel.focus('#build-style-text-align');
+      await panel.evaluate(() => call('builderState').then(() => builderRefresh()));
+      await settle();
+      check('a redraw keeps the focus on the same style control', await panel.evaluate(() => document.activeElement && document.activeElement.id === 'build-style-text-align'));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo takes back the last style change only', (await heroLook()).align === look0.align && (await heroLook()).btn === '20px');
+      await panel.click('#build-redo');
+      await settle();
+      check('Redo brings it back', (await heroLook()).align === 'center');
+      check('the style panel stays open after undo and shows the new values', (await panel.isVisible('#build-style')) && (await panel.inputValue('#build-style-text-align')) === 'center');
+      const bad = await panel.evaluate(async () => { const id = (await call('builderList')).find((i) => i.kind === 'hero').id; const r = await call('builderStyle', id, { '--dfb-bg': 'red;x:y', color: '#000000', 'padding-block': '999' }); return r.values['padding-block']; });
+      check('values the panel does not offer are refused', bad === '40px' && (await heroLook()).bg === 'rgb(0, 170, 0)' && !/color:/.test((await heroLook()).inline.replace(/--dfb-[a-z]+:[^;]+;?/g, '')));
+      await panel.click('#build-style-reset');
+      await settle();
+      const l3 = await heroLook();
+      check('"Back to how it was added" clears every change', l3.bg === look0.bg && l3.pad === look0.pad && l3.align === look0.align && l3.btn === look0.btn && !l3.inline.trim(), JSON.stringify(l3));
+      await panel.click('#build-undo');
+      await settle();
+      check('and one Undo brings them all back', (await heroLook()).bg === 'rgb(0, 170, 0)' && (await heroLook()).align === 'center');
+      await rowBtn('Duplicate').click();
+      await settle();
+      check('Duplicate copies the style', await target.evaluate(() => [...document.querySelectorAll('.dfb-hero')].every((s) => getComputedStyle(s).backgroundColor === 'rgb(0, 170, 0)')));
+      await panel.click('#build-undo');
+      await settle();
+      while ((await doneCount()) > n0) {
+        await panel.click('#build-undo');
+        await settle();
+      }
+      const l4 = await heroLook();
+      check('undoing every style change leaves the section as it was added', l4.bg === look0.bg && l4.pad === look0.pad && l4.btn === look0.btn && !l4.inline.trim(), JSON.stringify(l4));
+      await panel.click('#build-style-close');
+      await settle();
+      check('Close hides the style panel', !(await panel.isVisible('#build-style')));
+      check('after Close the focus goes back to the Style button', await panel.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label') === 'Style Hero'));
+
+      // The code box: HTML and extra CSS, shown while typed, kept by Apply as one change.
+      const heroDom = () => target.evaluate(() => document.querySelector('.dfb-hero').innerHTML);
+      const dom0 = await heroDom();
+      const c0 = await doneCount();
+      const typeCode = async (sel, value) => {
+        await panel.fill(sel, value);
+        await panel.waitForTimeout(900);
+      };
+      await rowBtn('Code of Hero').click();
+      await panel.waitForSelector('#build-code', { timeout: 3000 });
+      await settle();
+      const html0 = await panel.inputValue('#build-code-html');
+      check('Code opens a box with the section HTML in short class names', /^<section>/.test(html0) && /class="heading"/.test(html0) && !/dfb-|data-df/.test(html0), html0.slice(0, 200));
+      check('the code box is in view with the focus in the HTML', await panel.evaluate(() => { const r = document.querySelector('#build-code').getBoundingClientRect(); return document.activeElement.id === 'build-code-html' && r.top < innerHeight && r.bottom > 0; }));
+      await typeCode('#build-code-html', html0.replace(/(<h1 class="heading">)[^<]*/, '$1Code title'));
+      check('typed HTML shows on the page after a pause, without a new change in the list', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Code title' && (await doneCount()) === c0);
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      check('a redraw keeps the typed code', /Code title/.test(await panel.inputValue('#build-code-html')));
+      await target.evaluate(() => { window.__codeRan = 0; });
+      await typeCode('#build-code-html', html0.replace(/(<h1 class="heading">)[^<]*/, '$1Code title<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onerror="window.__codeRan=1" onload="window.__codeRan=1"><script>window.__codeRan=2</' + 'script>').replace('href="#"', 'href="javascript:window.__codeRan=3" style="color:red" id="x"'));
+      const unsafe = await target.evaluate(() => { const s = document.querySelector('.dfb-hero'); const a = s.querySelector('a'); return { script: !!s.querySelector('script'), on: [...s.querySelectorAll('*')].some((e) => [...e.attributes].some((x) => /^on/i.test(x.name))), href: a.getAttribute('href'), style: a.getAttribute('style'), id: a.id, img: !!s.querySelector('h1 img') }; });
+      await panel.waitForTimeout(300);
+      check('scripts, event handlers, javascript: links, style and id are left out of typed HTML', !unsafe.script && !unsafe.on && unsafe.href === null && unsafe.style === null && unsafe.id === '' && unsafe.img && (await target.evaluate(() => window.__codeRan)) === 0, JSON.stringify(unsafe));
+      const leftOut = await panel.locator('#build-code-note').innerText();
+      check('the code box says what was left out', ['Left out of the HTML: ', '<script> element', 'event handler onerror', 'event handler onload', 'javascript: link', 'style attribute', 'id attribute'].every((x) => leftOut.includes(x)), leftOut);
+      await typeCode('#build-code-html', html0.replace(/(<h1 class="heading">)[^<]*/, '$1Code title'));
+      await target.evaluate(() => document.querySelector('#bm').insertAdjacentHTML('beforeend', '<p id="b-outside" class="heading dfb-hero__heading">Outside</p>'));
+      await typeCode('#build-code-css', '.heading { letter-spacing: 7px }\nbody { background: rgb(9, 9, 9) }\n.lead { background: url(https://example.invalid/a.png) }\n.heading), body *:is(.x { color: red }');
+      const css1 = await target.evaluate(() => ({ h1: getComputedStyle(document.querySelector('.dfb-hero h1')).letterSpacing, body: getComputedStyle(document.body).backgroundColor, lead: getComputedStyle(document.querySelector('.dfb-hero .dfb-hero__lead')).backgroundImage, out: getComputedStyle(document.querySelector('#b-outside')).letterSpacing }));
+      check('extra CSS applies to the section', css1.h1 === '7px', JSON.stringify(css1));
+      check('extra CSS does not reach the rest of the page or load anything', css1.body !== 'rgb(9, 9, 9)' && css1.lead === 'none' && css1.out !== '7px', JSON.stringify(css1));
+      check('the code box says what was left out of the CSS', /Left out of the CSS: .*outside the section.*url\(\)/.test(await panel.locator('#build-code-note').innerText()), await panel.locator('#build-code-note').innerText());
+      await typeCode('#build-code-html', html0 + '<p>second</p>');
+      check('two outer elements are refused and the page keeps the last code that worked', /exactly one outer element/.test(await panel.locator('#build-code-note').innerText()) && (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Code title');
+      await typeCode('#build-code-html', html0.replace(/(<h1 class="heading">)[^<]*/, '$1Code title'));
+      await panel.evaluate(() => call('builderList').then((l) => call('builderStyle', l.find((i) => i.kind === 'hero').id, { '--dfb-bg': '#00aa00' })));
+      check('a style change while code is shown keeps the shown code as its own change', (await doneCount()) === c0 + 2 && (await heroLook()).bg === 'rgb(0, 170, 0)' && (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Code title');
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo after that takes back only the style', (await heroLook()).bg === look0.bg && (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Code title');
+      await panel.click('#build-undo');
+      await settle();
+      check('the next Undo takes back the code, and the box shows the code from the page again', (await heroDom()) === dom0 && (await panel.inputValue('#build-code-html')) === html0 && (await panel.inputValue('#build-code-css')) === '');
+      await typeCode('#build-code-html', html0.replace(/(<h1 class="heading">)[^<]*/, '$1Applied title'));
+      await panel.fill('#build-code-css', '.heading { letter-spacing: 5px }');
+      await panel.click('#build-code-apply');
+      await settle();
+      const hist = await panel.evaluate(() => call('builderHistory'));
+      check('Apply keeps the code as one change', hist.done.length === c0 + 1 && /Changed the code of Hero/.test(hist.done[hist.done.length - 1]) && (await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-hero h1')).letterSpacing)) === '5px', JSON.stringify(hist.done.slice(-2)));
+      check('after Apply the box shows the code that is on the page', /Applied title/.test(await panel.inputValue('#build-code-html')) && (await panel.inputValue('#build-code-css')) === '.heading { letter-spacing: 5px }');
+      await rowBtn('Duplicate').click();
+      await settle();
+      check('Duplicate copies the code and its extra CSS', await target.evaluate(() => { const all = [...document.querySelectorAll('.dfb-hero')]; return all.length === 2 && all.every((s) => s.querySelector('h1').textContent === 'Applied title' && getComputedStyle(s.querySelector('h1')).letterSpacing === '5px'); }));
+      await panel.click('#build-undo');
+      await settle();
+      await typeCode('#build-code-html', html0.replace(/(<h1 class="heading">)[^<]*/, '$1Not applied'));
+      check('typed code shows before Close', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Not applied');
+      await panel.click('#build-code-close');
+      await settle();
+      check('Close without Apply puts back the applied code', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Applied title' && (await doneCount()) === c0 + 1 && !(await panel.isVisible('#build-code')));
+      check('after Close the focus goes back to the Code button', await panel.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label') === 'Code of Hero'));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo puts back the section as it was, the same nodes', (await heroDom()) === dom0 && (await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-hero h1')).letterSpacing)) !== '5px');
+      await panel.click('#build-redo');
+      await settle();
+      check('Redo brings the code back', (await target.evaluate(() => document.querySelector('.dfb-hero h1').textContent)) === 'Applied title');
+      await panel.click('#build-undo');
+      await settle();
+      await rowBtn('Code of Hero').click();
+      await settle();
+      await rowBtn('Style Hero').click();
+      await settle();
+      check('only one box is open at a time', (await panel.isVisible('#build-style')) && !(await panel.isVisible('#build-code')));
+      await panel.click('#build-style-close');
+      await settle();
+      await target.evaluate(() => document.querySelector('#b-outside').remove());
+      // A section made with the site's Tailwind classes is styled by those classes.
+      await panel.evaluate(() => call('builderInsert', builderSpec(DFSections.byId('footer'), { tailwind: true }), { where: 'inside' }));
+      // Redraw the list without leaving the tab, so editing stays on for the checks below.
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      const twRow = panel.locator('#build-list tr', { hasText: 'Footer' }).first();
+      const twErr = await panel.evaluate(async () => { const id = (await call('builderList')).find((i) => i.kind === 'footer').id; try { await call('builderStyle', id, { '--dfb-bg': '#000000' }); return ''; } catch (e) { return e.message; } });
+      check('a Tailwind section has no style panel', (await twRow.getByRole('button', { name: 'Style Footer', exact: true }).isDisabled()) && /Tailwind classes/.test(twErr));
+      const twCode = await panel.evaluate(async () => { const id = (await call('builderList')).find((i) => i.kind === 'footer').id; try { await call('builderCodeOf', id); return ''; } catch (e) { return e.message; } });
+      check('a Tailwind section has no code box', (await twRow.getByRole('button', { name: 'Code of Footer', exact: true }).isDisabled()) && /Tailwind classes/.test(twCode));
+
+      // Copy code and Save: the section as it is on the page now, with its edits, style and extra CSS.
+      await panel.evaluate(() => { window.__copyWas = window.copy; window.__copied = null; window.copy = async (t) => { window.__copied = t; }; });
+      const heroId = await panel.evaluate(async () => (await call('builderList')).find((i) => i.kind === 'hero').id);
+      await panel.evaluate(async (id) => {
+        const c = await call('builderCodeOf', id);
+        const walk = (n) => { if (n && n.t === 'h1') n.k = ['Saved title']; else if (n && n.k) n.k.forEach(walk); };
+        walk(c.tree);
+        await call('builderSetCode', id, { tree: c.tree, css: '.heading { letter-spacing: 3px }' });
+        await call('builderStyle', id, { '--dfb-bg': '#123456' });
+      }, heroId);
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      await rowBtn('Copy the code of Hero').click();
+      const copiedNow = await panel.waitForFunction(() => window.__copied, null, { timeout: 3000 }).then(() => panel.evaluate(() => window.__copied), () => '');
+      check('Copy code copies the edited text, the style and the extra CSS', /Saved title/.test(copiedNow) && /style="--dfb-bg:#123456"/.test(copiedNow) && /\.dfb-hero :is\(\.dfb-hero__heading\)\{letter-spacing:3px\}/.test(copiedNow), copiedNow.slice(0, 400));
+      check('the copied code has nothing that only the page needs', !/data-df-build|dfb-none|contenteditable|df-muted/.test(copiedNow));
+      const outside = await env.ctx.newPage();
+      await outside.setContent(copiedNow);
+      const outsideLook = await outside.evaluate(() => { const s = document.querySelector('.dfb-hero'); return { ls: getComputedStyle(s.querySelector('h1')).letterSpacing, bg: getComputedStyle(s).backgroundColor, text: s.querySelector('h1').textContent }; });
+      await outside.close();
+      check('the copied code looks the same on a page of its own', outsideLook.ls === '3px' && outsideLook.bg === 'rgb(18, 52, 86)' && outsideLook.text === 'Saved title', JSON.stringify(outsideLook));
+      // A saved section that this version cannot use is listed as unusable, with the reason.
+      await panel.evaluate(() => saveToWorkspace('builder', 'Broken section', { version: 1, kind: 'hero', name: 'Hero', mode: 'css', tree: { t: 'section' }, extraCss: 'x'.repeat(30000) }));
+      await rowBtn('Save Hero to the Workspace').click();
+      const savedShown = await panel.waitForFunction(() => /Hero on /.test(document.querySelector('#build-saved').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+      const savedItem = await panel.evaluate(async () => { const x = (await DFStore.allItems()).filter((i) => i.kind === 'builder' && i.title !== 'Broken section'); return x.length === 1 ? DFStored.builderSection(x[0].payload) : { ok: false, why: x.length + ' items' }; });
+      check('Save keeps the section in the Workspace and Builder lists it', savedShown && savedItem.ok === true && savedItem.value.style['--dfb-bg'] === '#123456' && /letter-spacing/.test(savedItem.value.extraCss), JSON.stringify(savedItem).slice(0, 300));
+      check('a damaged saved section is not offered, and the panel says why', /could not be used: .*extra CSS/i.test(await panel.locator('#build-saved').innerText()) && (await panel.locator('#build-saved tr', { hasText: 'Broken section' }).count()) === 0, await panel.locator('#build-saved').innerText());
+      const doneBeforeSaved = await doneCount();
+      await panel.getByRole('button', { name: 'Add saved Hero at the end of the page', exact: true }).click();
+      await settle();
+      const placedBack = await target.evaluate(() => { const all = [...document.querySelectorAll('.dfb-hero')]; const s = all[all.length - 1]; return { n: all.length, text: s.querySelector('h1').textContent, ls: getComputedStyle(s.querySelector('h1')).letterSpacing, bg: getComputedStyle(s).backgroundColor }; });
+      check('a saved section comes back with its text, style and extra CSS', placedBack.n === 2 && placedBack.text === 'Saved title' && placedBack.ls === '3px' && placedBack.bg === 'rgb(18, 52, 86)', JSON.stringify(placedBack));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo takes the saved section off again', (await target.evaluate(() => document.querySelectorAll('.dfb-hero').length)) === 1 && (await doneCount()) === doneBeforeSaved);
+      await twRow.getByRole('button', { name: 'Copy the code of Footer', exact: true }).click();
+      const twCopied = await panel.waitForFunction(() => window.__copied && !/Saved title/.test(window.__copied), null, { timeout: 3000 }).then(() => panel.evaluate(() => window.__copied), () => '');
+      check('Copy code on a Tailwind section copies its Tailwind HTML', /^<footer class="[^"]*\b(flex|grid|p[xy]?-\d|bg-)/.test(twCopied) && !/<style>|dfb-/.test(twCopied), twCopied.slice(0, 200));
+      await panel.evaluate(async () => { for (const i of await DFStore.allItems()) if (i.kind === 'builder') await DFStore.deleteItem(i.id); window.copy = window.__copyWas; });
+      await panel.click('#build-undo');
+      await settle();
+      await panel.click('#build-undo');
+      await settle();
+      await panel.click('#build-undo');
+      await settle();
+
+      // The site's own text: off by default, and only when asked for.
+      await target.evaluate(() => {
+        document.querySelector('#bm').insertAdjacentHTML('beforeend', '<p id="b-mixed">Read <a href="#mixed">this</a> now</p><h3 id="b-head"><span class="ic">*</span> Heading words <span class="ic">!</span></h3><p id="b-font"><font><font>Translated words</font></font></p><a id="b-link" href="#site-link">Site link</a><input id="b-input" aria-label="Site field">');
+        history.replaceState(null, '', location.pathname + location.search);
+      });
+      const clickOn = async (sel) => {
+        await target.locator(sel).scrollIntoViewIfNeeded();
+        const r = await target.locator(sel).boundingBox();
+        await target.mouse.click(r.x + 4, r.y + r.height / 2);
+        await target.waitForTimeout(150);
+      };
+      const isEditing = (sel) => target.evaluate((s) => document.querySelector(s).getAttribute('contenteditable') === 'plaintext-only', sel);
+      check('the site text option is off by default', (await panel.isChecked('#build-edit-site')) === false && (await panel.evaluate(() => call('builderState'))).editSite === false);
+      await target.bringToFront();
+      await clickOn('#b-after');
+      check("with the option off the site's own text is not editable", !(await isEditing('#b-after')));
+      await clickOn('#b-link');
+      check('with the option off the site links still work while editing', (await target.evaluate(() => location.hash)) === '#site-link');
+      await target.evaluate(() => history.replaceState(null, '', location.pathname + location.search));
+      await panel.check('#build-edit-site');
+      await settle();
+      const siteOn = await panel.evaluate(() => call('builderState'));
+      check('ticking the option keeps editing on and adds the site text', siteOn.editing === true && siteOn.editSite === true, JSON.stringify(siteOn));
+      await target.bringToFront();
+      await clickOn('#b-after');
+      check("with the option on the site's own text becomes editable", await isEditing('#b-after'));
+      await target.keyboard.press('End');
+      await target.keyboard.type(' too');
+      await target.keyboard.press('Enter');
+      await target.waitForTimeout(200);
+      check('Enter keeps the new site text', (await target.evaluate(() => document.querySelector('#b-after').textContent)) === 'After too' && !(await target.evaluate(() => document.querySelector('#b-after').hasAttribute('contenteditable'))));
+      const toldSite = await panel.waitForFunction(() => /Text changed/.test(document.querySelector('#status-text').textContent) && /Edited page text: After too/.test(document.querySelector('#build-history').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+      check('the panel is told about the site edit and lists it', toldSite);
+      await clickOn('#b-link');
+      check('with the option on a site link does not open', (await target.evaluate(() => location.hash)) === '' && (await isEditing('#b-link')));
+      await target.keyboard.press('Escape');
+      await target.waitForTimeout(100);
+      // Text next to a link: only the piece under the mouse is edited, the link stays as it was.
+      const runOpen = () => target.evaluate(() => { const w = document.querySelector('[data-df-edit]'); return w && w.getAttribute('contenteditable') === 'plaintext-only' && document.activeElement === w ? w.textContent : null; });
+      await clickOn('#b-mixed');
+      check('text next to a link opens on its own for editing', (await runOpen()) === 'Read ', String(await runOpen()));
+      await target.keyboard.press('Control+A');
+      await target.keyboard.type('Reading');
+      await target.keyboard.press('Enter');
+      await target.waitForTimeout(200);
+      const mixed = await target.evaluate(() => document.querySelector('#b-mixed').innerHTML);
+      check('the link next to edited text stays as it was', mixed === 'Reading <a href="#mixed">this</a> now', mixed);
+      await clickOn('#b-mixed');
+      await target.keyboard.press('Control+A');
+      await target.keyboard.type('gone');
+      await target.keyboard.press('Escape');
+      await target.waitForTimeout(150);
+      check('Esc puts a piece of text back and leaves nothing behind', (await target.evaluate(() => document.querySelector('#b-mixed').innerHTML)) === mixed);
+      const hb = await target.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('#b-head').childNodes[1]); const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+      await target.mouse.click(hb[0], hb[1]);
+      await target.waitForTimeout(150);
+      check('a heading with icons in it can be edited', ((await runOpen()) || '').trim() === 'Heading words');
+      await target.keyboard.press('End');
+      await target.keyboard.type(' too');
+      await target.keyboard.press('Enter');
+      await target.waitForTimeout(150);
+      check('the icons in the heading stay', (await target.evaluate(() => document.querySelector('#b-head').innerHTML)) === '<span class="ic">*</span> Heading words too <span class="ic">!</span>');
+      await clickOn('#b-font');
+      check('text wrapped by a page translator can be edited', (await runOpen()) === 'Translated words');
+      await target.keyboard.press('End');
+      await target.keyboard.type('!');
+      await target.keyboard.press('Enter');
+      await target.waitForTimeout(150);
+      check('the translator wrappers stay', (await target.evaluate(() => document.querySelector('#b-font').innerHTML)) === '<font><font>Translated words!</font></font>');
+      const listed = await panel.waitForFunction(() => /Edited page text: Translated words!/.test(document.querySelector('#build-history').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+      check('edits of pieces of text are listed', listed);
+      for (let i = 0; i < 3; i++) {
+        await panel.click('#build-undo');
+        await settle();
+      }
+      check('Undo puts every piece back', await target.evaluate(() => document.querySelector('#b-mixed').innerHTML === 'Read <a href="#mixed">this</a> now' && document.querySelector('#b-head').textContent === '* Heading words !' && document.querySelector('#b-font').innerHTML === '<font><font>Translated words</font></font>'));
+      await clickOn('#b-input');
+      await target.keyboard.type('abc');
+      check("the site's own fields still take typing", (await target.evaluate(() => document.querySelector('#b-input').value)) === 'abc' && !(await isEditing('#b-input')));
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo puts the site text back', (await target.evaluate(() => document.querySelector('#b-after').textContent)) === 'After');
+      await panel.uncheck('#build-edit-site');
+      await settle();
+      await target.bringToFront();
+      await clickOn('#b-after');
+      check('unticking the option leaves only the sections editable', !(await isEditing('#b-after')) && (await panel.evaluate(() => call('builderState'))).editSite === false);
+      await clickOn('#b-mixed');
+      check('with the option off text next to a link is not editable', !(await target.evaluate(() => document.querySelector('[data-df-edit]'))));
+      await target.evaluate(() => {
+        for (const id of ['b-mixed', 'b-head', 'b-font', 'b-link', 'b-input']) document.getElementById(id).remove();
+        history.replaceState(null, '', location.pathname + location.search);
+      });
+      await panel.evaluate(() => show('home'));
+      await settle();
+      check('leaving the Builder tab turns editing off', (await panel.evaluate(() => call('builderState'))).editing === false && (await target.evaluate(() => !document.querySelector('[contenteditable]'))));
+
+      // Remove one, then all; the page's stylesheets go back to what they were.
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-list table');
+      await panel.locator('#build-list tr', { hasText: 'Hero' }).locator('text=Remove').click();
+      await panel.waitForTimeout(300);
+      check('Remove takes that section off the page', (await target.evaluate(() => !document.querySelector('.dfb-hero'))) && /Contact form/.test(await panel.locator('#build-list').innerText()));
+      await panel.click('#build-clear');
+      await panel.waitForTimeout(300);
+      const after = await target.evaluate(() => ({ n: document.querySelectorAll('[data-df-build]').length, sheets: document.adoptedStyleSheets.length, host: !!document.getElementById('__df_build_host') }));
+      check('Remove all leaves the page as it was', after.n === 0 && after.sheets === sheetsBefore && !after.host, JSON.stringify(after));
+
+      // Code shown on the page but not applied when the panel closes.
+      const typedOnly = await panel.evaluate(async () => {
+        await call('builderInsert', builderSpec(DFSections.byId('features')), {});
+        const id = (await call('builderList')).find((i) => i.kind === 'features').id;
+        const c = await call('builderCodeOf', id);
+        const h2 = (function find(n) { return n && typeof n === 'object' ? (n.t === 'h2' ? n : (n.k || []).map(find).find(Boolean)) : null; })(c.tree);
+        h2.k = ['Not applied'];
+        await call('builderSetCode', id, { tree: c.tree, css: '' }, { preview: true });
+        return (await call('builderState')).code === id;
+      });
+      const featTitle = () => target.evaluate(() => document.querySelector('.dfb-features h2').textContent);
+      check('code can be shown on the page without applying it', typedOnly && (await featTitle()) === 'Not applied');
+      {
+        const url = panel.url();
+        const tab = await panel.evaluate(() => DF.state.tabId);
+        await panel.goto('about:blank');
+        await target.waitForTimeout(800);
+        check('closing the panel takes code that was not applied off the page', (await featTitle()) === 'Why people choose it', await featTitle());
+        await panel.goto(url);
+        await panel.evaluate((id) => {
+          chrome.tabs.query = async () => [await chrome.tabs.get(id)];
+        }, tab);
+        await panel.evaluate(() => show('build'));
+        await panel.waitForSelector('.build-card');
+      }
+      // A reload removes everything, and closing the panel ends placing.
+      await panel.evaluate(() => call('builderInsert', builderSpec(DFSections.byId('faq')), {}));
+      await target.reload();
+      check('nothing Builder added is left after a reload', (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length + document.adoptedStyleSheets.length)) === 0);
+      await target.evaluate(() => document.body.insertAdjacentHTML('afterbegin', '<button id="b-page-btn2" onclick="window.__c2=1">x</button>'));
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card');
+      await panel.click('.build-card[data-section="hero"] >> text=Place on page');
+      await panel.waitForTimeout(200);
+      const ttv = await panel.evaluate(() => window.__ttv || []);
+      check('no Trusted Types violation while using Builder', ttv.length === 0, ttv.slice(0, 3).join(' | '));
+      // Leaving the page is what closing a side panel does to the panel's own context.
+      const panelUrl = panel.url();
+      const tabId = await panel.evaluate(() => DF.state.tabId);
+      await panel.goto('about:blank');
+      await target.waitForTimeout(800);
+      await target.click('#b-page-btn2');
+      check('closing the panel ends placing, so the page gets its clicks back', await target.evaluate(() => window.__c2 === 1 && !document.querySelector('[data-df-build]')));
+      // The same for dragging: open the panel again, turn dragging on, close the panel.
+      await panel.goto(panelUrl);
+      await panel.evaluate((id) => {
+        chrome.tabs.query = async () => [await chrome.tabs.get(id)];
+      }, tabId);
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card');
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForSelector('#build-arrange');
+      await panel.click('#build-arrange');
+      await settle();
+      await target.bringToFront();
+      await target.evaluate(() => document.querySelector('.dfb-hero').scrollIntoView({ block: 'start' }));
+      const g3 = await gripPoint();
+      await pointAt(g3);
+      const gripBefore = await gripShown(g3);
+      await panel.goto('about:blank');
+      await target.waitForTimeout(800);
+      await pointAt(g3);
+      check('closing the panel ends dragging', gripBefore && !(await gripShown(g3)), JSON.stringify({ gripBefore }));
+      await panel.close().catch(() => {});
+    }
+
+    /* ---------- Builder: the site's colours, its own Tailwind, pictures at three widths ---------- */
+    console.log('\nBuilder: site look, Tailwind classes, preview');
+    if (run('BuilderLook')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await target.evaluate(() => {
+        document.body.style.fontFamily = 'Georgia, serif';
+        document.body.style.background = '#fffdf7';
+        document.body.insertAdjacentHTML(
+          'afterbegin',
+          '<div id="bl-btns">' + '<button style="background:#c2185b;color:#fff;border:0;border-radius:10px;padding:6px 12px">Buy</button>'.repeat(3) + '<button style="background:#0b7285;color:#fff;border-radius:2px">Other</button></div>'
+        );
+        window.scrollTo(0, 0);
+      });
+      await panel.evaluate(() => show('build'));
+      await panel.waitForFunction(() => /From this page/.test(document.querySelector('#build-look')?.textContent || ''));
+      const lookText = await panel.locator('#build-look').innerText();
+      check("the panel shows the page's font and where the accent came from", /Georgia/.test(lookText) && /from its buttons/.test(lookText), lookText);
+      const twLike = await target.evaluate(() => [...document.querySelectorAll('[class]')].map((e) => String(e.getAttribute('class'))).filter((c) => /(^|\s)(flex|grid|hidden|p[xytblr]?-\d|m[xytblr]?-\d|text-(xs|sm|base|lg|xl)|bg-[a-z]+-\d{2,3}|rounded(-\w+)?)(\s|$)/.test(c)));
+      check('the Tailwind option is hidden on a page without Tailwind', await panel.locator('label[for="build-tw"]').isHidden(), JSON.stringify(twLike));
+
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const matched = await target.evaluate(() => {
+        const s = [...document.querySelectorAll('.dfb-hero')].pop();
+        const b = s.querySelector('.dfb-hero__btn--primary');
+        const cs = getComputedStyle(b);
+        return { accent: getComputedStyle(s).getPropertyValue('--dfb-accent').trim(), bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, font: getComputedStyle(s.querySelector('h1')).fontFamily };
+      });
+      check("with matching on, the section's button takes the site's most used button colour", matched.accent === '#c2185b' && matched.bg === 'rgb(194, 24, 91)', JSON.stringify(matched));
+      check("…and the site's button corners and font", matched.radius === '10px' && /Georgia/.test(matched.font), JSON.stringify(matched));
+      const copied = await panel.evaluate(() => builderCode(DFSections.byId('hero'), 'css', DF.state.builder.look.vars));
+      check('the copied CSS carries the same colours', /--dfb-accent:#c2185b/.test(copied));
+
+      await panel.uncheck('#build-match');
+      await panel.waitForFunction(() => /own colours/.test(document.querySelector('#build-look')?.textContent || ''));
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const plain = await target.evaluate(() => getComputedStyle([...document.querySelectorAll('.dfb-hero')].pop()).getPropertyValue('--dfb-accent').trim());
+      check("with matching off, the section keeps DevForge's own accent", plain === '#4f46e5', plain);
+      await panel.check('#build-match');
+
+      // The page switches to a dark theme after the tab was opened: the next section follows it.
+      await target.evaluate(() => {
+        document.body.style.background = '#111827';
+        document.body.style.color = '#f9fafb';
+      });
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const dark = await target.evaluate(() => getComputedStyle([...document.querySelectorAll('.dfb-hero')].pop()).getPropertyValue('--dfb-bg').trim());
+      check('a theme change on the page is picked up by the next section', dark === '#111827', dark);
+      await target.evaluate(() => {
+        document.body.style.background = '#fffdf7';
+        document.body.style.color = '';
+      });
+
+      // Round-ended (pill) buttons: the section's buttons are round too, its cards are not.
+      await target.evaluate(() => document.querySelectorAll('#bl-btns button').forEach((b) => (b.style.borderRadius = '999px')));
+      await panel.click('.build-card[data-section="features"] >> text=Add at the end');
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const pill = await target.evaluate(() => ({
+        btn: getComputedStyle([...document.querySelectorAll('.dfb-hero__btn--primary')].pop()).borderTopLeftRadius,
+        card: getComputedStyle([...document.querySelectorAll('.dfb-features__item')].pop()).borderTopLeftRadius,
+      }));
+      check('pill buttons on the site give the section pill buttons', pill.btn === '999px', JSON.stringify(pill));
+      check('…while its cards keep ordinary corners', pill.card === '8px', JSON.stringify(pill));
+      check('the panel says the buttons are round-ended', /round-ended buttons/.test(await panel.locator('#build-look').innerText()));
+      await target.evaluate(() => document.querySelectorAll('#bl-btns button').forEach((b, i) => (b.style.borderRadius = i < 3 ? '10px' : '2px')));
+
+      // A page like a big shop's home page: many black buttons in closed menus and in slides parked off
+      // to the side, two small black controls on screen, and three blue round buttons people see.
+      await target.evaluate(() => {
+        document.getElementById('bl-btns').hidden = true;
+        const sq = 'background:#000;color:#fff;border:0;border-radius:0;padding:6px 10px';
+        document.body.insertAdjacentHTML(
+          'afterbegin',
+          '<div id="bl-shop">' +
+            ('<a href="#" style="visibility:hidden;display:inline-block;' + sq + '">menu</a>').repeat(8) +
+            '<div style="position:relative;overflow:hidden;height:40px"><div style="position:absolute;left:2000px">' + ('<button style="' + sq + '">slide</button>').repeat(8) + '</div></div>' +
+            '<div style="opacity:0">' + ('<button style="' + sq + '">x</button>').repeat(6) + '</div>' +
+            ('<button style="' + sq + '">▶</button>').repeat(2) +
+            ('<a href="#" style="display:inline-block;background:#0071e3;color:#fff;border-radius:980px;padding:8px 16px">Buy</a>').repeat(3) +
+            '</div>'
+        );
+      });
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const shop = await target.evaluate(() => {
+        const s = [...document.querySelectorAll('.dfb-hero')].pop();
+        return { accent: getComputedStyle(s).getPropertyValue('--dfb-accent').trim(), btn: getComputedStyle(s.querySelector('.dfb-hero__btn--primary')).borderTopLeftRadius };
+      });
+      check('hidden and off-screen buttons do not decide the accent; the blue buttons people see do', shop.accent === '#0071e3', JSON.stringify(shop));
+      check('…and their round ends are copied, not the square corners of the hidden ones', shop.btn === '999px', JSON.stringify(shop));
+      await target.evaluate(() => {
+        document.getElementById('bl-shop').remove();
+        document.getElementById('bl-btns').hidden = false;
+      });
+
+      // A font name built to break out of the CSS rule is dropped, not written into the stylesheet.
+      await target.evaluate(() => (document.body.style.fontFamily = '"x}.dfb{display:none}"'));
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-list table');
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForTimeout(300);
+      const hostile = await target.evaluate(() => ({ shown: [...document.querySelectorAll('.dfb-hero')].every((s) => getComputedStyle(s).display !== 'none'), font: getComputedStyle([...document.querySelectorAll('.dfb-hero')].pop()).getPropertyValue('--dfb-font').trim() }));
+      check('a font name that tries to close the CSS rule does not get into it', hostile.shown && !/x\}/.test(hostile.font), JSON.stringify(hostile));
+      await target.evaluate(() => (document.body.style.fontFamily = 'Georgia, serif'));
+
+      // A page that uses Tailwind and defines only some of the classes the section needs.
+      const want = await panel.evaluate(() => DFBuildTree.tailwindClasses(DFSections.byId('hero').tree));
+      await target.evaluate((names) => {
+        const css = names
+          .slice(0, 4)
+          .map((n) => '.' + CSS.escape(n) + '{outline:0}')
+          .join('');
+        const st = document.createElement('style');
+        st.id = 'bl-tw';
+        st.textContent = css;
+        document.head.append(st);
+        document.body.insertAdjacentHTML('beforeend', '<div class="flex p-4 rounded">x</div>'.repeat(9));
+      }, want);
+      // Class names alone, with every stylesheet readable and no Tailwind in it, are not Tailwind.
+      await panel.evaluate(() => show('build'));
+      await panel.waitForFunction(() => /From this page/.test(document.querySelector('#build-look')?.textContent || ''));
+      const guess = await panel.evaluate(() => call('builderSiteLook'));
+      check('Tailwind-like class names without Tailwind CSS do not count as Tailwind', !guess.tailwind && (await panel.locator('label[for="build-tw"]').isHidden()), JSON.stringify(guess.tailwind));
+      // Tailwind's own CSS declares --tw-* properties; that is what marks the page as Tailwind.
+      await target.evaluate(() => (document.getElementById('bl-tw').textContent += '*,::before,::after{--tw-ring-offset-width:0px}'));
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('label[for="build-tw"]:not([hidden])');
+      check("the panel says the page's CSS is Tailwind", /CSS is Tailwind/.test(await panel.locator('#build-look').innerText()));
+      check('on a Tailwind page the option to use its classes appears', await panel.locator('label[for="build-tw"]').isVisible());
+      await panel.check('#build-tw');
+      // The box is turned off once the page's look has been read again, which takes a moment.
+      check('using Tailwind turns colour matching off', await panel.waitForFunction(() => document.querySelector('#build-match').disabled, null, { timeout: 3000 }).then(() => true, () => false));
+      await panel.click('.build-card[data-section="hero"] >> text=Add at the end');
+      await panel.waitForSelector('#build-tw-note');
+      const note = await panel.locator('#build-tw-note').innerText();
+      check('the panel says how many of the classes the page defines, and names the missing ones', new RegExp('^4 of ' + want.length + ' ').test(note) && /no effect here: /.test(note), note);
+      const tw = await target.evaluate(() => document.body.lastElementChild.className);
+      check('the section is inserted with Tailwind classes only', /bg-white/.test(tw) && !/dfb/.test(tw), tw);
+      await panel.uncheck('#build-tw');
+
+      // Pictures of a placed section at the three preview widths, and the window size put back.
+      const sizeBefore = await panel.evaluate(async () => {
+        const t = await activeTab();
+        const w = await chrome.windows.get(t.windowId);
+        return [w.width, w.height];
+      });
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-list table');
+      await panel.locator('#build-list tr', { hasText: 'Hero' }).first().locator('text=Preview at 3 widths').click();
+      await panel.waitForFunction(() => document.querySelectorAll('#build-shots figure').length === 3 || document.querySelector('#build-shots .sev-warn'), null, { timeout: 60000 });
+      // A picture decodes a moment after it is added; a broken one also counts as finished, with width 0.
+      await panel.waitForFunction(() => [...document.querySelectorAll('#build-shots img')].every((i) => i.complete), null, { timeout: 10000 }).catch(() => {});
+      const pics = await panel.evaluate(() => [...document.querySelectorAll('#build-shots figure')].map((f) => ({ cap: f.querySelector('figcaption').textContent, w: f.querySelector('img').naturalWidth })));
+      const warn = await panel.evaluate(() => document.querySelector('#build-shots .sev-warn')?.textContent || '');
+      check('Preview at 3 widths shows three pictures', pics.length === 3 && pics.every((p) => p.w > 0), JSON.stringify(pics) + ' ' + warn);
+      check('…one for each width', ['360px', '768px', '1280px'].every((w) => pics.some((p) => p.cap.includes(w))), JSON.stringify(pics));
+      const inView = await panel.evaluate(() => {
+        const r = document.querySelector('#build-shots figure').getBoundingClientRect();
+        return r.top >= 0 && r.top < innerHeight;
+      });
+      check('the pictures are scrolled into view, not left below a long list', inView);
+      const sizeAfter = await panel.evaluate(async () => {
+        const t = await activeTab();
+        const w = await chrome.windows.get(t.windowId);
+        return [w.width, w.height];
+      });
+      // Chrome 116 starts this test window taller than its screen and will not size a window like that,
+      // so there the height comes back as the screen height, and the panel says so.
+      const scrH = await panel.evaluate(() => screen.availHeight);
+      const sameSize = sizeAfter[0] === sizeBefore[0] && sizeAfter[1] === sizeBefore[1];
+      const screenHeight = sizeBefore[1] > scrH && sizeAfter[0] === sizeBefore[0] && sizeAfter[1] === scrH && /taller than the screen/.test(warn);
+      check('the window goes back to its size afterwards (or its width, at the screen height, with a note)', sameSize || screenHeight, JSON.stringify([sizeBefore, sizeAfter, scrH, warn]));
+      // Most people keep the browser maximised. The preview still works there, and the window is
+      // maximised again afterwards. (Chrome 116 in this test cannot maximise, so it stays normal.)
+      await panel.evaluate(async () => {
+        const t = await activeTab();
+        await chrome.windows.update(t.windowId, { state: 'maximized' });
+      });
+      await panel.waitForTimeout(400);
+      const stateBefore = await panel.evaluate(async () => (await chrome.windows.get((await activeTab()).windowId)).state);
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('#build-list table');
+      await panel.locator('#build-list tr', { hasText: 'Hero' }).first().locator('text=Preview at 3 widths').click();
+      await panel.waitForFunction(() => document.querySelectorAll('#build-shots figure').length === 3 || document.querySelector('#build-shots .sev-warn'), null, { timeout: 60000 });
+      const maxPics = await panel.evaluate(() => document.querySelectorAll('#build-shots figure').length);
+      const maxWarn = await panel.evaluate(() => [...document.querySelectorAll('#build-shots .sev-warn')].map((x) => x.textContent).join(' | '));
+      const stateAfter = await panel.evaluate(async () => (await chrome.windows.get((await activeTab()).windowId)).state);
+      check('a maximised window still gets three pictures', maxPics === 3, stateBefore + ' ' + maxWarn);
+      check('…and is maximised again afterwards', stateAfter === stateBefore, stateBefore + ' -> ' + stateAfter);
+      check('Builder notes do not use the Export wording', !/Not written/.test(maxWarn), maxWarn);
+      await panel.evaluate(async () => chrome.windows.update((await activeTab()).windowId, { state: 'normal' }));
+      const ttv = await panel.evaluate(() => window.__ttv || []);
+      check('no Trusted Types violation in the site-look checks', ttv.length === 0, ttv.slice(0, 3).join(' | '));
+      await panel.evaluate(() => call('builderClear'));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- the page code loaded a second time replaces the first copy completely ---------- */
+    console.log('\nPage code loaded again');
+    if (run('BuilderRedraw')) {
+      // A page that draws a part again, the way React or Vue do: the same elements made anew, and
+      // whatever the page did not make is dropped.
+      const { panel, target } = await openPanel(env, vuln);
+      await target.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<div id="app"><header><h1>Shop</h1></header><main><h2>First</h2><p>One</p><p>Two</p></main><footer>End</footer></div>');
+        window.__redraw = () => {
+          const app = document.querySelector('#app');
+          const own = [...app.querySelectorAll('[data-df-build]')];
+          const copy = app.cloneNode(true);
+          for (const n of copy.querySelectorAll('[data-df-build]')) n.remove();
+          app.replaceWith(copy);
+          return own.length;
+        };
+        window.scrollTo(0, 0);
+      });
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card');
+      await panel.locator('#build-none').waitFor({ timeout: 5000 }).catch(() => {});
+      const settle = () => panel.waitForTimeout(300);
+      const put = (kind, handleSel, where) => panel.evaluate(async ([k, sel, w]) => call('builderInsert', builderSpec(DFSections.byId(k), {}), { selector: sel, where: w }), [kind, handleSel, where]);
+      await put('hero', '#app main h2', 'after');
+      await put('cards', '#app main h2', 'after');
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      // The second was placed right after the heading, so it sits above the first.
+      const order = () => target.evaluate(() => [...document.querySelector('#app main').children].map((n) => (n.dataset.dfBuild ? n.className.match(/dfb-(\w+)/)[1] : n.tagName.toLowerCase())).join(' '));
+      const order0 = await order();
+      check('the page to draw again holds two sections', order0 === 'h2 cards hero p p', order0);
+      const dropped = await target.evaluate(() => window.__redraw());
+      await target.waitForTimeout(300);
+      const order1 = await order();
+      check('after the page draws that part again, both sections are back in the same order', dropped === 2 && order1 === order0 && (await target.evaluate(() => !!document.querySelector('#app main .dfb-hero'))), order1);
+      const told = await panel.waitForFunction(() => /went back on the page/.test(document.querySelector('#status-text').textContent), null, { timeout: 3000 }).then(() => true, () => false);
+      check('the panel says the sections went back', told, await panel.locator('#status-text').innerText());
+      check('putting them back is not a change to undo', (await panel.evaluate(async () => (await call('builderHistory')).done.length)) === 2);
+      check('the sections still have their look after going back', await target.evaluate(() => getComputedStyle(document.querySelector('#app .dfb-hero')).display !== 'inline' && document.adoptedStyleSheets.length > 0));
+      // A section the person removed stays removed.
+      await panel.evaluate(async () => call('builderRemove', (await call('builderList')).find((i) => i.kind === 'cards').id));
+      await target.evaluate(() => window.__redraw());
+      await target.waitForTimeout(300);
+      check('a removed section does not come back when the page draws again', (await order()) === 'h2 hero p p', await order());
+      await panel.click('#build-undo');
+      await settle();
+      check('Undo after the page drew again still puts the removed section back', (await order()) === 'h2 cards hero p p', await order());
+      // The page moves to another address (as a single-page site does) and draws again.
+      await target.evaluate(() => { history.pushState(null, '', '/other-page'); window.__redraw(); });
+      await target.waitForTimeout(300);
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      const listAway = await panel.locator('#build-list').innerText();
+      check('on another address the sections stay off, and the list says why', (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 0 && /another address/.test(listAway), listAway);
+      check('the panel tells that a section is off the page', /is off the page: the page went to another address/.test(await panel.locator('#status-text').innerText()), await panel.locator('#status-text').innerText());
+      await target.evaluate(() => { history.back(); });
+      await target.waitForTimeout(300);
+      await target.evaluate(() => window.__redraw());
+      await target.waitForTimeout(300);
+      check('back at the first address the sections come back', (await order()) === 'h2 cards hero p p', await order());
+      // A hash that is a route (#/...) is another page; a jump to a heading (#top) is not.
+      await target.evaluate(() => { location.hash = '#/other'; });
+      await target.waitForTimeout(100);
+      await target.evaluate(() => window.__redraw());
+      await target.waitForTimeout(300);
+      check('a route in the hash counts as another address', (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 0);
+      await target.evaluate(() => { location.hash = '#/'; });
+      await target.waitForTimeout(100);
+      await target.evaluate(() => window.__redraw());
+      await target.waitForTimeout(300);
+      check('"#/" is the same first page as no hash, so the sections come back', (await order()) === 'h2 cards hero p p', await order());
+      await target.evaluate(() => { location.hash = '#top'; });
+      await target.waitForTimeout(100);
+      await target.evaluate(() => window.__redraw());
+      await target.waitForTimeout(300);
+      check('a jump within the page does not, so the sections come back', (await order()) === 'h2 cards hero p p', await order());
+      await target.evaluate(() => history.replaceState(null, '', location.pathname + location.search));
+      // A page that removes a section again and again is left alone after a few tries.
+      for (let i = 0; i < 7; i++) {
+        await target.evaluate(() => window.__redraw());
+        await target.waitForTimeout(60);
+      }
+      await target.waitForTimeout(300);
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      const keeps = await panel.locator('#build-list').innerText();
+      check('a page that keeps removing a section is not fought with', (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 0 && /keeps removing it/.test(keeps), keeps);
+      await panel.getByRole('button', { name: 'Put Hero back on the page', exact: true }).click();
+      await settle();
+      check('"Put back" places it again where it was', (await order()).includes('hero') && /Hero is back where it was/.test(await panel.locator('#status-text').innerText()), await order());
+      // The spot is gone: the whole part is replaced by something else.
+      await target.evaluate(() => { document.querySelector('#app').replaceWith(Object.assign(document.createElement('div'), { id: 'other', textContent: 'Something else' })); });
+      await target.waitForTimeout(300);
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      check('when the spot is gone the list says so', /its spot is gone/.test(await panel.locator('#build-list').innerText()), await panel.locator('#build-list').innerText());
+      await panel.getByRole('button', { name: 'Put Hero back on the page', exact: true }).click();
+      await settle();
+      check('"Put back" with the spot gone places it at the end of the page', (await target.evaluate(() => document.body.lastElementChild && document.body.lastElementChild.matches('.dfb-hero'))) && /at the end of the page/.test(await panel.locator('#status-text').innerText()), await panel.locator('#status-text').innerText());
+      await target.close();
+      await panel.close();
+    }
+    if (run('BuilderExport')) {
+      // "Download ZIP" and "Copy CSS patch": the sections on the page as they are now, top first,
+      // without the hidden ones, through the secrets check.
+      const { FAKE } = require('./fixtures.js');
+      const { panel, target } = await openPanel(env, vuln);
+      await target.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<div id="exp"><h2 id="exp-top">Top</h2><p id="exp-end">End</p></div>');
+        window.scrollTo(0, 0);
+      });
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card');
+      const settle = () => panel.waitForTimeout(300);
+      const put = (kind, sel, where, opts) => panel.evaluate(async ([k, s, w, o]) => call('builderInsert', builderSpec(DFSections.byId(k), o), { selector: s, where: w }), [kind, sel, where, opts || {}]);
+      // Placed in an order that is not the page order: the export must follow the page.
+      await put('hero', '#exp-top', 'after', { vars: { '--dfb-accent': '#0b7a3e' } });
+      await put('cards', '#exp-end', 'before', { vars: { '--dfb-accent': '#b4232a' } });
+      await put('hero', '#exp-end', 'before');
+      await put('faq', '#exp-end', 'before', { tailwind: true });
+      const list = await panel.evaluate(() => call('builderList'));
+      const ids = Object.fromEntries(list.map((it, i) => [i, it.id]));
+      // The second hero is hidden, so it is left out. The first hero gets an edit and a style value.
+      await panel.evaluate((id) => call('builderHide', id, true), ids[2]);
+      await panel.evaluate((id) => call('builderStyle', id, { 'padding-block': '72px' }), ids[0]);
+      await target.evaluate(() => { document.querySelector('#exp .dfb-hero h1').textContent = 'Edited heading'; });
+      await panel.evaluate(() => builderRefresh());
+      await settle();
+      const pos = await panel.evaluate(() => call('builderList'));
+      check('the list gives each section its place on the page, top first', pos.map((it) => it.pos).join(',') === '0,1,2,3', JSON.stringify(pos.map((it) => [it.kind, it.pos])));
+      const accents = await target.evaluate(() => [...document.querySelectorAll('#exp .dfb-hero')].map((el) => getComputedStyle(el).getPropertyValue('--dfb-accent').trim()).join(' '));
+      check('two sections of one kind placed with different colours keep their own colours on the page', accents === '#0b7a3e #4f46e5', accents);
+      const heroPad = await target.evaluate(() => getComputedStyle(document.querySelectorAll('#exp .dfb-hero')[1]).paddingTop);
+      check('a hero keeps its own padding when another kind of section was placed after the first hero', heroPad === '80px', heroPad);
+      check('"Download ZIP" and "Copy CSS patch" are there', (await panel.locator('#build-zip').isEnabled()) && (await panel.locator('#build-patch').isEnabled()));
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dfb-export-'));
+      const [dl] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#build-zip')]);
+      const zipFile = path.join(scratch, 'sections.zip');
+      await dl.saveAs(zipFile);
+      const names = execFileSync('unzip', ['-Z1', zipFile]).toString().split('\n').filter(Boolean).sort();
+      const zread = (p) => execFileSync('unzip', ['-p', zipFile, p]).toString();
+      check('the download has a clear name', /^builder-sections-127\.0\.0\.1_\d+-\d{4}-\d\d-\d\dT[\d-]+\.zip$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+      const want = ['README.md', 'index.html', 'react/CardList.css', 'react/CardList.jsx', 'react/Hero.css', 'react/Hero.jsx', 'react/QuestionsAndAnswers.jsx', 'styles.css', 'vue/CardList.vue', 'vue/Hero.vue', 'vue/QuestionsAndAnswers.vue', 'web-components/dfb-cards-2.js', 'web-components/dfb-hero-1.js'];
+      check('the ZIP holds the page, the CSS and React, Vue and Web Component files, and no hidden section', JSON.stringify(names) === JSON.stringify(want), names.join(' '));
+      const html = zread('index.html');
+      const at = (re) => html.search(re);
+      check('the sections in index.html are in page order', at(/dfb-hero dfb-s1/) > -1 && at(/dfb-hero dfb-s1/) < at(/dfb-cards dfb-s2/) && at(/dfb-cards dfb-s2/) < html.search(/<h2[^>]*>[^<]*(question|FAQ)/i), html.replace(/\s+/g, ' ').slice(0, 300));
+      check('the export has the text as it is on the page now', html.includes('Edited heading'));
+      const css = zread('styles.css');
+      check('styles.css has each section with its own colours and the style value', /\.dfb\.dfb-hero\.dfb-s1\{[^}]*--dfb-accent:#0b7a3e[^}]*padding-block:72px/.test(css) && /\.dfb\.dfb-cards\.dfb-s2\{[^}]*--dfb-accent:#b4232a/.test(css), css.slice(-500));
+      check('the README says one section was left out', /1 section was left out/.test(zread('README.md')) && /Tailwind/.test(zread('README.md')));
+      // index.html looks like the sections on the page.
+      const look = (sel) => {
+        const el = document.querySelector(sel);
+        const h1 = el.querySelector('h1');
+        const cs = getComputedStyle(el);
+        const hs = getComputedStyle(h1);
+        const btn = el.querySelector('a, button');
+        return [cs.backgroundColor, cs.paddingTop, cs.textAlign, hs.color, hs.fontSize, hs.fontWeight, btn ? getComputedStyle(btn).backgroundColor : ''].join('|');
+      };
+      const dir = path.join(scratch, 'open');
+      fs.mkdirSync(dir);
+      execFileSync('unzip', ['-q', zipFile, '-d', dir]);
+      const view = await env.ctx.newPage();
+      await view.goto('file://' + path.join(dir, 'index.html'));
+      const onPage = await target.evaluate(look, '#exp .dfb-hero:not([hidden])');
+      const inFile = await view.evaluate(look, '.dfb-hero.dfb-s1');
+      check('index.html shows the hero as it is on the page (colours, sizes, the style value)', onPage === inFile && /72px/.test(inFile), onPage + ' vs ' + inFile);
+      // The web component draws the same section inside its own shadow root.
+      await view.goto('about:blank');
+      await view.setContent('<!DOCTYPE html><html><body style="margin:0"></body></html>');
+      await view.addScriptTag({ type: 'module', content: fs.readFileSync(path.join(dir, 'web-components/dfb-hero-1.js'), 'utf8') });
+      await view.evaluate(() => document.body.append(document.createElement('dfb-hero-1')));
+      const inShadow = await view.evaluate(() => {
+        const root = document.querySelector('dfb-hero-1').shadowRoot;
+        const h1 = root && root.querySelector('h1');
+        return h1 ? [h1.textContent, getComputedStyle(h1).color, getComputedStyle(root.querySelector('.dfb-hero')).paddingTop].join('|') : 'no shadow root';
+      });
+      check('the web component draws the section with its text and look', inShadow.startsWith('Edited heading|') && inShadow.endsWith('|72px'), inShadow);
+      await view.close();
+      // Copy CSS patch copies the same CSS as styles.css.
+      await panel.evaluate(() => { window.__copyWas = window.copy; window.__copied = null; window.copy = async (t) => { window.__copied = t; }; });
+      await panel.click('#build-patch');
+      const patch = await panel.waitForFunction(() => window.__copied, null, { timeout: 3000 }).then(() => panel.evaluate(() => window.__copied), () => '');
+      check('"Copy CSS patch" copies the same CSS as styles.css in the ZIP', patch === css, patch.slice(0, 200));
+      // A key in a section's text: the secrets check stops the download until the person chooses.
+      await target.evaluate((k) => { document.querySelector('#exp .dfb-hero h1').textContent = 'key ' + k; }, FAKE.stripe);
+      let got = null;
+      panel.once('download', (d) => { got = d; });
+      await panel.click('#build-zip');
+      const asked = await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).then(() => true, () => false);
+      await panel.click('#guard-cancel').catch(() => {});
+      await panel.waitForTimeout(800);
+      check('a key in a section opens the secrets check, and Cancel saves nothing', asked && !got);
+      // A key in a section's extra CSS: "Copy CSS patch" asks first and Cancel copies nothing.
+      await panel.evaluate(async (k) => { const spec = builderSpec(DFSections.byId('hero'), {}); spec.extraCss = '.dfb-hero__title::after{content:"' + k + '"}'; await call('builderInsert', spec, { selector: '#exp-top', where: 'before' }); }, FAKE.stripe);
+      await panel.evaluate(() => { window.__copied = null; });
+      await panel.click('#build-patch');
+      const askedPatch = await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).then(() => true, () => false);
+      await panel.click('#guard-cancel').catch(() => {});
+      await panel.waitForTimeout(500);
+      check('"Copy CSS patch" goes through the secrets check too, and Cancel copies nothing', askedPatch && !(await panel.evaluate(() => window.__copied)));
+      await panel.evaluate(() => { window.copy = window.__copyWas; });
+      // With nothing on the page shown, the buttons are off.
+      await panel.evaluate(async () => { for (const it of await call('builderList')) if (!it.hidden) await call('builderHide', it.id, true); builderRefresh(); });
+      await settle();
+      check('with every section hidden, "Download ZIP" and "Copy CSS patch" are off', (await panel.locator('#build-zip').isDisabled()) && (await panel.locator('#build-patch').isDisabled()));
+      fs.rmSync(scratch, { recursive: true, force: true });
+      await target.close();
+      await panel.close();
+    }
+    if (run('BuilderCompare')) {
+      // "Before and after": a picture of the window without the sections and one with them.
+      const { panel, target } = await openPanel(env, vuln);
+      await target.evaluate(() => { document.body.insertAdjacentHTML('afterbegin', '<div id="cmp-top" style="height:40px">Top</div>'); window.scrollTo(0, 0); });
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card');
+      await panel.waitForFunction(() => typeof builderRefresh === 'function');
+      await panel.evaluate(async () => {
+        await call('builderInsert', builderSpec(DFSections.byId('hero'), {}), { selector: '#cmp-top', where: 'after' });
+        const id = (await call('builderList'))[0].id;
+        await call('builderStyle', id, { '--dfb-bg': '#204060' });
+        builderRefresh();
+      });
+      await panel.waitForTimeout(400);
+      const undoBefore = (await panel.evaluate(() => call('builderHistory'))).done.length;
+      await target.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      // Here the panel is a tab of its own: the page must be the tab in view, as it is beside a side panel.
+      await target.bringToFront();
+      await panel.evaluate(() => document.querySelector('#build-compare-go').click());
+      const drawn = await panel.waitForFunction(() => document.querySelectorAll('#build-compare figure img').length === 2 && [...document.querySelectorAll('#build-compare img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 20000 }).then(() => true, () => false);
+      check('"Before and after" shows two pictures', drawn, await panel.locator('#build-compare').innerText().catch(() => ''));
+      // The colour of the hero where it is in the window, in each picture.
+      const where = await target.evaluate(() => { const r = document.querySelector('.dfb-hero').getBoundingClientRect(); return { x: (r.left + r.right) / 2 / innerWidth, y: (r.top + Math.min(r.bottom, innerHeight)) / 2 / innerHeight, top: r.top, bottom: r.bottom, vh: innerHeight }; });
+      check('the page scrolled to the section first', where.top < where.vh && where.bottom > 0, JSON.stringify(where));
+      // How much of each picture has the hero's colour. One point can land on the heading's text.
+      const px = await panel.evaluate(() => [...document.querySelectorAll('#build-compare figure img')].map((img) => {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 32) < 8 && Math.abs(d[i + 1] - 64) < 8 && Math.abs(d[i + 2] - 96) < 8) n++;
+        return [img.closest('figure').querySelector('figcaption').textContent, (n / (c.width * c.height)).toFixed(3)];
+      }));
+      check('"After" shows the section and "Before" shows the page without it', px.length === 2 && px[0][0] === 'Before' && +px[0][1] < 0.01 && px[1][0] === 'After' && +px[1][1] > 0.15, JSON.stringify(px));
+      check('the section is back on the page after the pictures', await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-hero')).display !== 'none'));
+      check('taking the pictures is not a change in the history', (await panel.evaluate(() => call('builderHistory'))).done.length === undoBefore);
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dfb-cmp-'));
+      const [dl] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#build-compare-zip')]);
+      const zipFile = path.join(scratch, 'pics.zip');
+      await dl.saveAs(zipFile);
+      const names = execFileSync('unzip', ['-Z1', zipFile]).toString().split('\n').filter(Boolean).sort();
+      check('"Download pictures" saves before, after and both side by side', names.join(' ') === 'after.png before-and-after.png before.png' && /^builder-before-after-127\.0\.0\.1_\d+-/.test(dl.suggestedFilename()), names.join(' ') + ' ' + dl.suggestedFilename());
+      const size = (n) => { const b = execFileSync('unzip', ['-p', zipFile, n]); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+      const [bw, bh] = size('before.png');
+      const [sw, sh] = size('before-and-after.png');
+      check('the side by side picture holds both at full size', sw > 2 * bw && sh > bh, [bw, bh, sw, sh].join(' '));
+      fs.rmSync(scratch, { recursive: true, force: true });
+      // If the panel never asks for them back, the sections come back by themselves.
+      await panel.evaluate(() => call('builderPeek', true));
+      const goneNow = await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-hero')).display === 'none');
+      await target.waitForTimeout(15600);
+      check('sections taken out of view come back by themselves after 15 seconds', goneNow && (await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-hero')).display !== 'none')));
+      // A hidden section stays hidden.
+      await panel.evaluate(async () => { const id = (await call('builderList'))[0].id; await call('builderHide', id, true); await call('builderPeek', true); await call('builderPeek', false); });
+      check('a section hidden by the person stays hidden', await target.evaluate(() => getComputedStyle(document.querySelector('.dfb-hero')).display === 'none'));
+      await panel.evaluate(() => builderRefresh());
+      await panel.waitForTimeout(300);
+      check('with nothing shown, "Before and after" is off', await panel.locator('#build-compare-go').isDisabled());
+      await target.close();
+      await panel.close();
+    }
+    if (run('UnusedCss')) {
+      // Audit → "Unused CSS": a guess per style rule, with states taken off the selector, rules for
+      // other screens counted apart, sheets from another site named, and DevForge's own CSS left out.
+      const { panel, target } = await openPanel(env, vuln);
+      const other = `http://127.0.0.1:${fx.demo.port}/demo/site.css`;
+      await target.evaluate((href) => {
+        document.body.insertAdjacentHTML('afterbegin', '<div id="uc"><p class="uc-used">x</p><a class="uc-link" href="#">l</a><span class="uc-x">s</span><b class="uc-b">b</b></div><div id="__df_uc_own"><i class="uc-own">o</i></div>');
+        const st = document.createElement('style');
+        st.id = 'uc-sheet';
+        st.textContent = [
+          '.uc-used { color: red; }',
+          '.uc-gone { color: blue; }',
+          'a.uc-link:hover { color: green; }',
+          '.uc-x::before { content: "*"; }',
+          '.uc-a, .uc-b { margin: 0; }',
+          '.uc-nobody:focus-visible { outline: 0; }',
+          '.uc-own { color: pink; }',
+          '@media print { .uc-print { color: black; } }',
+          '@media (max-width: 1px) { .uc-tiny { color: black; } }',
+          '@supports (not-a-property: 1) { .uc-sup { color: black; } }',
+          '@media (min-width: 1px) { .uc-wide-gone { color: black; } }',
+        ].join('\n');
+        document.head.append(st);
+        const l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.href = href;
+        document.head.append(l);
+      }, other);
+      await target.waitForFunction((href) => [...document.styleSheets].some((x) => x.href === href), other, { timeout: 5000 }).catch(() => {});
+      await panel.evaluate(async () => call('builderInsert', builderSpec(DFSections.byId('hero'), {}), { selector: '#uc', where: 'after' }));
+      const r = await panel.evaluate(() => call('cssUsage'));
+      const mine = r.sheets.find((x) => /uc-sheet/.test(x.source));
+      const sels = mine ? mine.list.map((l) => l.selector) : [];
+      check('the test sheet is found, with all its style rules counted', mine && mine.readable && mine.rules === 11, JSON.stringify(mine));
+      check('rules that match nothing are listed, and nothing else', JSON.stringify(sels.sort()) === JSON.stringify(['.uc-gone', '.uc-nobody:focus-visible', '.uc-own', '.uc-wide-gone']), sels.join(' | '));
+      check('a rule with :hover or ::before counts as used when its element is there', mine && !sels.some((x) => /uc-link|uc-x/.test(x)));
+      check('a selector list counts as used when one part matches', !sels.some((x) => /uc-a/.test(x)));
+      check('rules for print, a tiny screen or an unsupported feature are counted apart, not as unused', mine && mine.inactive === 3 && mine.unused === 4, mine && JSON.stringify({ inactive: mine.inactive, unused: mine.unused }));
+      check("a rule that only matches DevForge's own elements counts as unused", sels.includes('.uc-own'));
+      check('a stylesheet from another site is named as not readable', r.sheets.some((x) => x.source === other && !x.readable), JSON.stringify(r.sheets.map((x) => [x.source, x.readable])));
+      check("the Builder's own CSS is not in the list", !r.sheets.some((x) => /dfb-/.test(JSON.stringify(x.list))) && r.sheets.every((x) => !/made by a script/.test(x.source)), JSON.stringify(r.sheets.map((x) => x.source)));
+      // The Audit tab shows it, says it is a guess, and the list can be saved.
+      await panel.evaluate(() => show('audit'));
+      await panel.click('#aud-unused-css');
+      await panel.waitForSelector('#aud-unused-note', { timeout: 15000 });
+      const view = await panel.locator('#aud-unused-note').locator('..').innerText();
+      check('the Audit tab says it is a guess and why', /This is a guess/.test(view) && /Unused CSS \(a guess\)/.test(view), view.slice(0, 300));
+      check('the table has the test sheet with 4 rules that match nothing', /<style> #\d+ \(#uc-sheet\)\s+11\s+4\s\(36%\)/.test(view), view.slice(0, 800));
+      check('the sheet from the other site is named under the table', view.includes(other) && /could not be read/.test(view));
+      const [dl] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#aud-unused-dl')]);
+      const txt = fs.readFileSync(await dl.path(), 'utf8');
+      check('"Download the list" saves the selectors as a text file', /^unused-css-127\.0\.0\.1_\d+-.+\.txt$/.test(dl.suggestedFilename()) && /A guess: check before you delete/.test(txt) && txt.includes('.uc-gone') && !txt.includes('.uc-used'), dl.suggestedFilename() + ' ' + txt.slice(0, 300));
+      await panel.close();
+    }
+    if (run('ThirdParty')) {
+      // Network → "Other sites this page uses": the requests in the list, grouped by site.
+      const { panel, target } = await openPanel(env, vuln);
+      const other = `http://localhost:${fx.demo.port}`;
+      await target.evaluate(async (o) => {
+        const l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.href = o + '/demo/site.css?tp=1';
+        document.head.append(l);
+        await new Promise((r) => { l.onload = l.onerror = r; });
+        await fetch(o + '/demo/site.css?tp=2', { mode: 'no-cors' }).catch(() => {});
+      }, other);
+      await panel.evaluate(() => show('network'));
+      await panel.waitForSelector('#net-third', { timeout: 15000 });
+      await panel.click('button:text-is("Refresh")');
+      await panel.waitForTimeout(800);
+      const head = await panel.textContent('#net-third summary');
+      check('the card says how many other sites the page uses', /^Other sites this page uses \(\d+\)$/.test(head) && !/\(0\)/.test(head), head);
+      await panel.click('#net-third summary');
+      await panel.waitForSelector('#net-third table', { timeout: 5000 });
+      const rows = await panel.$$eval('#net-third table tbody tr', (trs) => trs.map((tr) => [tr.querySelector('.tp-site').textContent, ...[...tr.cells].slice(1).map((c) => c.textContent.trim()), [...tr.querySelectorAll('.tp-host')].map((x) => x.textContent).join(',')]));
+      const lh = rows.find((r) => r[0] === 'localhost');
+      check('the other site is a row with its requests, kinds and host name', lh && +lh[1] >= 2 && /stylesheet/.test(lh[3]) && /data call/.test(lh[3]) && lh[4] === 'localhost', JSON.stringify(rows));
+      check('a size the other site hides is said to be unknown, not zero', lh && /unknown size/.test(lh[2]), lh && lh[2]);
+      const own = await panel.textContent('#net-third .sev-info');
+      check('this site is summed up above the table and not in it', /^This site \(127\.0\.0\.1\): \d+ requests?, /.test(own) && !rows.some((r) => r[0] === '127.0.0.1'), own);
+      // A new request shows up when the list is drawn again.
+      await target.evaluate((o) => fetch(o.replace('localhost', '[::1]') + '/demo/site.css?tp=3', { mode: 'no-cors' }).catch(() => {}), other);
+      await panel.click('button:text-is("Refresh")');
+      await panel.waitForTimeout(800);
+      const rows2 = await panel.$$eval('#net-third .tp-site', (els) => els.map((x) => x.textContent));
+      check('the card follows the list as new requests come in', rows2.includes('[::1]') || rows2.includes('::1'), JSON.stringify(rows2));
+      await panel.close();
+    }
+    if (run('PageCompare')) {
+      // Compare tab: two snapshots of the page, what changed between them, saved through the secrets check.
+      const { FAKE } = require('./fixtures.js');
+      const { panel, target, tabId } = await openPanel(env, vuln);
+      await panel.evaluate(() => show('compare'));
+      await panel.waitForSelector('#pc-take-a');
+      check('Compare A and B is off until both snapshots are taken, and the panel says why', (await panel.isDisabled('#pc-run')) && (await panel.textContent('#pc-why')) === 'Take A and B first.');
+      // Another panel (closed and opened again, or in another window) on the same tab.
+      const otherPanel = async () => {
+        const p2 = await env.ctx.newPage();
+        await p2.goto(panel.url());
+        await p2.evaluate((id) => {
+          chrome.tabs.query = async () => [await chrome.tabs.get(id)];
+        }, tabId);
+        await p2.evaluate(() => show('compare'));
+        await p2.waitForSelector('#pc-take-a');
+        return p2;
+      };
+      await target.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<div id="pc" style="background-color: rgb(20, 160, 90)"><h2 id="pc-h">Prices</h2><p>Old line</p><button id="pc-btn" style="background-color: rgb(0, 0, 255)">Buy</button></div>');
+      });
+      // Waits for this snapshot, not an earlier one, and says what the panel showed if it never comes.
+      const take = async (w) => {
+        await target.bringToFront();
+        const before = await panel.evaluate((W) => PC[W] && PC[W].takenAt, w.toUpperCase());
+        await panel.click('#pc-take-' + w);
+        await panel
+          .waitForFunction(([W, b]) => PC[W] && PC[W].takenAt !== b && !/Taking/.test(document.querySelector('#status').textContent), [w.toUpperCase(), before], { timeout: 40000 })
+          .catch(async () => console.log('  snapshot ' + w + ' did not finish; status: ' + (await panel.textContent('#status')).trim()));
+        await panel.bringToFront();
+        return panel.textContent('#status');
+      };
+      // Notes which tab is showing in the window at the moment of the screenshot: it must be the page, not this panel.
+      await panel.evaluate(() => {
+        const real = chrome.tabs.captureVisibleTab.bind(chrome.tabs);
+        window.__pcShown = [];
+        chrome.tabs.captureVisibleTab = async (win, opts) => {
+          // chrome.tabs.query is replaced for this test, so ask the window itself.
+          const t = (await chrome.windows.get(win, { populate: true })).tabs.find((x) => x.active);
+          window.__pcShown.push(t && t.id);
+          return real(win, opts);
+        };
+      });
+      const st = await take('a');
+      const shown = await panel.evaluate(() => window.__pcShown);
+      // And the picture itself shows the page: the green test block at the top is in it.
+      const spot = await target.evaluate(() => {
+        const r = document.getElementById('pc').getBoundingClientRect();
+        return { x: Math.round((r.left + 4) * devicePixelRatio), y: Math.round((r.top + 4) * devicePixelRatio) };
+      });
+      const px = await panel.evaluate(async ({ x, y }) => {
+        const i = new Image();
+        await new Promise((r) => {
+          i.onload = r;
+          i.src = PC.shots.A;
+        });
+        const c = document.createElement('canvas');
+        c.width = i.naturalWidth;
+        c.height = i.naturalHeight;
+        const g = c.getContext('2d');
+        g.drawImage(i, 0, 0);
+        return Array.from(g.getImageData(x, y, 1, 1).data.slice(0, 3));
+      }, spot);
+      check('the screenshot is taken while the page is the tab on show, and shows the page', shown.length === 1 && shown[0] === tabId && [20, 160, 90].every((v, k) => Math.abs(px[k] - v) <= 8), JSON.stringify({ shown, tabId, spot, px }));
+      check('taking A says how many elements it read', /Snapshot A taken: \d+ elements\./.test(st), st);
+      check('with only A taken, the panel says B is missing', (await panel.isDisabled('#pc-run')) && (await panel.textContent('#pc-why')) === 'Take B first.');
+      const A = await panel.evaluate(() => PC.A);
+      check('snapshot A holds headings, text, styles, tokens, load times and a screenshot', A.dom.headings.some((x) => x.text === 'Prices') && A.dom.text.includes('Old line') && A.styles.some((x) => x.key === 'button#pc-btn') && A.tokens && Array.isArray(A.tokens.colors) && A.perf && A.perf.elements === A.dom.elements && (await panel.evaluate(() => !!PC.shots.A)), JSON.stringify({ h: A.dom.headings, k: A.styles.map((x) => x.key).slice(0, 20) }));
+      // Change the page: text, a link, a style, a CSS variable, and DevForge's own element that must not count.
+      await target.evaluate((secret) => {
+        document.getElementById('pc-h').textContent = 'New prices';
+        document.querySelector('#pc p').textContent = 'New line with key ' + secret;
+        document.getElementById('pc').insertAdjacentHTML('beforeend', '<a href="/pc-new">New link</a>');
+        document.getElementById('pc-btn').style.backgroundColor = 'rgb(0, 128, 0)';
+        const s = document.createElement('style');
+        s.textContent = ':root { --pc-added: 3px; }';
+        document.head.append(s);
+        document.body.insertAdjacentHTML('beforeend', '<div id="__df_pc_own"><h1>DevForge own heading</h1></div>');
+      }, FAKE.aws);
+      // The snapshot stays when another tab is shown.
+      await panel.evaluate(() => show('home'));
+      await panel.evaluate(() => show('compare'));
+      await panel.waitForSelector('#pc-snap-a .pc-url');
+      check('snapshot A is still there after visiting another tab', (await panel.textContent('#pc-snap-a')).includes('127.0.0.1') && (await panel.textContent('#pc-take-a')) === 'Take A again');
+      await take('b');
+      const p2 = await otherPanel();
+      const kept = await p2.evaluate(() => ({ a: PC.A && PC.A.takenAt, b: PC.B && PC.B.takenAt, shot: /^data:image\/png;base64,/.test(PC.shots.A || ''), why: !!document.querySelector('#pc-why') }));
+      const mine = await panel.evaluate(() => ({ a: PC.A.takenAt, b: PC.B.takenAt }));
+      check('a panel opened again still has both snapshots, with the screenshot, and Compare is on', kept.a === mine.a && kept.b === mine.b && kept.shot && !kept.why && !(await p2.isDisabled('#pc-run')), JSON.stringify({ kept, mine }));
+      await p2.close();
+      await panel.click('#pc-run');
+      await panel.waitForSelector('#pc-summary', { timeout: 20000 });
+      const R = await panel.evaluate(() => PC.result.r);
+      const sh = await panel.evaluate(() => ({ comparable: PC.result.sh.comparable, ratio: PC.result.sh.ratio }));
+      check('the same page at two moments is said so', R.samePage === true && /The same page at two moments\./.test(await panel.textContent('#pc-summary')));
+      check('the changed heading is one removed and one added', R.dom.headings.removed.includes('h2 Prices') && R.dom.headings.added.includes('h2 New prices'), JSON.stringify(R.dom.headings));
+      check('changed text and a new link are found', R.dom.text.removed.includes('Old line') && R.dom.text.added.some((t) => /^New line with key/.test(t)) && R.dom.links.added.some((l) => /\/pc-new$/.test(l)), JSON.stringify({ t: R.dom.text, l: R.dom.links }));
+      const btn = R.styles.changed.find((c) => c.key === 'button#pc-btn');
+      check("the button's new background colour is a style change", btn && btn.props.some((p) => p.prop === 'background-color' && p.a === 'rgb(0, 0, 255)' && p.b === 'rgb(0, 128, 0)'), JSON.stringify(R.styles.changed));
+      check('the new CSS variable and colour are token changes', R.tokens.variables.added.includes('--pc-added') && R.tokens.colors.added.includes('#008000'), JSON.stringify(R.tokens).slice(0, 400));
+      check("DevForge's own elements are not part of the snapshot", !R.dom.headings.added.some((x) => /DevForge own/.test(x)) && !(await panel.evaluate(() => PC.B.styles.some((x) => /__df_/.test(x.key)))));
+      check('the screenshots are compared and some pixels changed', sh.comparable && sh.ratio > 0 && sh.ratio < 0.5, JSON.stringify(sh));
+      const parts = await panel.$$eval('#pc-out details > summary', (els) => els.map((e) => e.textContent));
+      check('the result has its parts, each with a count', ['Page details', 'Content', 'Styles', 'Tokens', 'Load and speed', 'Screenshot'].every((n) => parts.some((p) => p.startsWith(n + ' ('))), JSON.stringify(parts));
+      // Saving goes through the secrets check: the page text now holds a fake key.
+      await panel.click('#pc-save-md');
+      const asked = await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).then(() => true, () => false);
+      check('Save Markdown goes through the secrets check', asked);
+      const [dl] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#guard-keep')]);
+      const md = fs.readFileSync(await dl.path(), 'utf8');
+      check('the Markdown report is saved with the changes in it', /^page-compare-127\.0\.0\.1-.+\.md$/.test(dl.suggestedFilename()) && /^# Page Compare/.test(md) && md.includes('Added headings (1):') && md.includes('`h2 New prices`') && md.includes('| background-color | rgb(0, 0, 255) | rgb(0, 128, 0) |'), dl.suggestedFilename() + ' ' + md.slice(0, 400));
+      await panel.click('#pc-save-json');
+      await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).catch(() => {});
+      const [dl2] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#guard-keep')]);
+      let js = null;
+      try {
+        js = JSON.parse(fs.readFileSync(await dl2.path(), 'utf8'));
+      } catch (_) {
+        /* not JSON: the check below fails */
+      }
+      check('the JSON report is valid, has the summary and no picture data', js && js.summary.total === R.summary.total && js.screenshot.comparable === true && !/data:image/.test(JSON.stringify(js)), dl2.suggestedFilename());
+      // A snapshot saved to a file, and loaded back. B holds the fake key: the secrets check masks it in
+      // the text, and the screenshot comes through whole.
+      const files = fs.mkdtempSync(path.join(os.tmpdir(), 'df-pcfile-'));
+      const waitB = panel.waitForEvent('download', { timeout: 15000 });
+      await panel.click('#pc-save-b');
+      const askedB = await panel.waitForSelector('.guard-dialog', { timeout: 5000 }).then(() => true, () => false);
+      if (askedB) await panel.click('#guard-mask');
+      const dlB = await waitB;
+      const fileB = path.join(files, 'b-' + dlB.suggestedFilename());
+      await dlB.saveAs(fileB);
+      const textB = fs.readFileSync(fileB, 'utf8');
+      let jb = null;
+      try {
+        jb = JSON.parse(textB);
+      } catch (_) {
+        /* not JSON: the check below fails */
+      }
+      const liveB = await panel.evaluate(() => ({ at: PC.B.takenAt, shot: PC.shots.B }));
+      check(
+        'Save B to a file: the secrets check masks the key in the text, and the screenshot is saved whole',
+        askedB && /^page-snapshot-127\.0\.0\.1-.+\.json$/.test(dlB.suggestedFilename()) && jb && jb.format === 'devforge-page-snapshot' && jb.version === 1 && jb.snapshot.takenAt === liveB.at && !textB.includes(FAKE.aws) && textB.includes('[REDACTED') && jb.screenshot === liveB.shot,
+        dlB.suggestedFilename() + ' ' + textB.slice(0, 300)
+      );
+      const [dlA] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#pc-save-a')]);
+      const fileA = path.join(files, 'a-' + dlA.suggestedFilename());
+      await dlA.saveAs(fileA);
+      const before = await panel.evaluate(() => ({ a: PC.A.takenAt, b: PC.B.takenAt, shotA: PC.shots.A }));
+      await panel.click('#pc-clear');
+      await panel.waitForFunction(() => !PC.A && !PC.B);
+      await panel.setInputFiles('#pc-file-a', fileA);
+      await panel.waitForFunction(() => PC.A && !PC.busy, null, { timeout: 10000 });
+      const loadedMsg = (await panel.textContent('#status')).trim();
+      await panel.setInputFiles('#pc-file-b', fileB);
+      await panel.waitForFunction(() => PC.B && !PC.busy, null, { timeout: 10000 });
+      const loaded = await panel.evaluate(() => ({ a: PC.A.takenAt, b: PC.B.takenAt, shotA: PC.shots.A, url: document.querySelector('#pc-snap-a .pc-url').textContent }));
+      check(
+        'Load A and B from the files: the same snapshots come back, with the screenshot, and the panel says so',
+        loaded.a === before.a && loaded.b === before.b && loaded.shotA === before.shotA && loaded.url.includes('127.0.0.1') && /^Snapshot A loaded from a-page-snapshot-127\.0\.0\.1-[^ ]+\.json: \d+ elements, taken [^\n]+\./.test(loadedMsg),
+        loadedMsg + ' ' + JSON.stringify({ a: loaded.a === before.a, b: loaded.b === before.b, shot: loaded.shotA === before.shotA })
+      );
+      await panel.click('#pc-run');
+      await panel.waitForSelector('#pc-summary', { timeout: 20000 });
+      const RF = await panel.evaluate(() => PC.result.r);
+      check('two loaded snapshots compare like the ones taken', RF.dom.headings.removed.includes('h2 Prices') && RF.dom.headings.added.includes('h2 New prices') && RF.summary.dom === R.summary.dom, JSON.stringify(RF.summary));
+      const p5 = await otherPanel();
+      const keptLoaded = await p5.evaluate(() => ({ a: PC.A && PC.A.takenAt, b: PC.B && PC.B.takenAt }));
+      await p5.close();
+      check('loaded snapshots are kept for a panel opened again', keptLoaded.a === before.a && keptLoaded.b === before.b, JSON.stringify(keptLoaded));
+      // Files that are not snapshots are refused, and the snapshot already there stays.
+      const notJson = path.join(files, 'notes.json');
+      fs.writeFileSync(notJson, 'hello');
+      await panel.setInputFiles('#pc-file-b', notJson);
+      await panel.waitForFunction(() => /notes\.json was not loaded/.test(document.querySelector('#status').textContent), null, { timeout: 10000 }).catch(() => {});
+      const msg1 = await panel.textContent('#status');
+      const other = path.join(files, 'report.json');
+      fs.writeFileSync(other, JSON.stringify({ summary: { total: 3 } }));
+      await panel.setInputFiles('#pc-file-b', other);
+      await panel.waitForFunction(() => /report\.json was not loaded/.test(document.querySelector('#status').textContent), null, { timeout: 10000 }).catch(() => {});
+      const msg2 = await panel.textContent('#status');
+      check(
+        'a file that is not a snapshot is refused with the reason, and B stays as it was',
+        msg1.includes('notes.json was not loaded: it is not a JSON file.') && msg2.includes('report.json was not loaded. It is not a DevForge snapshot file.') && (await panel.evaluate((t) => PC.B.takenAt === t, before.b)),
+        msg1 + ' | ' + msg2
+      );
+      // "Open and take B": the address opens in the same tab, and B is taken once it has loaded.
+      await target.bringToFront();
+      // The test page sends its last heading 1.5 s after the first one.
+      await panel.fill('#pc-addr', vuln + 'pc-slow?third=1');
+      await panel.click('#pc-open-b');
+      await panel.waitForFunction(() => PC.B && /third=1/.test(PC.B.url) && !PC.busy, null, { timeout: 40000 }).catch(() => {});
+      const opened = (await panel.textContent('#status')).trim();
+      check(
+        'Open and take B opens the address in this tab and takes B once it has fully loaded',
+        target.url().includes('pc-slow?third=1') &&
+          (await panel.evaluate(() => /third=1/.test(PC.B.url) && !!PC.shots.B && PC.B.dom.headings.some((x) => x.text === 'Arrived at the end'))) &&
+          /^Opened http:\/\/127\.0\.0\.1:\d+\/pc-slow\?third=1 and took snapshot B: \d+ elements\./.test(opened),
+        opened + ' ' + target.url() + ' ' + JSON.stringify(await panel.evaluate(() => PC.B.dom.headings.slice(0, 4)))
+      );
+      // The same address again is a reload: B must be read from the new page, not the old one.
+      await target.evaluate(() => document.body.insertAdjacentHTML('afterbegin', '<h2 id="pc-gone">Only before the reload</h2>'));
+      await target.bringToFront();
+      const lastB = await panel.evaluate(() => PC.B.takenAt);
+      await panel.click('#pc-open-b');
+      await panel.waitForFunction((t) => PC.B.takenAt !== t && !PC.busy, lastB, { timeout: 40000 }).catch(() => {});
+      check(
+        'opening the same address again reads the reloaded page, once it has fully loaded',
+        await panel.evaluate((t) => PC.B.takenAt !== t && !PC.B.dom.headings.some((x) => x.text === 'Only before the reload') && PC.B.dom.headings.some((x) => x.text === 'Arrived at the end'), lastB),
+        JSON.stringify(await panel.evaluate(() => PC.B.dom.headings.slice(0, 5)))
+      );
+      // Only web addresses are opened.
+      const urlNow = target.url();
+      const keepB = await panel.evaluate(() => PC.B.takenAt);
+      await panel.fill('#pc-addr', 'javascript:alert(1)');
+      await panel.click('#pc-open-b');
+      await panel.waitForTimeout(500);
+      check(
+        'an address that is not http or https is not opened',
+        (await panel.textContent('#status')).includes('Only http and https addresses can be opened here.') && target.url() === urlNow && (await panel.evaluate((t) => PC.B.takenAt === t, keepB))
+      );
+      // A page that does not finish loading in time: the panel says so and B stays.
+      await panel.evaluate(() => (PC.timeLimit = 500));
+      await panel.fill('#pc-addr', vuln + 'hostile-slow');
+      await target.bringToFront();
+      await panel.click('#pc-open-b');
+      await panel.waitForFunction(() => /did not finish loading/.test(document.querySelector('#status').textContent), null, { timeout: 10000 }).catch(() => {});
+      const slowMsg = await panel.textContent('#status');
+      await panel.evaluate(() => (PC.timeLimit = 30000));
+      check(
+        'a page that does not load in time gets a message, B stays, and the buttons come back',
+        slowMsg.includes('The page did not finish loading within 0.5 seconds. Take B when it has loaded.') && (await panel.evaluate((t) => PC.B.takenAt === t, keepB)) && !(await panel.isDisabled('#pc-open-b')),
+        slowMsg
+      );
+      await target.waitForLoadState('load');
+      // Two addresses, and a window of another size: the screenshots are not compared.
+      await target.goto(vuln + '?second=1');
+      await target.setViewportSize({ width: 900, height: 600 });
+      await take('b');
+      await panel.click('#pc-run');
+      await panel.waitForFunction(() => PC.result && /second=1/.test(PC.result.r.b.url), null, { timeout: 20000 });
+      const R2 = await panel.evaluate(() => ({ same: PC.result.r.samePage, page: PC.result.r.page.map((p) => p.field), sh: PC.result.sh.comparable, reason: PC.result.sh.reason }));
+      check('two addresses are said to be two addresses', R2.same === false && R2.page.includes('Address') && /Two different addresses\./.test(await panel.textContent('#pc-summary')), JSON.stringify(R2));
+      check('screenshots of another size are not compared, and the panel says why', R2.sh === false && /different sizes/.test(R2.reason) && /different sizes/.test(await panel.textContent('#pc-shot-part')), JSON.stringify(R2));
+      // A page that does not answer: the snapshot is given up after the time limit, and the late answer is dropped.
+      const keptA = await panel.evaluate(() => PC.A.takenAt);
+      await panel.evaluate(() => {
+        PC.timeLimit = 1500;
+        window.__realCall = call;
+        window.call = (name, ...args) => (name === 'pageSnapshot' ? new Promise((r) => setTimeout(r, 4000)).then(() => window.__realCall(name, ...args)) : window.__realCall(name, ...args));
+      });
+      await target.bringToFront();
+      await panel.click('#pc-take-a');
+      await panel.waitForTimeout(300);
+      const off = await panel.evaluate(() => ['#pc-run', '#pc-take-a', '#pc-take-b', '#pc-clear'].map((s) => document.querySelector(s).disabled));
+      check('while a snapshot is being taken, Compare, Clear and the other Take button are off', off.every(Boolean), JSON.stringify(off));
+      await panel.waitForFunction(() => /did not answer/.test(document.querySelector('#status').textContent), null, { timeout: 10000 }).catch(() => {});
+      const late = await panel.textContent('#status');
+      await panel.waitForTimeout(4500);
+      check('a page that does not answer in time gets a message, and its late answer is not kept', /The page did not answer within 1\.5 seconds\. Wait until it has loaded, then take A again\./.test(late) && (await panel.evaluate((t) => PC.A.takenAt === t, keptA)) && !(await panel.isDisabled('#pc-take-a')), late);
+      await panel.evaluate(() => {
+        window.call = window.__realCall;
+        PC.timeLimit = 30000;
+      });
+      // Storage full: the snapshots are kept without the screenshots, and the panel says so.
+      await panel.evaluate(() => {
+        window.__realSet = chrome.storage.session.set;
+        chrome.storage.session.set = (o) => (o.pageCompare && Object.keys(o.pageCompare.shots || {}).some((k) => o.pageCompare.shots[k]) ? Promise.reject(new Error('Session storage quota bytes exceeded.')) : window.__realSet.call(chrome.storage.session, o));
+      });
+      const full = await take('a');
+      await panel.evaluate(() => (chrome.storage.session.set = window.__realSet));
+      const p4 = await otherPanel();
+      const noShot = await p4.evaluate(() => ({ a: !!PC.A, shot: !!PC.shots.A }));
+      await p4.close();
+      check('when the screenshots do not fit, the snapshots are kept without them and the panel says so', /The screenshots are too large to keep when the panel closes; the rest is kept\./.test(full) && noShot.a && !noShot.shot && (await panel.evaluate(() => !!PC.shots.A)), full + ' ' + JSON.stringify(noShot));
+      await panel.click('#pc-clear');
+      await panel.waitForFunction(() => !PC.A && !PC.B);
+      const p3 = await otherPanel();
+      const gone = await p3.evaluate(async () => !PC.A && !PC.B && (await chrome.storage.session.get('pageCompare')).pageCompare === undefined);
+      await p3.close();
+      check('Clear both removes the snapshots and the result, also for a panel opened later', gone && (await panel.evaluate(() => !PC.A && !PC.B && !PC.result)) && (await panel.isDisabled('#pc-run')) && !(await panel.$('#pc-summary')));
+      await panel.close();
+    }
+    if (run('SiteMirror')) {
+      // Site tab, "Mirror this site": pages of the same site, one at a time, robots.txt respected,
+      // links between the copies working from disk, and the secrets check before the ZIP.
+      const { FAKE } = require('./fixtures.js');
+      const site = `http://127.0.0.1:${fx.mirror.port}`;
+      const host = '127.0.0.1_' + fx.mirror.port;
+      const { panel, target } = await openPanel(env, site + '/');
+      await panel.evaluate(() => show('site'));
+      await panel.waitForSelector('#mirror-go');
+      check('"Mirror this site" stays off until the box says you own the site or may copy it', await panel.isDisabled('#mirror-go'));
+      await panel.fill('#mirror-pages', '500');
+      await panel.dispatchEvent('#mirror-pages', 'change');
+      check('the page count is held to 50 at most', (await panel.inputValue('#mirror-pages')) === '50' && (await panel.evaluate(() => MIRROR.pages)) === 50);
+      await panel.fill('#mirror-pages', '10');
+      await panel.dispatchEvent('#mirror-pages', 'change');
+      await panel.check('#mirror-allowed');
+      await panel.evaluate(() => (MIRROR.delay = 300));
+      const files = fs.mkdtempSync(path.join(os.tmpdir(), 'dfm-'));
+      const logFrom = fx.mirror.log.length;
+      const dlWait = panel.waitForEvent('download', { timeout: 120000 });
+      await panel.click('#mirror-go');
+      // The copied script holds a fake key, so the secrets check must open. Mask it.
+      const asked = await panel.waitForSelector('.guard-dialog', { timeout: 90000 }).then(() => true, () => false);
+      if (asked) await panel.click('#guard-mask');
+      const dl = await dlWait;
+      const zipFile = path.join(files, dl.suggestedFilename());
+      await dl.saveAs(zipFile);
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 20000 });
+      const msg = (await panel.textContent('#status')).trim();
+      const names = execFileSync('unzip', ['-Z1', zipFile]).toString().split('\n').filter(Boolean).sort();
+      const zread = (p) => execFileSync('unzip', ['-p', zipFile, p]).toString();
+      check('the ZIP is named after the site', /^mirror-127-0-0-1-\d+-\d{4}-\d\d-\d\dT[\d-]+\.zip$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+      const pagesWant = ['index.html', 'about.html', 'docs/index.html', 'docs/intro.html', 'chain/1.html', 'chain/2.html', 'chain/3.html', 'chain/4.html', 'chain/5.html', 'chain/6.html'].map((x) => 'site/' + host + '/' + x);
+      // The stylesheet served from /style.php?v=1 is saved with a .css ending, so it loads from disk.
+      const phpCss = require('../lib/site.js').urlToPath(site + '/style.php.css?v=1', new Map()).split('/').pop();
+      const iconSvg = require('../lib/site.js').urlToPath(site + '/icons.svg?name=dot', new Map()).split('/').pop();
+      const filesWant = ['css/site.css', phpCss, iconSvg, 'js/app.js', 'img/logo.png', 'img/bg.png', 'img/big.png', 'img/icon.svg', 'fonts/a.woff2'].map((x) => 'site/' + host + '/' + x);
+      // _devforge-secrets.md is the note the secrets check adds when it masks something.
+      const want = ['README.md', '_devforge-secrets.md', '_devforge/report.json', 'index.html', ...pagesWant, ...filesWant].sort();
+      check('10 pages of the site and the files they use are in the ZIP, and nothing else', JSON.stringify(names) === JSON.stringify(want), names.join(' '));
+      check('the panel says what was copied, what failed and what robots.txt kept out', /^Copied 10 pages and 9 files \([^)]+\), 2 could not be read, 1 left out because of robots\.txt\./.test(msg), msg);
+      const reqs = fx.mirror.log.slice(logFrom).map((r) => r.url);
+      check('robots.txt is read first, and the page it keeps out is never requested', reqs[0] === '/robots.txt' && !reqs.some((u) => u.startsWith('/private/')), reqs.slice(0, 5).join(' '));
+      check('files that are not pages, and pages of other sites, are not requested as pages', !reqs.includes('/report.pdf') && !reqs.includes('/chain/7'), reqs.join(' '));
+      // One request per page. The browser follows the /old redirect to /about inside that same
+      // request, so the /about right after /old is not a request of its own.
+      const pageLog = fx.mirror.log.slice(logFrom).filter((r) => !/^\/(css|js|img|fonts)\/|^\/(style\.php|icons)/.test(r.url) && r.url !== '/robots.txt');
+      const pageTimes = pageLog.filter((r, i) => !(i > 0 && pageLog[i - 1].url === '/old')).map((r) => r.t);
+      const gaps = pageTimes.slice(1).map((t, i) => t - pageTimes[i]);
+      check('pages are requested one at a time, with the pause between them', pageTimes.length >= 10 && Math.min(...gaps) >= 280, JSON.stringify(gaps));
+      const report = JSON.parse(zread('_devforge/report.json'));
+      const why = (u) => (report.items.find((x) => x.url === site + u) || {}).reason || '';
+      check('the report says why each address was not copied', /robots\.txt/.test(why('/private/plans')) && /HTTP 404/.test(why('/missing')) && /not an HTML page/.test(why('/notes')) && /redirects to .*\/about, copied once/.test(why('/old')) && report.summary.counts.pages === 10 && report.summary.counts.linksLeft >= 1, JSON.stringify(report.summary.counts) + ' away: ' + why('/away'));
+      check('a redirect to another site is not followed into the copy', report.items.some((x) => x.url === site + '/away' && x.status === 'failed'), why('/away'));
+      const home = zread('site/' + host + '/index.html');
+      check('links between copied pages point at the copies, others at the live site', home.includes('href="about.html"') && home.includes('href="docs/index.html"') && home.includes('href="docs/intro.html#top"') && home.includes('href="chain/1.html"') && home.includes(`href="${site}/private/plans"`) && home.includes('href="about.html">Old') && home.includes('href="https://other.example/"'), home.slice(0, 900));
+      check('the page uses the copied stylesheet, script and image', home.includes('href="css/site.css"') && home.includes('href="' + phpCss + '"') && /\.css$/.test(phpCss) && home.includes('src="js/app.js"') && home.includes('src="img/logo.png"'), home.slice(0, 600));
+      check('a <style> in a copied page carries its mask icon too', /\.tag\{mask-image:url\("data:image\/svg\+xml;base64,/.test(home), (home.match(/<style>[^<]*\.tag[^<]*<\/style>/) || [''])[0].slice(0, 200));
+      const intro = zread('site/' + host + '/docs/intro.html');
+      check('a page in a folder links back with a relative path', intro.includes('href="../about.html"') && intro.includes('href="index.html"'), intro);
+      const css = zread('site/' + host + '/css/site.css');
+      // A mask image and a font are refused from another file when the copy is opened from disk, so
+      // the stylesheet carries those two itself.
+      check('the stylesheet points at the copied image, and carries the mask image and font itself', /url\("?\.\.\/img\/bg\.png"?\)/.test(css) && (css.match(/mask-image:url\("data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+"\)/g) || []).length === 4 && /src:url\("data:font\/woff2;base64,[A-Za-z0-9+/=]+"\)/.test(css) && !/icon\.svg|icons|a\.woff2/.test(css), css.slice(0, 400));
+      check('the secrets check masked the key in the copied script', asked && !zread('site/' + host + '/js/app.js').includes(FAKE.aws), String(asked));
+      const index = zread('index.html');
+      check('index.html lists the copied pages with their titles', (index.match(/<li>/g) || []).length === 10 && index.includes('>About us</a>') && index.includes(`href="site/${host}/docs/intro.html"`), index.slice(0, 500));
+      check('the README says what the copy is and how it was made', /^# Copy of http:\/\/127\.0\.0\.1:\d+\//.test(zread('README.md')) && /10 pages and 9 files/.test(zread('README.md')) && /one at a time, 0\.3 s apart/.test(zread('README.md')));
+      // The copy works from disk: the stylesheet loads and a link opens the copied page.
+      const dir = path.join(files, 'open');
+      fs.mkdirSync(dir);
+      execFileSync('unzip', ['-q', zipFile, '-d', dir]);
+      const view = await env.ctx.newPage();
+      const refused = [];
+      view.on('console', (m) => m.type() === 'error' && refused.push(m.text().slice(0, 160)));
+      await view.goto('file://' + path.join(dir, 'site', host, 'index.html'));
+      const bg = await view.evaluate(() => getComputedStyle(document.body).backgroundImage);
+      const h1 = await view.evaluate(() => getComputedStyle(document.querySelector('h1')).color);
+      await view.click('a:text("About")');
+      await view.waitForLoadState('load');
+      const there = view.url();
+      await view.close();
+      check('opened from disk, the copy uses its stylesheet and its links open the copied pages', /img\/bg\.png/.test(bg) && h1 === 'rgb(1, 2, 3)' && refused.length === 0 && there.endsWith('/site/' + host + '/about.html'), bg + ' ' + h1 + ' ' + there + ' ' + refused.join(' | '));
+      // Cancel stops after the current request and still saves what was copied.
+      await panel.evaluate(() => (MIRROR.delay = 1500));
+      await panel.fill('#mirror-pages', '50');
+      await panel.dispatchEvent('#mirror-pages', 'change');
+      const dl2Wait = panel.waitForEvent('download', { timeout: 60000 });
+      await panel.click('#mirror-go');
+      await panel.waitForFunction(() => /Page 3 of/.test((document.querySelector('#mirror-progress') || {}).textContent || ''), null, { timeout: 30000 });
+      await panel.click('#mirror-cancel');
+      if (await panel.waitForSelector('.guard-dialog', { timeout: 15000 }).then(() => true, () => false)) await panel.click('#guard-mask');
+      const dl2 = await dl2Wait;
+      const zip2 = path.join(files, 'cancelled.zip');
+      await dl2.saveAs(zip2);
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 20000 });
+      const msg2 = (await panel.textContent('#status')).trim();
+      const rep2 = JSON.parse(execFileSync('unzip', ['-p', zip2, '_devforge/report.json']).toString());
+      check('Cancel stops the mirror and saves what was copied, marked as partial', /^Cancelled\. Copied [1-3] pages? /.test(msg2) && rep2.summary.stopped === 'cancelled' && /cancelled, so the copy is partial/.test(execFileSync('unzip', ['-p', zip2, 'README.md']).toString()), msg2);
+      check('after a run the button can be used again', !(await panel.isDisabled('#mirror-go')) && (await panel.isDisabled('#mirror-cancel')));
+      // If the tab moves to another site during the mirror, it stops and says why.
+      await panel.evaluate(() => (MIRROR.delay = 1500));
+      await panel.click('#mirror-go');
+      await panel.waitForFunction(() => /Page 2 of/.test((document.querySelector('#mirror-progress') || {}).textContent || ''), null, { timeout: 30000 });
+      await target.goto(vuln);
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 30000 });
+      const msg3 = (await panel.textContent('#status')).trim();
+      check('the mirror stops with a clear message when the tab leaves the site', /^The tab left the site, so the mirror stopped\./.test(msg3), msg3);
+      // A page that takes too long is given up after the time limit, and the mirror goes on.
+      await target.goto(site + '/slow-start');
+      await panel.evaluate(() => Object.assign(MIRROR, { delay: 100, pageTimeout: 2000 }));
+      await panel.fill('#mirror-pages', '3');
+      await panel.dispatchEvent('#mirror-pages', 'change');
+      const dl5Wait = panel.waitForEvent('download', { timeout: 60000 });
+      await panel.click('#mirror-go');
+      if (await panel.waitForSelector('.guard-dialog', { timeout: 20000 }).then(() => true, () => false)) await panel.click('#guard-mask');
+      const zip5 = path.join(files, 'slow.zip');
+      await (await dl5Wait).saveAs(zip5);
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 20000 });
+      const rep5 = JSON.parse(execFileSync('unzip', ['-p', zip5, '_devforge/report.json']).toString());
+      const slow = rep5.items.find((x) => x.url === site + '/slow-page') || {};
+      check('a page that answers too slowly is given up after the time limit, and the others are copied', slow.status === 'failed' && slow.reason === 'timed out after 2 s' && rep5.summary.counts.pages === 3 && rep5.summary.counts.failed === 1, JSON.stringify(slow) + ' ' + JSON.stringify(rep5.summary.counts));
+      await panel.evaluate(() => (MIRROR.pageTimeout = DFMirror.LIMITS.pageTimeout));
+      // A start page that robots.txt keeps out: nothing is copied.
+      await target.goto(site + '/private/plans');
+      const before = fx.mirror.log.length;
+      let saved = false;
+      panel.once('download', () => (saved = true));
+      await panel.click('#mirror-go');
+      await panel.waitForFunction(() => !MIRROR.running && /robots\.txt/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+      const msg4 = (await panel.textContent('#status')).trim();
+      const asked4 = fx.mirror.log.slice(before).map((r) => r.url);
+      check('a start page that robots.txt keeps out is not copied, and the panel says why', /^This site's robots\.txt asks crawlers not to read this page, so nothing was copied\./.test(msg4) && !saved && JSON.stringify(asked4) === '["/robots.txt"]', msg4 + ' ' + JSON.stringify(asked4));
+      await panel.close();
+    }
+    if (run('SiteMirrorRender')) {
+      // "Let each page's scripts run first": pages a script builds after loading are copied as built,
+      // with the scripts taken out, from a background tab that is closed afterwards.
+      const site = `http://127.0.0.1:${fx.mirror.port}`;
+      const host = '127.0.0.1_' + fx.mirror.port;
+      const { panel, target } = await openPanel(env, site + '/app/');
+      await panel.evaluate(() => show('site'));
+      await panel.waitForSelector('#mirror-render');
+      await panel.check('#mirror-allowed');
+      await panel.evaluate(() => (MIRROR.delay = 200));
+      await panel.fill('#mirror-pages', '5');
+      await panel.dispatchEvent('#mirror-pages', 'change');
+      const files = fs.mkdtempSync(path.join(os.tmpdir(), 'dfr-'));
+      const zipNames = (z) => execFileSync('unzip', ['-Z1', z]).toString().split('\n').filter(Boolean);
+      const mirrorOnce = async (name) => {
+        const wait = panel.waitForEvent('download', { timeout: 120000 });
+        await panel.click('#mirror-go');
+        const z = path.join(files, name);
+        await (await wait).saveAs(z);
+        await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 30000 });
+        return z;
+      };
+      // Without the option the server HTML is all there is: no heading, no link to follow.
+      const plain = await mirrorOnce('plain.zip');
+      const plainPage = execFileSync('unzip', ['-p', plain, 'site/' + host + '/app/index.html']).toString();
+      check('without the option a script-built page is copied as the server sent it', zipNames(plain).filter((n) => n.endsWith('.html') && n.startsWith('site/')).length === 1 && !plainPage.includes('Built by script'), zipNames(plain).join(' '));
+      const tabsBefore = (await env.ctx.pages()).length;
+      await panel.check('#mirror-render');
+      let sawTab = false;
+      // A new tab can start as about:blank (Chrome 116 and 130 do), so watch where it goes, not where it starts.
+      const onApp = (u) => u.startsWith(site + '/app/') && (sawTab = true);
+      const seen = (p) => {
+        if (p === target) return;
+        onApp(p.url());
+        p.on('framenavigated', (f) => f === p.mainFrame() && onApp(f.url()));
+      };
+      env.ctx.on('page', seen);
+      const built = await mirrorOnce('built.zip');
+      env.ctx.off('page', seen);
+      const msg = (await panel.textContent('#status')).trim();
+      const names = zipNames(built);
+      const read = (p) => (names.includes(p) ? execFileSync('unzip', ['-p', built, p]).toString() : '');
+      const first = read('site/' + host + '/app/index.html');
+      const second = read('site/' + host + '/app/second.html');
+      check('with the option the page is copied as its script built it, and the link it added is followed', /^Copied 2 pages /.test(msg) && first.includes('<h1>Built by script</h1>') && first.includes('href="second.html"') && second.includes('Second, built by script'), msg + ' ' + names.join(' '));
+      check('the copies hold no scripts, so they do not change when opened', first && second && !/<script/i.test(first) && !/<script/i.test(second), first.slice(0, 300));
+      const rep = JSON.parse(execFileSync('unzip', ['-p', built, '_devforge/report.json']).toString());
+      check('the report and README say the scripts ran', rep.summary.scriptsRan === true && rep.summary.counts.rendered === 2 && /copied as it looked after its scripts ran/.test(execFileSync('unzip', ['-p', built, 'README.md']).toString()), JSON.stringify(rep.summary.counts));
+      await panel.waitForFunction(() => !MIRROR.tab, null, { timeout: 5000 });
+      await new Promise((r) => setTimeout(r, 500));
+      check('the background tab was used and is closed afterwards; the open tab is where it was', sawTab && (await env.ctx.pages()).length === tabsBefore && target.url() === site + '/app/', (await env.ctx.pages()).length + ' vs ' + tabsBefore + ' ' + target.url());
+      // Closing the background tab stops the mirror with a clear message.
+      await panel.fill('#mirror-pages', '5');
+      await panel.evaluate(() => (MIRROR.delay = 1500));
+      const tabWait = env.ctx.waitForEvent('page', { predicate: (p) => p !== target, timeout: 30000 });
+      await panel.click('#mirror-go');
+      const bg = await tabWait;
+      await bg.waitForLoadState('load').catch(() => {});
+      await bg.close();
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 30000 });
+      const msg2 = (await panel.textContent('#status')).trim();
+      check('closing the background tab stops the mirror and says why', /^The background tab was closed, so the mirror stopped\./.test(msg2), msg2);
+      await panel.close();
+    }
+    if (run('SiteSnapshot')) {
+      // Site tab, "Download all site code": the snapshot (index.html) opens from disk with its styles.
+      // A stylesheet served from /style.php is saved with a .css ending, and the mask icons and font
+      // a stylesheet names are written into it, because Chrome refuses those from another file.
+      const site = `http://127.0.0.1:${fx.mirror.port}`;
+      const { panel } = await openPanel(env, site + '/');
+      await panel.evaluate(() => show('site'));
+      await panel.waitForSelector('#site-go');
+      const files = fs.mkdtempSync(path.join(os.tmpdir(), 'dfs-'));
+      const dlWait = panel.waitForEvent('download', { timeout: 120000 });
+      await panel.click('#site-go');
+      if (await panel.waitForSelector('.guard-dialog', { timeout: 60000 }).then(() => true, () => false)) await panel.click('#guard-mask');
+      const zipFile = path.join(files, 'site.zip');
+      await (await dlWait).saveAs(zipFile);
+      await panel.waitForFunction(() => !siteS.running, null, { timeout: 30000 });
+      const names = execFileSync('unzip', ['-Z1', zipFile]).toString().split('\n').filter(Boolean);
+      const zread = (p) => execFileSync('unzip', ['-p', zipFile, p]).toString();
+      const phpCss = names.find((n) => /\/style\.php~[^/]*\.css$/.test(n));
+      const index = zread('index.html');
+      const css = zread(names.find((n) => /\/css\/site\.css$/.test(n)));
+      check('a <style> in the snapshot carries its mask icon too', /\.tag\{mask-image:url\("data:image\/svg\+xml;base64,/.test(index), (index.match(/<style>[^<]*\.tag[^<]*<\/style>/) || [''])[0].slice(0, 200));
+      check('the stylesheet from /style.php is saved as .css, and the snapshot links it', !!phpCss && index.includes('href="' + phpCss + '"') && !names.some((n) => /style\.php~[^/]*\.php$/.test(n)), names.filter((n) => /style/.test(n)).join(' '));
+      check('the snapshot stylesheet carries its mask icons and font, also the icon without a file ending', (css.match(/mask-image:url\("data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+"\)/g) || []).length === 4 && /src:url\("data:font\/woff2;base64,/.test(css) && !/icon\.svg|icons|a\.woff2/.test(css), css.slice(0, 400));
+      const dir = path.join(files, 'open');
+      fs.mkdirSync(dir);
+      execFileSync('unzip', ['-q', zipFile, '-d', dir]);
+      const view = await env.ctx.newPage();
+      const refused = [];
+      view.on('console', (m) => m.type() === 'error' && /CORS|blocked|MIME/i.test(m.text()) && refused.push(m.text().slice(0, 160)));
+      await view.route(/^https?:/, (r) => r.abort());
+      await view.goto('file://' + path.join(dir, 'index.html'));
+      const h1 = await view.evaluate(() => getComputedStyle(document.querySelector('h1')).color);
+      await view.close();
+      check('opened from disk with the site cut off, the snapshot has its styles and nothing is refused', h1 === 'rgb(1, 2, 3)' && refused.length === 0, h1 + ' ' + refused.join(' | '));
+      await panel.close();
+    }
+    if (run('AutomateTests')) {
+      // "Playwright test" and "Cypress test": the workflow as a test file. The Playwright file is run
+      // here with the same Playwright page API, and must read what the DevForge runner reads.
+      const { FAKE } = require('./fixtures.js');
+      const acorn = require('../lib/acorn.js');
+      const markup = () => {
+        const add = () => {
+          if (document.getElementById('at')) return;
+          document.body.insertAdjacentHTML('afterbegin', '<div id="at"><h3 id="at-title">  Order   form </h3><input id="at-q"><p id="at-echo"></p><select id="at-size"><option value="s">S</option><option value="m">M</option></select><p id="at-picked"></p><button id="at-go" data-n="7">Go</button><p id="at-out"></p></div>');
+          const q = document.getElementById('at-q');
+          q.addEventListener('input', () => { document.getElementById('at-echo').textContent = q.value; });
+          const size = document.getElementById('at-size');
+          size.addEventListener('change', () => { document.getElementById('at-picked').textContent = size.value; });
+          document.getElementById('at-go').addEventListener('click', () => { document.getElementById('at-out').textContent = 'clicked ' + q.value; });
+        };
+        if (document.body) add();
+        else document.addEventListener('DOMContentLoaded', add);
+      };
+      const { panel, target } = await openPanel(env, vuln);
+      await target.evaluate(markup);
+      await panel.evaluate(() => show('auto'));
+      await panel.waitForSelector('#auto-playwright');
+      const typed = 'it\'s "x" `${1}` \\ </script>';
+      const steps = [
+        { action: 'type', selector: '#at-q', value: typed },
+        { action: 'extract', selector: '#at-echo', name: 'echo' },
+        { action: 'type', selector: '#at-size', value: 'm' },
+        { action: 'extract', selector: '#at-picked', name: 'picked' },
+        { action: 'click', selector: '#at-missing', alt: ['//button[@id="at-go"]'] },
+        { action: 'extract', selector: '#at-out', name: 'out' },
+        { action: 'extract', selector: '#at-title', name: 'title' },
+        { action: 'extract', selector: '#at-go', name: 'n', attr: 'data-n' },
+        { action: 'click', selector: '#at-nothing', continueOnError: true },
+        { action: 'waitFor', selector: '#at-out', timeout: 2000 },
+        { action: 'wait', ms: 100 },
+      ];
+      const mine = await panel.evaluate((s) => call('runWorkflow', s), steps);
+      check('the DevForge runner reads the test page as expected', mine.data.out === 'clicked ' + typed && mine.data.picked === 'm' && mine.data.title === 'Order form', JSON.stringify(mine));
+      await target.reload();
+      await target.evaluate(markup);
+      await panel.evaluate((s) => { wf.steps = s; }, steps);
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'dfb-testgen-'));
+      const [pw] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#auto-playwright')]);
+      check('"Playwright test" saves devforge-workflow.spec.js', pw.suggestedFilename() === 'devforge-workflow.spec.js', pw.suggestedFilename());
+      check('the line under the tabs says how to run it', /Saved devforge-workflow\.spec\.js\. Run it with npx playwright test\./.test(await panel.textContent('#status-text')), await panel.textContent('#status-text'));
+      const pwFile = path.join(scratch, 'devforge-workflow.spec.js');
+      await pw.saveAs(pwFile);
+      const pwCode = fs.readFileSync(pwFile, 'utf8');
+      let parsed = true;
+      try { acorn.parse(pwCode, { ecmaVersion: 2022 }); } catch (_) { parsed = false; }
+      check('the Playwright file is valid JavaScript and starts at the page the workflow was made on', parsed && pwCode.includes('await page.goto(' + JSON.stringify(vuln) + ')'), pwCode.slice(0, 400));
+      // Run it: @playwright/test is replaced by a stand-in that hands the test a real Playwright page.
+      fs.mkdirSync(path.join(scratch, 'node_modules', '@playwright', 'test'), { recursive: true });
+      fs.writeFileSync(path.join(scratch, 'node_modules', '@playwright', 'test', 'index.js'), 'let fn;\nconst test = (name, f) => { fn = f; };\ntest.setTimeout = () => {};\nmodule.exports = { test, body: () => fn };\n');
+      require(pwFile);
+      const body = require(path.join(scratch, 'node_modules', '@playwright', 'test', 'index.js')).body();
+      const page = await env.ctx.newPage();
+      await page.addInitScript(markup);
+      const logged = [];
+      const log = console.log;
+      console.log = (...a) => logged.push(a.join(' '));
+      let ran = null;
+      try {
+        await body({ page });
+      } catch (e) {
+        ran = e.message;
+      } finally {
+        console.log = log;
+      }
+      await page.close();
+      const theirs = (() => { try { return JSON.parse(logged[logged.length - 1]); } catch (_) { return null; } })();
+      check('the Playwright file runs to the end in Chromium', ran === null, ran);
+      check('it reads the same values as the DevForge runner (typed text, select, fallback selector, attribute)', require('node:util').isDeepStrictEqual(theirs, mine.data), JSON.stringify(theirs) + ' vs ' + JSON.stringify(mine.data));
+      check('a step marked "continue on error" is reported and the run goes on', logged.some((l) => /^Step 9 failed, going on: Element not found: #at-nothing/.test(l)), logged.join(' | '));
+      const [cy] = await Promise.all([panel.waitForEvent('download', { timeout: 15000 }), panel.click('#auto-cypress')]);
+      const cyFile = path.join(scratch, 'devforge-workflow.cy.js');
+      await cy.saveAs(cyFile);
+      const cyCode = fs.readFileSync(cyFile, 'utf8');
+      parsed = true;
+      try { acorn.parse(cyCode, { ecmaVersion: 2022 }); } catch (_) { parsed = false; }
+      check('"Cypress test" saves devforge-workflow.cy.js, valid JavaScript that visits the page', cy.suggestedFilename() === 'devforge-workflow.cy.js' && parsed && cyCode.includes('cy.visit(' + JSON.stringify(vuln) + ')'), cy.suggestedFilename());
+      // A key typed into a step: both files and the JSON export go through the secrets check.
+      await panel.evaluate((k) => { wf.steps = [{ action: 'type', selector: '#at-q', value: k }]; }, FAKE.stripe);
+      for (const [sel, label] of [['#auto-playwright', 'Playwright test'], ['#auto-cypress', 'Cypress test'], ['button:text-is("Export")', 'Export']]) {
+        let got = null;
+        panel.once('download', (d) => { got = d; });
+        await panel.locator(sel).first().click();
+        const asked = await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).then(() => true, () => false);
+        await panel.click('#guard-cancel').catch(() => {});
+        await panel.waitForTimeout(600);
+        check('"' + label + '" with a key in a step opens the secrets check, and Cancel saves nothing', asked && !got);
+      }
+      // The values a run read can hold a key too: "Export JSON" asks first.
+      await target.evaluate((k) => { document.getElementById('at-echo').textContent = k; }, FAKE.stripe);
+      await panel.evaluate(() => { wf.steps = [{ action: 'extract', selector: '#at-echo', name: 'echo' }]; });
+      await panel.click('button:text-is("▶ Run")');
+      await panel.waitForSelector('button:text-is("Export JSON")', { timeout: 10000 });
+      let gotJson = null;
+      panel.once('download', (d) => { gotJson = d; });
+      await panel.click('button:text-is("Export JSON")');
+      const askedJson = await panel.waitForSelector('.guard-dialog', { timeout: 10000 }).then(() => true, () => false);
+      const guardText1 = await panel.textContent('#guard-body').catch(() => '');
+      await panel.click('#guard-cancel').catch(() => {});
+      await panel.waitForTimeout(600);
+      check('"Export JSON" with a key in what the run read opens the secrets check, and Cancel saves nothing', askedJson && !gotJson);
+      check('the secrets check counts one value in the singular', /found 1 value that looks like a secret, in 1 file\./.test(guardText1), guardText1);
+      await panel.evaluate(() => { wf.steps = []; });
+      let none = null;
+      panel.once('download', (d) => { none = d; });
+      await panel.click('#auto-playwright');
+      await panel.waitForTimeout(500);
+      check('with no steps nothing is saved', !none);
+      fs.rmSync(scratch, { recursive: true, force: true });
+      await panel.close();
+    }
+    if (run('Reinject')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await panel.evaluate(() => call('builderState'));
+      // An older agent on the page (as after an update or a reload of the extension) is replaced on the next call.
+      await panel.evaluate(() =>
+        exec(
+          () => {
+            for (const n of ['DFBuildTree', 'DFLate', 'DFStorageView']) window[n].stale = true;
+            window.__DF.version = -1;
+          },
+          [],
+          'ISOLATED'
+        )
+      );
+      const state = await panel.evaluate(() => call('builderState'));
+      const stale = await panel.evaluate(() => exec(() => ['DFBuildTree', 'DFLate', 'DFStorageView'].filter((n) => window[n] && window[n].stale), [], 'ISOLATED'));
+      check('the shared helpers are loaded fresh too, not left from the old copy', state && stale.length === 0, JSON.stringify(stale));
       await target.close();
       await panel.close();
     }
@@ -1106,6 +3190,268 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- audit: which view is showing, readable timings ---------- */
+    console.log('\nAudit: active view and Performance timings');
+    if (run('Audit')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await panel.evaluate(() => show('audit'));
+      await panel.waitForSelector('#view button:has-text("Performance")');
+      await panel.click('#view button:has-text("Performance")');
+      await panel.waitForSelector('#view h2:has-text("Optimization suggestions")', { timeout: 30000 });
+      const marked = await panel.evaluate(() => [...document.querySelectorAll('#view .row:first-child button.primary')].map((b) => b.textContent.trim()));
+      check('the button for the view on screen is the highlighted one', marked.length === 1 && marked[0] === 'Performance', JSON.stringify(marked));
+      const text = await panel.locator('#view').innerText();
+      check('Performance timings are shown as rows, not raw JSON', !/[{}]"/.test(text) && !/\{"/.test(text) && /first byte/i.test(text), text.slice(0, 400));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- the panel's own font is bundled, so it looks the same on every computer ---------- */
+    console.log('\nFont');
+    if (run('Font')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await panel.evaluate(() => show('settings'));
+      await panel.waitForSelector('#set-start-tab');
+      const f = await panel.evaluate(async () => {
+        await document.fonts.ready;
+        const fam = (sel) => getComputedStyle(document.querySelector(sel)).fontFamily.split(',')[0].replace(/["']/g, '').trim();
+        const faces = [...document.fonts].filter((x) => x.family.replace(/["']/g, '') === 'Source Serif 4');
+        return { body: fam('body'), button: fam('#view button'), select: fam('#set-start-tab'), input: fam('#view input'), loaded: faces.some((x) => x.status === 'loaded'), code: fam('.mono') };
+      });
+      check('the body, buttons, menus and fields use Source Serif 4', ['body', 'button', 'select', 'input'].every((k) => f[k] === 'Source Serif 4'), JSON.stringify(f));
+      check('the font file loads from the extension itself', f.loaded, JSON.stringify(f));
+      check('code stays in the monospace font', f.code !== 'Source Serif 4', JSON.stringify(f));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- Inspect: values are shown whole and never as "null" ---------- */
+    console.log('\nInspect: font and missing values');
+    if (run('InspectText')) {
+      const { panel, target } = await openPanel(env, vuln);
+      const family = '"Source Serif 4", "Iowan Old Style", "Palatino Linotype", Cambria, Georgia, serif';
+      await target.evaluate((f) => {
+        const d = document.createElement('div');
+        d.id = 'it-plain';
+        d.style.fontFamily = f;
+        d.textContent = 'plain text';
+        document.body.prepend(d);
+      }, family);
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#it-plain');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        show('inspect');
+      });
+      await panel.waitForSelector('#view h2:has-text("Typography")', { timeout: 20000 });
+      const text = await panel.locator('#view').innerText();
+      const fontRow = await panel.evaluate(() => {
+        const label = [...document.querySelectorAll('#view .kv > div')].find((d) => /^font( family)?$/.test(d.textContent));
+        return label ? label.nextElementSibling.textContent : '';
+      });
+      check('the whole font stack is shown, not cut off mid-name', fontRow.includes('Georgia, serif'), fontRow);
+      check('a missing role or name is not shown as "null"', !/\bnull\b/.test(text), (text.match(/.{0,40}\bnull\b.{0,40}/) || [''])[0]);
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- the palette button names the key for this computer ---------- */
+    console.log('\nPalette key label');
+    if (run('PaletteKey')) {
+      const { panel, target } = await openPanel(env, vuln);
+      const label = await panel.evaluate(() => [$('#btn-palette').textContent.trim(), $('#btn-palette').getAttribute('aria-label')]);
+      check('off a Mac the palette button says Ctrl+K, not the Mac symbol', label[0] === 'Ctrl+K' && /^Ctrl\+K/.test(label[1]), label.join(' / '));
+      const mac = await env.ctx.newPage();
+      await mac.addInitScript(() => {
+        Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' });
+        Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => ({ platform: 'macOS' }) });
+      });
+      await mac.goto(`chrome-extension://${env.id}/sidepanel.html`);
+      await mac.waitForFunction(() => typeof DF !== 'undefined');
+      const macLabel = await mac.evaluate(() => $('#btn-palette').textContent.trim());
+      check('on a Mac it says ⌘K', macLabel === '⌘K', macLabel);
+      await mac.close();
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- file fields use the panel's button look ---------- */
+    console.log('\nFile fields');
+    if (run('FileButton')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await panel.evaluate(() => show('export'));
+      await panel.waitForSelector('#cmp-a', { state: 'attached' });
+      const look = await panel.evaluate(() => {
+        const input = document.querySelector('#cmp-a');
+        const f = getComputedStyle(input, '::file-selector-button');
+        const own = getComputedStyle(input);
+        const b = getComputedStyle(document.querySelector('#view button:not(.primary)'));
+        // Chrome 116 answers a ::file-selector-button query with the input's own style, so the
+        // computed values can only be compared where the browser reports the pseudo-element.
+        const readable = f.marginRight !== own.marginRight || f.backgroundColor !== own.backgroundColor;
+        return { readable, file: [f.backgroundColor, f.borderRadius, f.fontFamily], button: [b.backgroundColor, b.borderRadius, b.fontFamily] };
+      });
+      if (look.readable) check('the "Choose file" button looks like the other buttons', JSON.stringify(look.file) === JSON.stringify(look.button), JSON.stringify(look));
+      // What is drawn, on every version: a pixel just inside the left border of the "Choose file"
+      // button against one inside an ordinary button.
+      const pixel = async (sel) => {
+        const el = panel.locator(sel).first();
+        await el.scrollIntoViewIfNeeded();
+        const b = await el.boundingBox();
+        // Skip the element's own border and padding: the file input draws its button inside them.
+        const inset = await el.evaluate((e) => (e.tagName === 'INPUT' ? parseFloat(getComputedStyle(e).paddingLeft) + parseFloat(getComputedStyle(e).borderLeftWidth) : 0));
+        const png = await panel.screenshot({ clip: { x: Math.round(b.x + inset) + 3, y: Math.round(b.y + b.height / 2), width: 1, height: 1 } });
+        return panel.evaluate(async (bytes) => {
+          const bmp = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+          const c = new OffscreenCanvas(1, 1).getContext('2d');
+          c.drawImage(bmp, 0, 0);
+          return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        }, [...png]);
+      };
+      const filePx = await pixel('#cmp-a');
+      const btnPx = await pixel('#view button:not(.primary)');
+      check('the "Choose file" button is drawn in the same colour as the other buttons', filePx.every((v, i) => Math.abs(v - btnPx[i]) <= 2), JSON.stringify({ filePx, btnPx }));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- the count on the overflow button stays inside the panel ---------- */
+    console.log('\nOverflow count');
+    if (run('OverflowCount')) {
+      const { panel, target } = await openPanel(env, vuln);
+      for (const w of [370, 640]) {
+        await panel.setViewportSize({ width: w, height: 700 });
+        await panel.waitForTimeout(300);
+        const r = await panel.evaluate(() => {
+          const b = document.querySelector('.tabs-more-count').getBoundingClientRect();
+          const bar = document.querySelector('.tabbar').getBoundingClientRect();
+          return { top: Math.round(b.top - bar.top), right: Math.round(document.documentElement.clientWidth - b.right) };
+        });
+        check(w + ' px: the overflow count sits inside the tab bar with room to the panel edge', r.top >= 2 && r.right >= 3, JSON.stringify(r));
+      }
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- CSS tab: a framework's long list of custom properties ---------- */
+    console.log('\nCSS tab with framework variables');
+    if (run('CssVars')) {
+      const { panel, target } = await openPanel(env, vuln);
+      // What Tailwind's base layer does: 30 custom properties on every element, of which this one reads two.
+      await target.evaluate(() => {
+        const decl = Array.from({ length: 30 }, (_, i) => '--tw-x' + i + ': ' + i + 'px;').join(' ');
+        const st = document.createElement('style');
+        st.textContent = '*, ::before, ::after { ' + decl + ' } #df-css-vars { margin-left: var(--tw-x3); padding-left: var(--tw-x4); }';
+        document.head.append(st);
+        const h = document.createElement('h1');
+        h.id = 'df-css-vars';
+        h.textContent = 'Heading';
+        document.body.prepend(h);
+      });
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#df-css-vars');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        show('css');
+      });
+      await panel.waitForFunction(() => /Matched rules/.test(document.querySelector('#view').textContent), null, { timeout: 10000 });
+      const r = await panel.evaluate(() => {
+        const v = document.querySelector('#view');
+        // Rows in a closed <details> still have boxes in newer Chrome, so ask whether they can be seen.
+        const shown = (el) => el.checkVisibility();
+        const lines = [...v.querySelectorAll('.card .mono div')].filter((d) => /^--tw-x\d+:/.test(d.textContent));
+        const sec = [...v.querySelectorAll('section.sec')].find((s) => /CSS variables/.test(s.querySelector('h2').textContent));
+        const visibleRows = [...sec.querySelectorAll('tbody tr')].filter(shown).map((tr) => tr.cells[0].textContent);
+        const filter = sec.querySelector('input[type="search"]');
+        let afterFilter = null;
+        if (filter) {
+          filter.value = 'x17';
+          filter.dispatchEvent(new Event('input'));
+          afterFilter = [...sec.querySelectorAll('tbody tr')].filter(shown).map((tr) => tr.cells[0].textContent);
+        }
+        return { visibleCustom: lines.filter(shown).length, totalCustom: lines.length, summary: (v.querySelector('details.css-custom > summary') || {}).textContent, visibleRows, afterFilter };
+      });
+      check('a rule with 30 custom properties folds them behind one line', r.totalCustom >= 30 && r.visibleCustom === 0 && r.summary === '30 custom properties', JSON.stringify({ ...r, visibleRows: r.visibleRows.length }));
+      check('the variables table shows only the ones this element reads', JSON.stringify(r.visibleRows) === JSON.stringify(['--tw-x3', '--tw-x4']), r.visibleRows.join(','));
+      check('the filter finds a folded variable and opens the fold', JSON.stringify(r.afterFilter) === JSON.stringify(['--tw-x17']), String(r.afterFilter));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- the navigation notice belongs to the moment it was shown ---------- */
+    console.log('\nNavigation notice');
+    if (run('Notice')) {
+      const { panel, target } = await openPanel(env, vuln);
+      await panel.evaluate(() => show('inspect'));
+      await panel.waitForTimeout(500);
+      await target.reload();
+      await panel.waitForFunction(() => /Page navigated/.test(document.querySelector('#status-text').textContent) && !document.querySelector('#status').hidden, null, { timeout: 10000 });
+      check('a reload of the page shows the navigation notice', true);
+      await panel.evaluate(() => show('tokens'));
+      check('switching to another tab clears the notice', await panel.evaluate(() => document.querySelector('#status').hidden));
+      await panel.evaluate(() => status('Something failed', 'err'));
+      await panel.evaluate(() => show('css'));
+      check('an error message stays until it is dismissed', await panel.evaluate(() => !document.querySelector('#status').hidden && /failed/.test(document.querySelector('#status-text').textContent)));
+      await panel.evaluate(() => status(''));
+      // Chrome hides the title and address of a tab DevForge cannot reach; the header must not show "tab 123".
+      const hidden = await panel.evaluate(async () => {
+        const real = chrome.tabs.query;
+        chrome.tabs.query = async () => [{ id: 4242, active: true, windowId: 1 }];
+        try {
+          await activeTab();
+          return $('#target').textContent;
+        } finally {
+          chrome.tabs.query = real;
+          await activeTab();
+        }
+      });
+      check('a tab whose title Chrome hides is named in words, not by its number', !/\d/.test(hidden) && /no access/i.test(hidden), hidden);
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- long tables: the header stays on top while scrolling ---------- */
+    console.log('\nTables: sticky header');
+    if (run('Tables')) {
+      const { panel, target } = await openPanel(env, vuln);
+      for (const density of ['comfortable', 'compact']) {
+        const r = await panel.evaluate((density) => {
+          document.documentElement.dataset.density = density;
+          const rows = Array.from({ length: 60 }, (_, i) => ['https://example.com/path/' + i, 'Row ' + i]);
+          document.querySelector('#view').replaceChildren(h('div', null, 'Above the table'), table(['href', 'text'], rows), h('div', { class: 'table-scroll' }, table(['inner', 'x'], rows)));
+          const main = document.querySelector('main');
+          main.scrollTop = 500;
+          const top = main.getBoundingClientRect().top;
+          const th = document.querySelector('#view > table th').getBoundingClientRect();
+          // Just below the top edge of the scroll area there must be header, not a row passing under it.
+          const hit = document.elementFromPoint(th.left + 4, top + 1);
+          const box = document.querySelector('.table-scroll');
+          box.scrollIntoView({ block: 'center' });
+          box.scrollTop = 300;
+          const inner = document.elementFromPoint(box.getBoundingClientRect().left + 4, box.getBoundingClientRect().top + 2);
+          return { gap: Math.round(th.top - top), hit: hit && hit.closest('th, td') && hit.closest('th, td').tagName, inner: inner && inner.closest('th, td') && inner.closest('th, td').tagName };
+        }, density);
+        check(density + ': the table header sits at the top edge of the panel with no rows above it', r.gap === 0 && r.hit === 'TH', JSON.stringify(r));
+        check(density + ': inside a scroll box the header sits at the top of the box', r.inner === 'TH', JSON.stringify(r));
+        // The Security scan banner and selection bar reach the edges of the scroll area the same way.
+        const bars = await panel.evaluate(() => {
+          const rows = Array.from({ length: 60 }, (_, i) => h('p', null, 'Finding ' + i));
+          document.querySelector('#view').replaceChildren(h('div', null, h('div', { class: 'sec-banner' }, 'Scan banner'), ...rows, h('div', { class: 'sec-selbar' }, 'Selection bar')));
+          const main = document.querySelector('main');
+          main.scrollTop = 300;
+          const m = main.getBoundingClientRect();
+          const width = main.clientWidth;
+          const b = document.querySelector('.sec-banner').getBoundingClientRect();
+          const s = document.querySelector('.sec-selbar').getBoundingClientRect();
+          return { top: Math.round(b.top - m.top), left: Math.round(b.left - m.left), right: Math.round(m.left + width - b.right), bottom: Math.round(m.top + main.clientHeight - s.bottom), selLeft: Math.round(s.left - m.left) };
+        });
+        check(density + ': the scan banner and selection bar sit flush with the edges of the panel', Object.values(bars).every((n) => n === 0), JSON.stringify(bars));
+      }
+      await panel.evaluate(() => { delete document.documentElement.dataset.density; });
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- recreate (advanced build) and home ---------- */
     console.log('\nRecreate: token-aware build, and Home dashboard');
     if (run('Recreate')) {
@@ -1124,12 +3470,43 @@ async function main() {
       await panel.click('button:has-text("Recreate & compare")');
       await panel.waitForSelector('#re-adv-run', { timeout: 60000 });
       check('the Recreate result offers the advanced token-aware build', true);
+      const resultText = await panel.locator('#view').innerText();
+      check('the similarity score is explained without repeating its own name', !/similarity\s*-\s*layout similarity/i.test(resultText) && !/Layout similarity: share/.test(resultText) && /not a pixel diff/.test(resultText), (resultText.match(/.{0,80}similarity.{0,120}/gi) || []).join(' || '));
       await panel.click('#re-adv-run');
       await panel.waitForSelector('#re-adv-css', { timeout: 60000 });
       const css = await panel.locator('#re-adv-css').innerText();
       check('repeated colours became custom properties', /--color-\d: rgb\(51, ?102, ?153\)/.test(css) && /var\(--color-\d\)/.test(css), css.slice(0, 500));
       const verdict = await panel.locator('#re-adv-out [role="status"]').innerText();
       check('the token-aware build is measured against the original and matches', /matches the standard one/.test(verdict), verdict);
+
+      // A side with a style but a zero width must stay zero in the copy (the browser default width is 3px).
+      await target.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<div id="rc-line" style="border-style:solid;border-width:0 0 2px 0;border-color:#224466;outline:0 solid red">underlined</div>');
+      });
+      const widths = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#rc-line');
+        const rec = await call('recreate', d.h, { pin: 'none' });
+        const box = document.createElement('div');
+        for (const [p, v] of Object.entries(rec.tree.style)) box.style.setProperty(p, v);
+        document.body.append(box);
+        const cs = getComputedStyle(box);
+        const out = [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth, cs.outlineWidth].join(' ');
+        box.remove();
+        return out;
+      });
+      check('a solid border with zero-width sides is copied with those sides still zero', widths === '0px 0px 2px 0px 0px', widths);
+      // A link does not inherit its colour: Chrome gives it its own. So a white link inside white text
+      // must still carry its colour, or the copy shows Chrome's link blue.
+      await target.evaluate(() => {
+        document.body.insertAdjacentHTML('afterbegin', '<style>#rc-links a { color: inherit }</style><div id="rc-links" style="color:#fff;background:#123"><a href="/x">white link</a> and text</div>');
+      });
+      const linkColour = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#rc-links');
+        const rec = await call('recreate', d.h, { pin: 'none' });
+        const a = rec.tree.children.find((c) => c.tag === 'a');
+        return a ? a.style.color || '(none)' : 'no link';
+      });
+      check('a link that matches the colour around it keeps its colour in the copy', linkColour === 'rgb(255, 255, 255)', linkColour);
       await target.close();
       await panel.close();
     }
@@ -1139,6 +3516,37 @@ async function main() {
       await panel.waitForSelector('#home-card-access');
       for (const id of ['access', 'owner', 'sec', 'perf', 'data']) check('Home shows the ' + id + ' card', (await panel.locator('#home-card-' + id).count()) === 1);
       check('the access card says all sites are allowed', /All sites allowed/.test(await panel.locator('#home-card-access').innerText()));
+      await panel.setViewportSize({ width: 800, height: 800 });
+      const gaps = await panel.evaluate(() => {
+        const r = [...document.querySelectorAll('.home-glance > .home-card')].map((c) => c.getBoundingClientRect());
+        const next = r.find((x) => x.top > r[0].bottom);
+        return { across: Math.round(r[1].left - r[0].right), down: next ? Math.round(next.top - r[0].bottom) : null };
+      });
+      check('the Home cards have the same space between rows as between columns', gaps.down !== null && gaps.across === gaps.down, JSON.stringify(gaps));
+      // No row may end in an empty cell, and the cards in one row are the same height.
+      const holes = [];
+      for (const w of [370, 480, 640, 800, 1000, 1280]) {
+        await panel.setViewportSize({ width: w, height: 800 });
+        holes.push(...(await panel.evaluate((w) => {
+          const out = [];
+          for (const sel of ['.home-glance', '.home-grid']) {
+            const box = document.querySelector(sel).getBoundingClientRect();
+            const rows = new Map();
+            for (const c of document.querySelector(sel).children) {
+              const r = c.getBoundingClientRect();
+              const k = Math.round(r.top);
+              rows.set(k, [...(rows.get(k) || []), r]);
+            }
+            for (const [top, cards] of rows) {
+              const right = Math.max(...cards.map((r) => r.right));
+              if (box.right - right > 1) out.push(w + 'px ' + sel + ' row at ' + top + ' ends ' + Math.round(box.right - right) + 'px short');
+              if (new Set(cards.map((r) => Math.round(r.height))).size > 1) out.push(w + 'px ' + sel + ' row at ' + top + ' has cards of different heights');
+            }
+          }
+          return out;
+        }, w)));
+      }
+      check('Home rows end at the right edge with no empty cell, and cards in a row match in height', holes.length === 0, holes.join('; '));
       check('Home offers Prototype, contrast and bundle shortcuts', (await panel.locator('.home-tile:has-text("Prototype a change")').count()) === 1 && (await panel.locator('.home-tile:has-text("colour contrast")').count()) === 1 && (await panel.locator('.home-tile:has-text("page bundle")').count()) === 1);
       await target.close();
       await panel.close();
@@ -1274,6 +3682,24 @@ async function main() {
       const about = await panel.locator('#about').innerText();
       check('the About card lists the version, version name and agent version', about.includes(manifest.version) && about.includes(label) && /Page agent version\s+\d+/.test(about), about);
       check('the About card says the agent in the tab matches the panel', /matches the panel/.test(await panel.locator('#about-agent').innerText()));
+      await panel.close();
+    }
+
+    /* ---------- Shortcut fields and palette keys ---------- */
+    if (run('Shortcuts')) {
+      const { panel } = await openPanel(env, vuln);
+      await panel.evaluate(() => show('settings'));
+      await panel.waitForSelector('input[aria-label="Shortcut for Security: assess this site"]');
+      const holders = await panel.$$eval('input[aria-label^="Shortcut for "]', (els) => els.map((e) => [e.placeholder, e.title]));
+      // A browser-level key shows as the hint itself; hovering says Chrome sets it.
+      const odd = holders.filter(([p, t]) => p !== 'press keys…' && !(/^(Ctrl|Alt|Shift|Meta|Cmd)\+\S+$/.test(p) && t === p + ' is set by Chrome, at chrome://extensions/shortcuts'));
+      check('every shortcut field shows a key hint or "press keys…"', odd.length === 0, JSON.stringify(odd));
+      await panel.click('#btn-palette');
+      await panel.fill('#pal-input', 'headers');
+      const found = await panel.$$eval('#pal-list li', (els) => els.map((li) => [li.querySelector('span')?.textContent, li.querySelector('kbd')?.textContent]));
+      check('the palette still finds the Security check by its keywords', found.some(([t]) => t === 'Security: assess this site'), JSON.stringify(found));
+      check('palette rows show keys, not search words', found.every(([, k]) => !/headers|cookies/.test(k || '')), JSON.stringify(found));
+      await panel.keyboard.press('Escape');
       await panel.close();
     }
 
@@ -1474,6 +3900,52 @@ async function main() {
       check('on a local file without file access, the message names "Allow access to file URLs"', /Allow access to file URLs/.test(fmsg), fmsg);
       await file.close();
       await fpanel.close();
+    }
+
+    /* ---------- page moved into the back/forward cache while a mode is on ---------- */
+    console.log('\nBack/forward cache');
+    if (run('BackForward')) {
+      // Its own browser, with the cache on as in real Chrome, so the other blocks are not affected.
+      const bfEnv = await launch(extDir, path.join(scratch, 'profile-bf'), { bfcache: true });
+      try {
+        const modes = [
+          ['Builder placing', 'place', (s) => s.placing],
+          ['Builder dragging', 'arrange', (s) => s.arranging],
+          ['Builder text editing', 'edit', (s) => s.editing],
+          ['Pick', 'pick', null],
+        ];
+        for (const [name, start, isOn] of modes) {
+          const { panel, target } = await openPanel(bfEnv, vuln);
+          const logged = [];
+          panel.on('console', (m) => logged.push(m.text()));
+          await target.evaluate(() => {
+            window.__kept = 1;
+            document.body.insertAdjacentHTML('afterbegin', '<button id="bf-btn" onclick="window.__bfClicks=(window.__bfClicks||0)+1">x</button>');
+          });
+          await panel.evaluate(() => call('builderInsert', builderSpec(DFSections.byId('hero')), {}));
+          await panel.evaluate(
+            (m) =>
+              m === 'place' ? call('builderStartPlacing', builderSpec(DFSections.byId('faq'))) : m === 'arrange' ? call('builderStartArrange') : m === 'edit' ? call('builderStartEdit') : call('startPick'),
+            start
+          );
+          await target.goto(vuln + '?next=1');
+          await target.waitForTimeout(800);
+          await target.goBack({ waitUntil: 'commit' });
+          await target.waitForTimeout(1200);
+          const kept = await target.evaluate(() => window.__kept === 1);
+          const state = await panel.evaluate(() => call('builderState'));
+          await target.click('#bf-btn').catch(() => {});
+          const clicks = await target.evaluate(() => window.__bfClicks || 0);
+          const lastError = logged.filter((t) => /lastError|back\/forward cache/i.test(t));
+          check(name + ': the page came back from the back/forward cache (the test needs this)', kept);
+          check(name + ': the panel logs no unchecked error', lastError.length === 0, lastError.join(' | '));
+          check(name + ': the mode is off when the page comes back, so the page gets its clicks', (isOn ? !isOn(state) : true) && clicks === 1, JSON.stringify({ state, clicks }));
+          await target.close();
+          await panel.close().catch(() => {});
+        }
+      } finally {
+        await bfEnv.ctx.close();
+      }
     }
   } finally {
     await env.ctx.close();

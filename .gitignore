@@ -12,6 +12,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Local plans, notes and screenshots. They stay on this computer.
+/0 Info/
+
 # Scratch and local testing folders
 scratch/
 scratchpad/

@@ -55,7 +55,7 @@
       session: webStorage('session'),
       cookies: cookies(),
       cookieNote:
-        'Only cookies visible to page scripts are listed; HttpOnly cookies are hidden from JavaScript by design.',
+        'Only cookies visible to page scripts are listed; HttpOnly cookies cannot be read by JavaScript, so they are not here.',
       indexedDB: null,
       caches: null,
       serviceWorkers: null,

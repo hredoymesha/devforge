@@ -58,7 +58,7 @@ registerTab('ai', 'AI', async (v) => {
           js: c.relatedScripts.map((s) => s.code).join('\n\n'),
           selector: DF.state.info.selectors[0].selector,
           framework: c.framework,
-          limitations: `CSS: ${c.confidence.css.value}. JS: inferred only. Backend: unavailable. ${c.blockedSheets.length} unreadable stylesheet(s).`,
+          limitations: `CSS: ${c.confidence.css.value}. JS: inferred only. Backend: unavailable. ${plural(c.blockedSheets.length, 'unreadable stylesheet')}.`,
         };
       } else if (!draft)
         throw new Error('Select an element first (Pick), or arrive here from Recreate.');

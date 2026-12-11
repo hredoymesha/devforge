@@ -152,7 +152,7 @@ input[type=text]{flex:1;min-width:160px;font:inherit;border:1px solid var(--line
   function update() {
     var done = all.filter(function (a) { return state[a.key] && state[a.key].s; }).length;
     var bad = all.filter(function (a) { return state[a.key] && state[a.key].s === 'fail'; }).length;
-    document.getElementById('count').textContent = done + ' of ' + all.length + ' done, ' + bad + ' problem(s)';
+    document.getElementById('count').textContent = done + ' of ' + all.length + ' done, ' + bad + (bad === 1 ? ' problem' : ' problems');
     document.getElementById('out').value = lines().join('\n');
   }
   document.getElementById('copy').addEventListener('click', function () {

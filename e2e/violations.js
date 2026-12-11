@@ -1,6 +1,6 @@
 // Chrome 158 and later report an inline event handler attribute (onclick="...") whenever markup that
 // has one is parsed, even in a parsed copy that never runs it. The Site rewrite and the exports parse
-// page markup inside the panel on purpose, so those sessions may carry these reports. Every other
+// page markup inside the panel as part of their job, so those sessions may carry these reports. Every other
 // kind of refusal, in every session, still fails the test.
 const PARSE_REPORT = /^script-src-attr .*blocked=inline\]$/;
 

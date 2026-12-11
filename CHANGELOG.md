@@ -1,453 +1,354 @@
 # Changelog
 
+## 5.0.0
+
+Not released yet. Work in progress on the `next` branch.
+
+### New
+- Builder tab: add ready-made sections (navbar, hero, features, cards, pricing, testimonial, FAQ, contact
+  form, footer) to the open page. Pick one, point at the page and click; a blue line shows where it goes.
+  Sections take the site's font, colours and button corners (round-ended buttons included, read from the
+  buttons a person can see, with coloured ones ahead of black and grey controls) unless that is
+  turned off, read again each time a section is added, so a page that switched to a dark theme is matched
+  as it is now. On a page whose CSS is Tailwind they can use its classes instead, with a note on which
+  classes the page lacks. Each placed section can be previewed at 360, 768 and 1280 px. Placed sections can
+  be moved (Up and Down in the list, or dragged on the page: press anywhere on a section and move, a gap
+  opens where it will land and the page scrolls near the window's edge), copied, hidden and removed. Their
+  text can be edited right on the page, and with "Also the site's own text" (off by default) so can the
+  text of the site itself: the piece of text under the mouse is edited and the links and icons next to it
+  stay as they are. Each section has a style panel for its background, text and button colours, corners,
+  spacing and text alignment, shown on the page while a slider moves, and a code box with its HTML and
+  extra CSS: what is typed shows on the page after a short pause and is cleaned by the same rules as the
+  library (no scripts, event handlers or outside addresses, and the CSS only reaches that one section).
+  Undo and Redo cover every Builder change, and the panel lists the changes made.
+  Copy any section as HTML with its CSS, or as Tailwind HTML. "Copy code" copies a placed section as it is
+  now, with its edited text, style and extra CSS. "Save" keeps a section in the Workspace; Builder lists the
+  saved ones, and each can be placed on any page again with its style. When a site built with React, Vue or
+  the like draws a part of the page again and drops a section, Builder puts it back in the same spot. It
+  stays off when the site went to another address (until it comes back there), when the spot is gone, or
+  when the site keeps removing it; the list says which, and "Put back" places it again. A reload still
+  removes every section from the page. "Download ZIP" saves the sections on the page, top first and as they
+  are now, as a plain HTML page with one CSS file, and as React, Vue and Web Component code; hidden sections
+  are left out. "Copy CSS patch" copies that CSS file. Both go through the secrets check. "Before and after"
+  takes a picture of the window without the sections and one with them, shows them side by side, and
+  "Download pictures" saves both and one with the two next to each other.
+- Automate: "Playwright test" and "Cypress test" save the workflow as a test file to run outside the
+  browser. Each step uses the same selectors and fallbacks as the DevForge runner, and the start address
+  has its tokens and passwords taken out. Both files go through the secrets check.
+- The Security tab knows more outdated libraries: jQuery UI, Handlebars, Underscore, Vue 2 (end of life)
+  and Axios, and two more jQuery advisories (CVE-2015-9251, CVE-2012-6708). The jQuery UI file on
+  code.jquery.com is recognised by its path.
+- Audit → "Unused CSS": for each stylesheet, how many style rules match nothing on the page right now, and
+  which. It is labelled as a guess, since a rule can be for another page, a closed menu or content that
+  loads later. States such as :hover and parts such as ::before are left off a selector before it is
+  tested, and rules for print or other screen sizes are counted apart. Stylesheets from another site that
+  the page cannot read are named. "Download the list" saves the selectors as a text file.
+- Network → "Other sites this page uses": the requests in the list grouped by site, with the number of
+  requests, the data, what kind of files and the host names. Sizes a site hides from the page are shown as
+  unknown, not as zero.
+- Compare tab (Page Compare): take snapshot A of the open page, change it or open another address, take
+  snapshot B, and see what changed: the title and meta tags, element counts, headings, text, links, images,
+  scripts and stylesheets, the computed styles of the main elements, colours, fonts and CSS variables, load
+  times, and the visible area pixel by pixel. "Save Markdown" and "Save JSON" go through the secrets check.
+  The snapshots stay, also when the panel is closed or opened in another window, until "Clear both" or
+  until the browser closes; they are kept in memory only.
+- Compare: "Save A to a file" and "Load A from a file" (and the same for B) keep a snapshot as a JSON
+  file, to compare a page with how it was on another day. A loaded file is checked field by field.
+  "Open and take B" opens a typed address in the same tab, waits until it has loaded, and takes B; only
+  http and https addresses are opened.
+- Site tab, "Mirror this site": copies up to 50 pages of the site in the open tab, with their styles,
+  scripts, images and fonts, into one ZIP that works when opened from disk. It follows only links to the
+  same site, reads one page a second (longer if robots.txt asks), skips what robots.txt keeps out, and
+  stops on Cancel, at 150 MB or after 15 minutes, saving what it has. It starts only after you tick that
+  you own the site or may copy it. The ZIP goes through the secrets check. For sites that build their
+  pages in the browser, "Let each page's scripts run first" loads each page in a background tab and copies
+  it as it looks then, without its scripts.
+- The panel opens at Home. Settings → Appearance can switch back to opening at the last tab.
+- The panel font is Source Serif 4, shipped inside the extension, so it looks the same on every computer.
+- `npm run e2e:layout` opens every panel from 247 to 1280 px (the narrowest panel at 150% zoom up to a wide
+  one), in both densities, and fails when the panel scrolls sideways, something is cut off or overlaps, a
+  short word or number is split across lines, a field hint is cut, or a checkbox is squeezed. It runs in CI.
+- `test/fonts.test.js` fails when a font family is set anywhere but the two tokens in `sidepanel.css`.
+
+### Fixed
+- Automate's "Export" and "Export JSON" saved the workflow and the extracted values without the secrets
+  check that every other download goes through. They now go through it.
+- The secrets check said "1 value that look like secrets". It now says "1 value that looks like a secret".
+- Going to another page and back while Pick (or a Builder mode) was on: the page came back from the
+  browser's back/forward cache with Pick still on and its clicks swallowed, and Chrome listed "Unchecked
+  runtime.lastError … back/forward cache" for the extension. The modes now end when the page is hidden.
+- Data: link text from separate blocks keeps a space between them, and icon and image links use their
+  `aria-label` or `alt`. Repeated cards no longer picks the meta tags in `<head>`.
+- Tokens: colours written as `oklch()`, `oklab()` or `color(srgb …)` are measured. Gradient and see-through
+  text is reported as such instead of being measured against white. A 9999px radius shows as "full (pill)".
+- CSV files start with a byte-order mark, so Excel reads accented letters correctly.
+- Recreate: a border side with a style but zero width stayed zero in the copy (it became 3px), and the
+  similarity line no longer repeats its own name.
+- Audit: the highlighted button follows the view on screen, and Performance timings are rows, not JSON.
+- Table headers sit at the very top while scrolling; rows showed above them. The Security banner and
+  selection bar reach the panel edges in both densities.
+- The "Page navigated" notice clears when you move to another tab. Errors stay until dismissed.
+- A tab Chrome hides from DevForge is named "Current tab (no access)" instead of "tab 123".
+- Inspect shows the whole font stack and a dash, not "null", for a missing role or name.
+- A tab picked while the panel was still starting was replaced by the start tab.
+- Cache export said "NaN file(s)". Counts across the panel now read "1 file" and "3 files".
+- Perf says "not reported" when Chrome does not name the element behind a layout shift.
+- Perf opened in the first moment after the panel opens kept its reading apart from the page's earlier
+  readings, so the history chart was missing.
+- Prototype says what state it is in before and after a pick, Analyse and Reset.
+- Shortcut boxes show the browser's own keys, and the command palette finds commands by more words. The key
+  no longer gets cut off in a 370 px panel; hovering it says Chrome sets it.
+- CSS: a rule that sets many custom properties (Tailwind's `--tw-*` defaults) folds them behind one line.
+  The variables list shows the ones the element reads first, folds the rest, and can be filtered.
+- The command palette button said "⌘K" on Windows and Linux too. It now says Ctrl+K there and ⌘K on a Mac.
+- Recreate: a link whose colour matched the text around it came out in Chrome's link blue. Values the browser
+  sets for a tag itself (a link's colour, a button's font) are now written out instead of left to inheritance.
+- Data → Links reads `aria-labelledby` and shows "(no text)" for a link with nothing to read.
+- Home: the cards in the last row widen to fill it, so no row ends in an empty cell.
+- The count on the overflow button sat against the panel edge. File fields use the panel's own button style.
+- At 125% and 150% zoom the narrowest panel scrolled sideways. Wide tables now scroll in their own box there,
+  and the shortcut list puts each box under its action.
+- Tables use figures of equal width, so numbers line up.
+- Security: the Advanced confirmation showed even at the Standard level. It now appears only for Advanced.
+- Export → capture 3 widths: on older Chrome a window taller than the screen stopped the 1280 px picture and was
+  left narrow. The resize now falls back to the screen height, and the window gets its width back.
+- Export → capture 3 widths and Builder's preview work in a maximised window too (it was skipped). The window
+  is maximised again afterwards.
+- Opening the panel on a page that still held DevForge's code from before an update or reload logged
+  "Identifier … has already been declared" and kept three old helper files. They are now replaced too.
+- Opening the panel at its usual narrow width logged "ResizeObserver loop completed with undelivered
+  notifications". The tab bar briefly lost every tab name before the first panel was chosen; it now waits
+  for that panel.
+- Builder: two sections of one kind placed with different colours (for example one saved on another site)
+  both took the colours of the last one. Each now keeps its own.
+- Builder: placing a second kind of section undid some rules of the first, so a hero lost its 80px padding
+  and showed 48px once a pricing table was added after it.
+- Builder: on sites that style links with heavy rules (Wikipedia), a section's button text took the site's
+  link colour and became blue on blue. Sections on the page now win over such rules; copied code is unchanged.
+- Export: the blue selection box showed up in preview.png and the 3-width pictures. It was hidden for the
+  picture, then drawn again when the page scrolled or the window was resized.
+- Site → Download all site code: the snapshot (index.html) opened from disk without styles on sites that
+  serve CSS from a script address (Wikipedia's load.php), and without icons drawn with CSS masks. Files are
+  now saved with the ending their type calls for, and small SVG icons and fonts are written into the
+  stylesheets that use them. A url() in a stylesheet with no known file ending now counts as an image.
+
+### Changed
+- Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node
+  7.2.0 (Node 24 actions), pinned by SHA.
+- The page agent is version 34.
+- Docs and messages reworded in plain language (Owner mode, security model, exports, live check).
+- Settings: the capability table is split into "Works fully", "Works with limits", "Only in some cases" and
+  "Not possible in an extension", and each result label is explained on its own line.
+- Development only: npm overrides move `cross-spawn` to 7.1.2 and `minimatch` to 11.0.8 (advisories in the
+  copies ESLint pulls in).
+
 ## 4.5.0
 
 The first version prepared for the Chrome Web Store. No new tools.
 
 ### Permissions
-- `activeTab` is removed. With Chrome's site access set to "On click", a click on the toolbar icon, the
-  right-click entry or either shortcut gives DevForge the tab without it, screenshots included. Checked in
-  Chrome for Testing 116, 130 and 158. All-sites access is unchanged, and no permission was added.
+- `activeTab` is removed. With site access "On click", the toolbar icon, the right-click entry or a shortcut
+  gives DevForge the tab, screenshots included. Checked in Chrome 116, 130 and 158. No permission was added.
 
 ### Fixed
-- With site access set to "On click", Home stayed on "Checking this page…" on a tab DevForge could not reach,
-  and every tool waited without an answer. Chrome neither runs nor refuses the script in that case. DevForge
-  now stops at once and says how to give access.
-- The no-access message pointed at DevForge's Settings, which cannot change Chrome's site access. It now
-  names the toolbar icon and chrome://extensions.
-- On a local file with "Allow access to file URLs" off, Chrome hides the tab's address, so the old message
-  for local files never appeared. The no-access message now names that switch when it is off.
-- On browser pages (chrome://, a new tab, about:blank) DevForge told you to click the toolbar icon, which
-  cannot help there. It now says that browsers keep extensions off their own pages.
-- On a narrow panel, the file pickers in Export and Site and the clean-up menu in Settings ran past the
-  right edge. Their labels now wrap.
-- Home said "Nothing leaves your browser". A replayed request sends data when you start it, so it now says
-  that nothing is sent unless you start it.
-- The Playground showed the word "undefined" in its CSS and JavaScript boxes when it was opened from an AI
-  reply that had only one language. Missing languages are now empty boxes. (Also in 4.4.2.)
-- The Audit table broke short words letter by letter ("war" / "n", "color-" / "contrast") when the Issue
-  column held long code. The Sev and Rule cells now stay on one line. (Also in 4.4.2.)
-- Recreate on a part with more than 2,500 elements stopped part-way and showed a broken preview. It now says
-  how many elements the part has and asks for a smaller part, before it starts.
-- The Data tab said "0 row(s)" when it found nothing. It now says what it looked for, such as "No tables
-  found on this page."
-- The note inside an encrypted export pointed at a source folder that people who install from the store do
-  not have. It now says to download DevForge's source code and open `tools/decrypt.html`.
-- CSV exports escape the header row as well as the cells. The column names are fixed today, so no file
-  changes; this keeps a page-derived name safe later.
+- With "On click" access, tools waited forever on a tab DevForge could not reach. They now stop at once and
+  say how to give access, with the right advice for browser pages and local files.
+- File pickers in Export and Site and the clean-up menu in Settings ran past the edge of a narrow panel.
+- Home said "Nothing leaves your browser". It now says nothing is sent unless you start it.
+- Playground showed "undefined" for a language missing from an AI reply. (Also in 4.4.2.)
+- The Audit table split short words letter by letter. (Also in 4.4.2.)
+- Recreate on more than 2,500 elements stopped part-way. It now asks for a smaller part first.
+- Data said "0 row(s)" when it found nothing. It now says what it looked for.
+- The note in an encrypted export pointed at a folder store users do not have.
+- CSV exports escape the header row too.
 
 ### Changed
-- The AI tab's *Copy & open* no longer puts the prompt in the AI site's address. It copies the prompt and
-  opens the site's start page; the site gets the prompt only when you paste it there and send it. The
-  warning above the prompt said the opposite of what happened before, and now says what happens.
-- The page agent is version 16. Pages with an older copy get the new one on their next use.
-- New look: neutral greys with one blue accent, lighter borders, one spacing scale and one type scale,
-  sentence-case section titles, and three kinds of button (main, plain, danger). Nothing moved and no
-  behaviour changed.
-- Settings → Appearance has a density choice. Comfortable is the default; Compact tightens the spacing.
-- The version is shown in the toolbar tooltip ("Open DevForge 4.5.0"), as a badge in the panel header and
-  in a new About card in Settings, which can also check the page agent in the current tab. "About DevForge"
-  is in the command palette. The manifest has `version_name`, and `npm run check` fails when it does not
-  start with the version.
-- The Guide's Settings card mentions density and the About card, and its common problems explain the
-  no-access message.
-- Settings, the README and PRIVACY.md now give the same reason for each permission. A unit test compares
-  them with each other and with the manifest.
-- PRIVACY.md and the README explain the one web address in the code that DevForge never loads:
-  `cdn.tailwindcss.com`, written into the `index.html` of a Tailwind export.
-- PRIVACY.md has a short "Page content" section: what DevForge reads, and the one way DevForge sends page
-  content (a request you replay). The permission texts also explain Chrome's two install warnings,
-  "Block content on any page" and "Modify data you copy and paste".
+- AI → *Copy & open* no longer puts the prompt in the site's address; you paste it yourself.
+- Page agent version 16.
+- New look: neutral greys, one accent, one spacing and one type scale, three button kinds. Settings has a
+  Comfortable / Compact density choice.
+- The version shows in the toolbar tooltip, the panel header and a new About card in Settings.
+- Settings, the README and PRIVACY.md give the same reason for each permission, and a test keeps them in step.
+  PRIVACY.md explains the one address DevForge never loads (`cdn.tailwindcss.com`, in a Tailwind export).
 
 ### Development
-- `tools/livecheck/` holds a script that opens a release ZIP in Chromium, goes through every panel and writes
-  an HTML report. It has its own `package.json` and lockfile (Playwright 1.63.0) and is not part of the
-  extension ZIP. A unit test runs its package check on the ZIP `npm run package` makes and fails when a
-  permission has no written reason.
+- `tools/livecheck/` opens a release ZIP in Chromium, visits every panel and writes an HTML report.
 
 ## 4.4.2
 
 ### Fixed
-- A Security scan now stops with a plain message when the page agent returns nothing for the page. It
-  showed a raw script error before.
-- The Site ZIP records the same plain reason in `_devforge/report.json` and its README when the page agent
-  returns nothing for the page. The page data and overview files are left out; every other file is still
-  saved.
+- A Security scan and the Site ZIP give a plain reason when the page agent returns nothing, instead of a raw
+  script error. The Site ZIP still saves every other file.
 
 ## 4.4.1
 
 ### Fixed
-- The SARIF checker no longer stops with an error when a file has an empty or wrongly typed run, rule, result
-  or location. It lists the problem instead.
-- The page bundle's `_manifest.json` now gives the real size in bytes for text files. It gave the number of
-  characters before, which is smaller for text with accents or non-Latin letters.
-- Two unused function parameters were removed from the page agent. Nothing changes for users.
-- The unit test for odd header names now builds a real `__proto__` key. Its old form only changed the object's
-  prototype, so it did not test what its name said.
+- The SARIF checker lists bad runs, rules, results or locations instead of stopping.
+- The page bundle's `_manifest.json` gives text sizes in bytes, not characters.
+- Two unused agent parameters removed; a unit test for `__proto__` header names now tests what it says.
 
 ## 4.4.0
 
 ### New
-- **Component code.** Export → Selected part → Component code writes a React component, a Vue single-file
-  component, a Web Component or a small React project that runs with Vite. The code is built from the
-  part's computed styles, not from its original source. Each ZIP has a README that says where it came from.
-- **Three widths.** *capture 3 widths* in Export takes a picture of the part at 360, 768 and 1280 pixels by
-  resizing this browser window, then puts the window back. `data/media-rules.json` lists the media
-  queries of the part and which of them apply at each width.
-- **Compare two exports.** Export pairs two ZIPs from Export or Site and lists the files added, removed and
-  changed. HTML, CSS and JSON are compared by content. The report saves as Markdown or JSON.
-- **Bundle analysis.** The Site tab splits each script that has a source map between its original files and
-  lists packages that appear in more than one folder. It says so when no map embeds source text.
-- **OpenAPI and types.** The Network tab writes guessed OpenAPI 3.0.3 and TypeScript types from the captured
-  JSON. Values are never written out.
-- **Storage.** The Storage tab browses, edits, deletes and exports IndexedDB records, browses and exports
-  Cache Storage as a ZIP, and unregisters service workers. Every delete asks first.
-- **SARIF and ASVS.** Security findings export as SARIF 2.1.0 (no details, no query strings). The coverage
-  view groups the findings by OWASP ASVS 4.0.3 chapter, at chapter level.
-- **Encrypted export.** The full ZIP can be sealed with a passphrase (PBKDF2-SHA256, AES-GCM).
-  `tools/decrypt.html` in the source folder opens it offline.
-- **Sites DevForge worked on.** Settings lists the web sites DevForge ran on, with a Clear button. The list
-  is kept in session storage: it is not saved to disk and is cleared when the browser closes. In limited
-  site access, the Home card offers *Allow this site*.
-- **Resources that load later.** Start watching, then export: scripts, styles and images that arrive after
-  the first render are saved in `loaded-later/`, and the Site ZIP includes them too. API and XHR calls are
-  listed but not sent again.
+- Component code: React, Vue, Web Component or a small Vite project, built from computed styles.
+- Three widths: pictures of the part at 360, 768 and 1280 px, with the media queries that apply.
+- Compare two exports: files added, removed and changed, as Markdown or JSON.
+- Bundle analysis in Site, from source maps.
+- OpenAPI and TypeScript guessed from captured JSON. Values are never written out.
+- Storage: browse, edit, delete and export IndexedDB and Cache Storage; unregister service workers.
+- SARIF 2.1.0 export and an OWASP ASVS 4.0.3 chapter view for Security findings.
+- Encrypted export (PBKDF2-SHA256, AES-GCM), opened offline with `tools/decrypt.html`.
+- Sites DevForge worked on, kept in session storage only.
+- Resources that load later are saved in `loaded-later/`. API calls are listed, not sent again.
 
 ### Changed
-- The page agent is version 15. Pages with an older copy get the new one on their next use.
-- Guide cards for Export, Site, Network, Storage, Security and Settings describe the new features.
+- Page agent version 15. Guide cards cover the new features.
 
 ### Permissions
-- No new permission. `<all_urls>` is unchanged, and the debugger permission and `devtools_page` are not used.
+- No new permission. The debugger permission and `devtools_page` are not used.
 
 ### Known limits
-- Component code is generated from computed styles. Event handlers, page scripts and state are not copied.
-- Window widths need a normal browser window. A maximised or full-screen window is skipped.
-- Bundle sizes are estimates from the source map. Indexed source maps are not analysed.
-- OpenAPI and TypeScript output are guesses from captured samples. The `.d.ts` file is not compiled here.
-- SARIF and ASVS are chapter-level. Requirement numbers are not given.
-- The Owner-key option for encrypted exports is not available. The decrypt page works with the passphrase only.
-- Resources that load before watching starts are listed only if the browser still has their timing.
+- Component code has no event handlers or state. Three widths needs a normal (not maximised) window.
+- Bundle sizes are estimates; indexed source maps are skipped. OpenAPI and types are guesses.
+- SARIF and ASVS work at chapter level. Encrypted exports open with the passphrase only.
 
 ## 4.3.0
 
 ### New
-- **Guide** panel (Start group, after Home): a plain-English manual. It covers the first five minutes,
-  one card for every panel, common problems, privacy, shortcuts and a glossary. A unit test fails when a
-  panel has no card, when sentences get long, when a technical term has no glossary entry, or when a
-  button name in the text no longer exists in the panel code.
-
-### New (continued)
-- **Security tab: Hardening helpers.** *Build a CSP suggestion* writes a `Content-Security-Policy-Report-Only`
-  header from what the open page loaded (scripts, styles, images, fonts, fetch and XHR targets, frames,
-  form targets), with a SHA-256 hash for each inline script and style and a note for inline event handlers and
-  style attributes. *Compute integrity hashes* downloads each third-party script and stylesheet twice, with
-  the usual size and time limits and the private-address guard, and offers corrected tags with a SHA-384
-  `integrity` and `crossorigin="anonymous"`. It recognises a correct `integrity` attribute, flags a stale one, and
-  gives no tag for a file that changes between requests. Both outputs are labelled generated and inferred.
-  Inline code is only hashed, never returned. New `lib/csp.js`, `secCspFacts` in `agent/security.js`,
-  `panel/securityhelp.js`.
-
-- **Security tab: Check again.** A finding about an exposed path or the page's response headers has a
-  **Check again** button. It re-runs only that check, through the same gate as a scan (same site, GET or
-  HEAD, no cookies, three requests at most, a pause between them, the ownership confirmation on a public
-  site) and answers *Fixed*, *Still present* or *Could not check* with the reason. The saved report is
-  not changed. Other findings can only be checked by a new scan. New `lib/recheck.js`.
-
-- **`npm run package`** builds `DevForge-<version>-extension.zip` and `-source.zip` with `.sha256` files, repeatable
-  byte for byte. `npm run check` now fails when the manifest, `package.json`, `package-lock.json` and the newest
-  changelog heading show different versions.
-- **PRIVACY.md** lists what DevForge stores and where, what it sends and when, and the reason for each permission.
-  A unit test compares it with the manifest and the code.
-
-- **Capture self-check.** When capture starts on demand, DevForge checks 22 built-ins (`fetch`, `XMLHttpRequest`,
-  `JSON`, `Function.prototype` and similar) through a clean frame. If the page replaced any of them first, the
-  Network tab shows a warning that names them and recommends "From page start". Frameworks that patch these
-  functions trigger it too. New `lib/tamper.js`.
+- Guide panel: a plain-English manual with a card per panel. A test fails when a panel has no card,
+  a sentence runs long, a term has no glossary entry or a named button no longer exists.
+- Security hardening helpers: a CSP Report-Only suggestion from what the page loaded, and SRI hashes
+  for third-party files, downloaded twice to catch files that change.
+- Check again on header and exposed-path findings, through the same request gate as a scan.
+- `npm run package` builds reproducible extension and source ZIPs with `.sha256` files.
+- PRIVACY.md, checked against the manifest and the code by a test.
+- Capture self-check: warns when the page replaced `fetch`, `XMLHttpRequest` or similar first.
 
 ### Changed
-- **Saved data is checked before it is used.** Settings, interception rules, performance history and
-  Workspace records are validated when they are read (`lib/stored.js`). A value that is missing, the wrong
-  type, out of range or too large is replaced by its default, or the record is left out, and Settings has
-  a new **Stored data** section that lists what was ignored. Before, a damaged `settings` value was merged
-  into the live settings as it was. Settings now carry `schemaVersion` (2); settings written by 4.2.0
-  have none and are read as version 1 and migrated. A record over 25 MB or without an id or project is
-  left out of the Workspace lists. Nothing is deleted from storage by the check itself.
-
-- **ZIP files are compressed.** Exports, the page bundle, the Site download, recreations and Playground
-  ZIPs now deflate their files (`CompressionStream('deflate-raw')`, `DFZip.buildAsync`). Images, fonts, archives,
-  audio and video are stored as they are, and so is any file that does not get smaller. Where the browser has
-  no `CompressionStream` the files are stored, as before. File names, CRCs and sizes follow the same rules in
-  both cases.
+- Saved settings, rules, history and Workspace records are checked when read (`lib/stored.js`). Bad values
+  fall back to defaults and Settings lists what was ignored. Settings carry `schemaVersion` 2.
+- ZIP files are compressed where the browser supports it; media and archives are stored as they are.
 
 ### Fixed
-- **A hostile stylesheet could freeze the panel.** `rewriteCss` and `discoverCssUrls` (Site download) used
-  regular expressions that backtracked badly: 8 KB of `url(` followed by spaces ran for over eight seconds,
-  and 20,000 unclosed `url(` for over three. They now read each `url(...)` token in one bounded pass
-  (`cssUrlTokens` in `lib/site.js`). `URL(...)` in capital letters is now rewritten too.
-- ZIP entry names and Site file names could carry a NUL, which some extractors read as the end of the name
-  (`a/..<NUL>b` was read as `a/..`), a colon (a drive-relative path such as `c:x`, or an NTFS data stream),
-  trailing dots or spaces that Windows drops (`.. ` acts as `..`), or a direction-override character that
-  makes `photo<RLO>gpj.exe` look like `photoexe.jpg`. All are removed or replaced before a name is written.
-- A `<style>` inside `<math>` lost its child elements in the rewritten `index.html` of a Site download.
-- **A page could break the page agent, or freeze its own tab, by naming form controls after DOM
-  properties.** `<input name="getAttribute">` made reads throw (the accessibility and security audits,
-  `fullDom`, form data, Security facts), and `<input name="parentElement">` sent the Performance audit
-  into an endless loop. The agent now reads elements through the prototypes (`dom` in `agent.js`),
-  ESLint enforces it, and `AGENT_VERSION` is 13.
-- An inline script with the id `__df_bridge` was left out of the scripts list, the Site and Export
-  downloads and the Security scan, so a page could hide code from them by using that id.
-- Pick mode stayed on after the panel was closed, and kept swallowing the page's mouse events until Esc.
-  The page agent now ends it when the panel goes away.
-- The browser tests failed on GitHub with Chrome 158 although they passed on older Chrome: newer Chrome
-  reports every inline event handler attribute it sees while parsing a page, even in a copy that never runs
-  it. The Site rewrite and the exports parse page markup on purpose, so those two test sessions now set
-  these reports apart (`e2e/violations.js`, with its own unit test). Every other refusal still fails the
-  test, and the panel itself is unchanged.
-- The Owner passphrase-change test no longer fails when the message box is briefly missing.
-- Test failures now say where each CSP refusal came from (source, line, column).
-- Development only: `minimatch` is pinned to 11.0.5 with an npm override. ESLint pulled in 10.2.6, which has
-  a published advisory (denial of service from crafted patterns). DevForge never passes untrusted patterns to
-  it, and nothing of it ships in the extension.
+- A hostile stylesheet could freeze the panel through slow regular expressions in the Site rewrite.
+- ZIP and Site file names could carry NUL, colons, trailing dots or direction-override characters.
+- A page could break the agent by naming form controls `getAttribute` or `parentElement`. The agent now
+  reads elements through prototypes, and ESLint enforces it. Agent version 13.
+- A script with the id `__df_bridge` was hidden from the scripts list, exports and the scan.
+- Pick mode stayed on after the panel closed.
+- Browser tests failed on Chrome 158 because of how it reports inline handlers in parsed copies.
+- Development only: `minimatch` pinned to 11.0.5 over an advisory in ESLint's copy.
 
 ### Tests
-- New property and fuzz tests with seeded hostile input and time budgets (`test/fuzz.test.js`,
-  `e2e/fuzzgen.js`): the private-address check against a CIDR table for every spelling the URL parser
-  accepts (IPv4 and IPv6, including mapped, NAT64 and 6to4 forms), CSS rewriting, ZIP and Site paths,
-  secret detectors and probe signatures. In the browser, hostile pages go through `fullDom`
-  (`neutralizeTree`, `escapeRawText`) and the Site HTML rewrite. A failing run prints its seed; replay it
-  with `FUZZ_SEED=<n> FUZZ_ROUNDS=<n>`.
+- Seeded fuzz tests for the private-address check, CSS rewriting, ZIP paths, secret detectors and the
+  hostile-page DOM copy. A failing run prints its seed.
 
 ### Security
-- **Supply chain.** Every action in the CI workflow is pinned to a full commit SHA (a test fails on a
-  tag or branch reference), and the workflow is still read-only. `npm run check` now verifies the
-  SHA-256 of the two vendored files, `lib/acorn.js` and `lib/beautifier.min.js`. Both match the
-  published npm packages byte for byte (Acorn 8.18.0; js-beautify 1.15.3 and 1.15.4 ship the same
-  file). The README records the versions and how to update them.
-- **Secrets check before an export.** ZIPs (selected part, page bundle, Site, Workspace project), single
-  exported files and AI prompts are scanned for credential-like values (AWS, Stripe, GitHub, Slack,
-  SendGrid, Google API keys, private keys, JWTs, hard-coded password/token/secret assignments, in script
-  or JSON form). If something matches, a dialog lists the kind, file and line, never the value, and asks:
-  mask the values with `[REDACTED:type]`, keep the files with a warning note, leave those files out, or
-  cancel. The ZIP gets `_devforge-secrets.md` with the same list. The matching is on shape, so it can
-  miss real secrets and flag harmless ones. New `lib/exportguard.js`, `scanSecretSpans` in
-  `lib/secprobe.js`, `panel/exportguard.js`.
-- Extension pages now enforce Trusted Types (`require-trusted-types-for 'script'`). A plain string at an
-  HTML or script-URL sink is refused by the browser. Two named policies exist and the manifest allows no
-  other: `devforge-html` (Recreate preview, Site HTML rewrite) and `devforge-url` (only a relative path to
-  a saved file). A unit test fails when a file writes to a sink, and the browser suites record every
-  violation.
+- Every CI action is pinned to a commit SHA, and `npm run check` verifies the vendored files' SHA-256.
+- Exports and AI prompts are scanned for credential-like values first; you choose to mask, keep, leave
+  out or cancel. Values are never shown.
+- Extension pages enforce Trusted Types with two named policies.
 
 ## 4.2.0
 
 ### New
-- **Export → Selected part** now gives everything that can be read for the part you picked, not only
-  HTML and CSS: outer, inner and standalone HTML, each inline SVG, the CSS rules that apply (with media
-  queries, animations, fonts and the custom properties they read), the resolved values of the outer
-  element, inline event handlers, inline-script code and pieces of the page's script files that refer to
-  the part (found by parsing the script, not by searching text), the element tree, forms, links, images,
-  visible text, JSON-LD, downloaded assets and a README that describes the part in plain words.
-  Separate buttons download Outer HTML, Inner HTML, CSS, JavaScript, Documentation or Metadata.
-- The part export also writes: `in-context.html` (the part inside its ancestors), declarative shadow DOM
-  HTML and the styles inside open shadow roots, matched rules and inherited styles (which ancestor sets
-  each inherited property), generated `::before`/`::after` content, selectors with XPath and a JS path,
-  accessibility facts, framework attributes, a preview picture, and formatted code (switchable).
-  Asset collection now covers every `srcset` candidate, `<picture>` sources, video posters and sources,
-  tracks, lazy-load attributes, CSS mask/border/list/generated-content images and open shadow roots;
-  frames and linked documents are listed but not downloaded.
-- Selecting the whole page exports the page instead: rendered HTML, scripts, styles, source maps,
-  manifest and service worker scripts, with a README and a list of anything that could not be read.
-- **Site → Download all site code** adds the web app manifest and service worker scripts, page data
-  (title, meta tags, headings, forms, links, structured data), a README with real counts and the files
-  that failed, and an overview of the page.
-- `docs/EXPORTS.md` describes every export. New browser suite `npm run e2e:exports`.
+- Export → Selected part gives everything readable for the part: HTML in several forms, SVGs, the CSS
+  that applies, related script code (found by parsing), forms, links, images, assets and a README.
+  Picking the whole page exports the page instead.
+- Site → Download all site code adds the manifest, service workers, page data and an overview.
+- `docs/EXPORTS.md` and the `npm run e2e:exports` suite.
 
 ### Fixed
-- Colour contrast: a ratio that only rounded up to the AA limit (4.496:1 shown as 4.50) was reported as
-  passing. Grading now uses the exact ratio in the Tokens tab, the scan and the audit.
-- Scan trend: the same check firing on two addresses was counted as one finding. The address is now part
-  of a finding's identity.
-- ZIP files: entry names can no longer escape the extraction folder, repeated names get a suffix
-  instead of producing two entries, and a count the format cannot hold is refused. First unit tests for
-  the ZIP writer.
-- `npm run e2e` no longer needs a Git history to run; it checks the fixed behaviours directly.
-- `npm run check` and the version in `package-lock.json` agree with the manifest.
+- A contrast ratio that only rounded up to 4.5:1 passed. Grading now uses the exact ratio.
+- The scan trend merged one check firing on two addresses.
+- ZIP entry names could escape the folder or repeat. First ZIP writer tests.
+- `npm run e2e` needed a Git history; `npm run check` and the lockfile version disagreed.
 
 ### Changed
-- Documentation rewritten and shortened. The security notes are in `docs/SECURITY-MODEL.md`.
+- Documentation rewritten and shortened. Security notes moved to `docs/SECURITY-MODEL.md`.
 
 ## 4.1.1
 
 ### New
-- **Security tab**
-  - A banner at the top of every results view (Overview, Findings, Paths, Plan, Coverage, Export) with the
-    scanned site, scan level, checks skipped (and partial or failed), requests used and save state. It stays
-    in view while you switch tabs.
-  - **Scan trend**: a finished scan is compared with the last saved scan of the same site ("2 new findings
-    since the last scan. Net: 3 fewer findings than last time"), with what is new, resolved, more or less
-    severe. A first scan shows nothing and no error. If the earlier scan used another level, it says so.
-  - **Select findings**: a checkbox on every finding, "select all shown", and a toolbar that appears on
-    selection with **Acknowledge** (optional note), **Remove acknowledgement**, **Export selected** (.md and
-    .json) and **Copy**. A review-state filter (all / not acknowledged / acknowledged).
-  - Scans are saved to the Workspace automatically (Settings → Scan history), newest N per site; reports you
-    save yourself are never removed.
-- **Network**: save the current capture (redacted) and **compare two captures** (or one against the live
-  capture): added, removed and changed requests, with status, size, timing, header and body differences, noisy
-  headers ignored, Markdown/JSON output. **Copy cURL** on every request, plus Python (requests) and Node snippets.
-- **Perf**: a history chart per page (LCP, FCP, TTFB, INP, CLS) with good/poor limits, change since the
-  previous check, best/worst/median and a table of recent readings.
-- **Tokens**: a colour readability checker (WCAG 2.x ratio, AA/AAA for normal and large text, UI 3:1, APCA
-  for information, nearest passing colour, colour-vision simulation), a scan of every text colour pair on the
-  page with fixes, and a palette contrast matrix.
-- **Export → Page bundle**: pick any mix of rendered HTML, scripts, stylesheets, source maps, WebAssembly,
-  manifest, service worker scripts, network payloads and HAR, cookies, localStorage, sessionStorage,
-  IndexedDB overview, selected-element HTML/CSS, resolved rules, computed styles and box model, and saved
-  Workspace items. Download one ZIP or separate files. A manifest lists what could not be read and why.
-- **Prototype tab**: try front-end changes on the live page without editing it. A visual dashboard with
-  controls that fit the element's layout (flex, grid, text) and the site's theme variables, and a code editor
-  for CSS (and JavaScript, off until you allow it). Variants, show-original toggle, Reset, export as CSS,
-  console snippet or userscript. The override is held in the tab's memory and added without any element in
-  the page's DOM.
-- **Recreate**: an advanced token-aware build (shared colours and fonts as custom properties, identical rules
-  merged, optional rem) that is measured against the original.
-- **Owner**: **step-up re-verification** (the passphrase is asked again for sensitive actions after 5
-  minutes), a manual re-verify, **change passphrase** (re-seals everything), and a notice when the session
-  locks itself.
-- **Home**: status cards for site access, Owner session, the current site's security trend, the page's
-  performance and stored data, and shortcuts to the new tools.
-- **Settings**: Allow DevForge on all sites (on by default) with an allow list when off; network capture
-  size limits; scan history; temporary data and clean-up with a storage report; a self-test that shows what a
-  web page can see of DevForge.
+- Security: a results banner, a trend against the last saved scan, finding selection with
+  acknowledge, export and copy, and automatic saving of scans.
+- Network: save and compare captures; copy as cURL, Python or Node.
+- Perf: a history chart per page for LCP, FCP, TTFB, INP and CLS.
+- Tokens: a contrast checker, a page-wide colour pair scan and a palette matrix.
+- Export → Page bundle: any mix of page code, network data, storage and element details in one ZIP.
+- Prototype tab: try style changes on the live page without editing it, then export them.
+- Recreate: a token-aware build measured against the original.
+- Owner: passphrase re-check after 5 minutes for sensitive actions, and passphrase change.
+- Home status cards; Settings for site access, capture limits, scan history and a self-test.
 
 ### Changed
-- All-sites access is a required host permission, so DevForge works anywhere without a per-site prompt.
-  `debugger` is still not requested. `scripts/check.js` enforces that.
-- Network capture hides its state from pages: nothing is added as a property of the page's XHR, WebSocket or
-  navigator objects, wrapped functions keep their native look, and the marker carries no product name.
-  Limits (entries, body size, total memory) are configurable.
-- Per-site performance history and acknowledgements are stored under salted-hash keys, not site addresses.
+- All-sites access is a required host permission. `debugger` is still not requested.
+- Network capture hides its state from pages, and its limits can be set.
+- Per-site history is stored under salted hashes, not addresses.
 
 ### Fixed
-- The first acknowledgement in a session was not shown until the tab was reopened.
-- Applying a prototype while "Show original" was on did not show it.
-- A pending auto-apply could switch the prototype back on right after "Show original".
-- "Save capture" refused when the panel had not polled the page since the last request.
+- The first acknowledgement in a session did not show until the tab was reopened.
+- Prototype: applying while "Show original" was on, and a late auto-apply, misbehaved.
+- "Save capture" refused when the panel had not polled since the last request.
 
 ## 4.1.0
 
 ### New
-- **Security tab, rebuilt as a layered assessment** for sites you own, have permission to test, or
-  run locally. Three levels: Passive (page + headers, 3 requests), Standard (low-impact checks,
-  60 requests) and Advanced (longer path list, 150 requests, extra confirmation on public sites).
-  Findings carry severity, confidence and a status (Confirmed / Potential / Needs manual
-  verification / Informational), with evidence, impact, safe verification steps and fixes.
-  Checks: headers and CSP, HSTS, mixed content, cookies, forms, third-party code, exposed files
-  (`.git`, `.env`, backups, dumps, logs, directory listings, debug and admin tools), credential-like
-  values in scripts (masked), source maps, vulnerable library versions, polyfill.io, error output,
-  reflected parameters, open-redirect and IDOR indicators, CORS, `security.txt`, `robots.txt`.
-  Adds potential attack paths, a prioritised remediation plan, scan coverage (done / skipped /
-  failed / not testable), filters, search, sorting, grouping, related-finding links, Markdown and JSON
-  reports, Workspace save and reopen, and an editable disclosure message.
-- **Scoped request gate**: every scan request is same-origin, GET/HEAD, cookie-free, budgeted,
-  paced, cancellable, and logged in the report. Redirects are not followed.
-- **Optional `cookies` permission**, requested only from the Security tab, for exact HttpOnly,
-  Secure and SameSite checks. Values are never read.
-- **Home tab** with page-access status, quick actions, first-run guidance and recent items.
-- **Icons on every tab** and a compact tab bar below ~640 px (only the selected tab shows its name),
-  icons in the overflow menu, a refreshed brand mark, and new Home/Security styling.
-- **Network**: `header:name[=value]`, `is:insecure`, `is:sensitive` and `is:open-cors` filters, a
-  "security" tag on flagged rows, a Security shortcut, and captured requests feed the Security tab.
-- `package.json` with `npm run check`, `npm test`, `npm run verify` and `npm run e2e`; 67 unit tests
-  and a Chromium end-to-end suite (`e2e/`) with local training sites. No dependencies.
-
-- **Owner mode** (Owner tab): a local passphrase seals a scan's detailed technical diagnostics;
-  the ordinary report never contains them. Redacted export by default, lockout on repeated wrong
-  passphrases, reset that destroys data. It changes no scan limit or authorisation rule.
-- `docs/OWNER-MODE.md`.
+- Security tab as a layered assessment (Passive, Standard, Advanced) for sites you may test, with
+  evidence, impact, safe verification steps, fixes, attack paths, a plan, coverage and reports.
+- A request gate: same-origin, GET or HEAD, no cookies, a budget, pauses, a log, no redirects.
+- Optional `cookies` permission, asked for in the Security tab, for exact cookie flags. Values are never read.
+- Home tab, icons on every tab, and a compact tab bar on narrow panels.
+- Network security filters; captured requests feed the Security tab.
+- `package.json` scripts, 67 unit tests and a Chromium end-to-end suite.
+- Owner mode seals detailed scan diagnostics behind a local passphrase. `docs/OWNER-MODE.md`.
 
 ### Security fixes
-- **Capture secret could be read by hostile pages** that replace built-ins such as `String.prototype.charCodeAt`
-  (reproduced); the entry point now uses references bound at load. New browser test.
-- **Redirects are stopped at the network layer** when following is enabled: a `declarativeNetRequest` session rule
-  (new permission, block-only, scoped to this extension's own requests) blocks every hop to a private, loopback,
-  link-local or internal destination before the request is sent. Measured in Chromium with a control.
-- Private-host check now parses addresses (IPv4, IPv6 with embedded IPv4, NAT64, 6to4, special-use ranges, trailing dots);
-  well-known local admin ports are refused even on the page's own host.
-- Downloads and in-page file fetches revalidate (`no-cache`) instead of trusting any cached copy.
-- The old "target=_blank without noopener" finding is gone (browsers isolate it); `rel=opener` and named targets are reported.
-- **Workspace encryption (optional, Owner mode)** with verified in-place migration, reversible, tamper-evident listing fields.
-- **Owner mode:** authorised-site list, idle-lock choice, header lock indicator, revoke approvals, typed confirmation before a
-  reset that would orphan encrypted data.
-- Fixes in `agent.js`: quadratic `url(` and selector regexes, script-free
-  page save that still contained live markup, handler stripping bypass, forged events accepted by the picker and recorder,
-  unlimited `fetchInPage`, workflow limits, patch/stylesheet comment break-out, `@import` and unparseable-address crashes.
-- Accessibility: landmarks, accessible-name fix, contrast fixes; `npm run a11y` (axe-core) reports 0 violations.
-- ESLint (flat config, security rules on) and a read-only GitHub Actions workflow.
+- Hostile pages could read the capture secret by replacing built-ins. Fixed and tested.
+- Redirect hops to private or loopback addresses are blocked by a `declarativeNetRequest` session rule
+  (new permission, block-only, only for DevForge's own requests).
+- The private-host check parses every address form and refuses local admin ports.
+- Downloads revalidate instead of trusting the cache; `rel=opener` and named targets are reported.
+- Optional Workspace encryption and more Owner controls.
+- Agent fixes for slow regular expressions, a script-free save that kept live markup, forged events,
+  unlimited `fetchInPage` and several crashes.
+- Accessibility fixes, `npm run a11y` with 0 violations, ESLint and a read-only CI workflow.
 
 ### Security
-- The Network capture log is no longer readable from the page (`window.__dfNet` is gone): it is
-  closure-private behind a secret handshake with the new `netbridge.js`.
-- Page-derived downloads no longer follow redirects by default (Settings → Saving files). When the option is on, a new `declarativeNetRequest` session rule (new permission, block-only) stops any redirect hop to a private, loopback or link-local address before the request is sent; redirects are refused if the rule cannot be installed. Verified in Chromium with a measured control. Unrecognised: public names that resolve to private addresses (DNS rebinding).
-- The private-address guard failed open when the page address was unknown; it now fails closed.
-- Two detector regexes could stall on hostile pages (ReDoS); bounded and tested.
-- Messages to the panel and saved reports are validated before use.
-- `localhost.` (with a trailing dot) is now treated as a private address.
-- The agent no longer offers the unused "replace HTML" edit, and the Playground sandbox only runs code sent by its own panel.
-- Dark-theme primary buttons now meet text contrast (6.4:1, was 3.0:1); light-theme accent, OK and warning colours were darkened slightly.
+- The capture log is no longer readable from the page (`window.__dfNet` is gone).
+- Downloads do not follow redirects unless you allow it in Settings.
+- The private-address guard fails closed when the page address is unknown; `localhost.` counts as private.
+- Two slow detector regexes are bounded; messages and saved reports are checked before use.
+- Dark-theme primary buttons meet text contrast (6.4:1, was 3.0:1).
 
 ### Fixed
-- Network redaction matched sensitive words anywhere in a key, hiding harmless fields such as
-  `author`, `design` or `shipping`. Keys are now matched by word; `authToken`, `client_secret` and
-  `X-Api-Key` are still redacted.
-- Downloads of page-derived URLs could follow a redirect from a public address into a private or
-  loopback one. The final address is now checked again and the body is never read.
-- "Fetch blocked stylesheets" lacked the private-address guard used by Export and Site.
-- An XHR aborted while a latency rule was holding it was still sent (or threw) when the rule
-  expired.
-- Pasted Automate workflows could contain a `navigate` step with any URL scheme. Only http and
-  https are accepted now (the extension's CSP already stopped `javascript:` from running, so this is
-  hardening).
-- The old header check reported every protection as missing on servers that reject HEAD (405). The
-  Security tab retries with GET; the old Audit security button now opens the Security tab, and the
-  unused `fetchHeaders` agent call was removed.
-- The manifest description now mentions security checks.
+- Network redaction hid harmless keys such as `author`; keys are matched by word now.
+- Page-derived downloads could follow a redirect into a private address.
+- "Fetch blocked stylesheets" lacked the private-address guard.
+- An XHR aborted during a latency rule was still sent.
+- Automate `navigate` steps accept only http and https.
+- The header check failed on servers that reject HEAD; it retries with GET.
 
 ## 4.0.0
 
 ### New
-- **Network interception rules**: block, mock a response, add latency, set request headers or
-  redirect, for fetch / XHR / sendBeacon made by page scripts. Rules persist across sessions.
-- **Network tab rebuilt**: live updates, DevTools-style filter (`status:4xx`, `method:post`,
-  `domain:`, `larger-than:`, `is:mocked`, `-exclude`), sortable columns, waterfall, timing phases
-  (DNS / TCP / TLS / TTFB / download), Server-Timing, GraphQL operation detection, edit & replay,
-  copy as cURL / fetch / PowerShell, HAR 1.2 export, and optional capture from page start.
-  WebSocket, EventSource and sendBeacon are captured too.
-- **Perf tab**: Core Web Vitals (LCP, CLS, INP, FCP, TTFB) with the responsible elements, slowest
-  interactions broken into input delay / processing / presentation, navigation timing, Long
-  Animation Frame script attribution and a frame-rate profiler.
-- **Mutations tab**: DOM change timeline with old → new values, hot elements, change rate,
-  no-op write detection, on-page change flashing and JSON export.
-- **Storage tab**: view, edit, add and delete localStorage, sessionStorage and script-visible
-  cookies; IndexedDB, Cache Storage, service workers and quota usage.
-- **Tokens tab**: extracts colors, type scale, spacing, radii and shadows from computed styles and
-  exports CSS variables, SCSS, W3C design-token JSON or a Tailwind theme.
-- **Inspect**: framework component inspector (React, Vue 2/3, Svelte, Angular dev mode) showing
-  component names and props; quick edits (text, attribute, hide, delete; all undoable); layout X-ray.
-- Right-click **Inspect with DevForge**, a "system" theme, a tab overflow menu for narrow panels.
+- Network interception rules: block, mock, delay, set headers or redirect page requests.
+- Network tab rebuilt: live list, filters, waterfall, timing phases, GraphQL names, edit and replay,
+  copy as cURL, fetch or PowerShell, HAR export, capture from page start, WebSocket and EventSource.
+- Perf tab: Core Web Vitals with the elements behind them, interaction breakdown and a frame profiler.
+- Mutations tab: a timeline of DOM changes with export.
+- Storage tab: local and session storage, script-visible cookies, IndexedDB, caches and quota.
+- Tokens tab: colours, type, spacing, radii and shadows as CSS, SCSS, design tokens or Tailwind.
+- Inspect: framework components and props, quick edits with undo, layout X-ray.
+- Right-click Inspect with DevForge, a system theme and an overflow menu.
 
 ### Fixed
-- Ctrl+Shift+U could fail to open the panel (user gesture lost) and the pick command could be lost.
-- The selection outline disappeared right after picking, and did not follow scrolling.
-- Selecting any custom element (web component) crashed the inspector.
-- Failing buttons produced unhandled promise rejections instead of a message.
-- Redo after deleting an element always failed; undoing a style edit left `!important` behind.
-- `:hover`/`:focus` emulation could produce invalid `!important !important` CSS.
-- Recreating a very large element could freeze the page (the node cap was never enforced).
-- A reused XHR object wrote later responses into earlier capture records.
-- Full-page screenshots hit Chrome's capture rate limit; sticky headers repeated in every slice;
-  element screenshots failed inside shadow DOM.
-- Data exports could put values under the wrong column; the network redaction toggle did not
-  refresh the view; Settings only listed 12 shortcuts and trapped the Tab key.
-- Each page call needed three script injections; it now needs one. Agents left over from an older
-  extension version are detected and replaced.
-- `minimum_chrome_version` raised to 116, which `sidePanel.open()` requires.
+- Ctrl+Shift+U could fail to open the panel; the pick command could be lost.
+- The selection outline vanished after picking and did not follow scrolling.
+- Custom elements crashed the inspector; failing buttons left unhandled errors.
+- Redo after delete failed; undo left `!important` behind; `:hover` emulation wrote invalid CSS.
+- Recreating a huge element could freeze the page; a reused XHR mixed up capture records.
+- Full-page screenshots hit Chrome's rate limit and repeated sticky headers.
+- Data exports could shift values between columns; Settings listed only 12 shortcuts and trapped Tab.
+- Each page call needed three injections; now one. Old agents are replaced.
+- `minimum_chrome_version` is 116, which `sidePanel.open()` needs.

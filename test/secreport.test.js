@@ -153,7 +153,7 @@ test('last-line redaction removes credential-shaped values anywhere in the repor
   assert.equal(R.scrub('masked AKIA…(20 chars)'), 'masked AKIA…(20 chars)');
 });
 
-test('markdown report is complete and honest about what ran', () => {
+test('the Markdown report is complete and says what ran', () => {
   const r = build({
     facts: facts({ sinks: ['innerHTML'], cookies: [{ name: 'sessionid', secure: true }] }),
     requestLog: [{ method: 'GET', path: '/.well-known/security.txt', status: 404, purpose: 'security.txt' }],
@@ -233,7 +233,7 @@ test('a saved report round-trips through validateReport unchanged in substance',
   assert.equal(v.requestsMade, 1);
 });
 
-test('regression: a tampered saved report cannot smuggle links, scripts, severities or fake limits', () => {
+test('a tampered saved report cannot smuggle links, scripts, severities or fake limits', () => {
   const r = JSON.parse(JSON.stringify(build({ facts: facts({ sinks: ['innerHTML'] }) })));
   r.findings[0].refs = ['javascript:alert(1)', 'data:text/html,<script>1</script>', 'http://plain.example/', 'https://ok.example/doc'];
   r.findings[0].severity = 'catastrophic';

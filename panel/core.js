@@ -18,6 +18,7 @@ const DF = {
       density: 'comfortable', // 'comfortable' | 'compact'
       shortcuts: {},
       lastTab: 'home',
+      startTab: 'home', // 'home' | 'last': which tab the panel opens on
       seenWelcome: false,
       followRedirects: false,
       // Site access: on by default. When switched off, DevForge only works on origins in
@@ -50,9 +51,13 @@ const AGENT_FILES = [
   'agent/late.js',
   'agent/security.js',
   'agent/prototype.js',
+  'lib/buildtree.js',
+  'agent/builder.js',
+  'agent/cssuse.js',
+  'agent/pagesnap.js',
 ];
 // Bump whenever the agent API changes so pages holding an older copy get a fresh one.
-const AGENT_VERSION = 16;
+const AGENT_VERSION = 34;
 
 // Records what lib/stored.js left out of the saved data and tells the user once per new note.
 function noteIgnored(list) {
@@ -173,10 +178,12 @@ async function activeTab() {
   if (DF.state.tabId !== t.id) agentReady.delete(DF.state.tabId);
   DF.state.tabId = t.id;
   DF.state.url = t.url || '';
-  const label = t.title || t.url || 'tab ' + t.id;
+  // Chrome hides the title and address of a tab DevForge has no access to (browser pages, or sites
+  // not allowed yet), so there is nothing better to show than that.
+  const label = t.title || t.url || 'Current tab (no access)';
   const target = $('#target');
   target.textContent = label.slice(0, 80);
-  target.title = (t.url || '') + '\nThe tab DevForge is working on';
+  target.title = t.url ? t.url + '\nThe tab DevForge is working on' : 'Chrome does not share this tab with DevForge. Open a regular web page, or click the DevForge icon while this tab is in front.';
   return t;
 }
 const NO_ACCESS_MSG =
@@ -383,8 +390,9 @@ const fetchBytes = (url, maxBytes = 25 * 1024 * 1024, timeoutMs = 20000) =>
 function registerTab(id, label, render, opts = {}) {
   DF.tabs.push({ id, label, render, ...opts });
 }
-function registerCommand(id, title, run, hint = '') {
-  DF.commands.push({ id, title, run, hint });
+// hint is a browser-level key shown next to the command; keywords only help the palette find it.
+function registerCommand(id, title, run, hint = '', keywords = '') {
+  DF.commands.push({ id, title, run, hint, keywords });
 }
 // Tabs can register a cleanup (stop polling, drop listeners) that runs when the user leaves them.
 let viewCleanup = [];
@@ -401,6 +409,9 @@ function show(id) {
       /* a failed cleanup must not block switching tabs */
     }
   }
+  // A notice (such as "page navigated") is about the moment it was shown, so moving to another tab
+  // clears it. Redrawing the same tab keeps it, and errors stay until dismissed.
+  if (DF.state.tab !== id && $('#status').className === 'note') status('');
   DF.state.tab = id;
   if (DF.state.settings.lastTab !== id) {
     DF.state.settings.lastTab = id;
@@ -464,7 +475,7 @@ function kv(obj) {
             ? v
             : typeof v === 'object'
               ? v.provenance
-                ? [String(v.value), ' ', tagEl(v.provenance)]
+                ? [v.value == null ? '–' : String(v.value), ' ', tagEl(v.provenance)]
                 : JSON.stringify(v)
               : String(v)
       )
@@ -472,6 +483,14 @@ function kv(obj) {
   }
   return g;
 }
+// "3 files", "1 file"; pass the plural when it is not the word plus s.
+function plural(n, one, many) {
+  return n + ' ' + (n === 1 ? one : many || one + 's');
+}
+// Table cells may break anywhere so long URLs fit a narrow panel. Text made of short words (none longer
+// than 24 characters, and no long paths) is kept whole instead, so a squeezed column does not split
+// "description".
+const shortWords = (c) => (typeof c === 'string' || typeof c === 'number') && String(c).split(/\s+/).every((w) => w.length <= 24 && !(w.includes('/') && w.length > 12));
 function table(cols, rows, opts = {}) {
   return h(
     'table',
@@ -492,7 +511,7 @@ function table(cols, rows, opts = {}) {
         h(
           'tr',
           opts.rowProps ? opts.rowProps(r) : null,
-          r.map((c) => h('td', null, c))
+          r.map((c) => h('td', shortWords(c) ? { class: 'words' } : null, c))
         )
       )
     )

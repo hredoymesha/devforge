@@ -40,7 +40,7 @@ test('signature probes fire on real content', () => {
   assert.match(P.runProbe(probe('wp-login'), res('<input id="user_login">')), /WordPress/);
 });
 
-test('regression: a single-page app that answers every path with its HTML shell triggers nothing', () => {
+test('a single-page app that answers every path with its HTML shell triggers nothing', () => {
   const shell = res(SPA, { type: 'text/html' });
   for (const p of P.PROBES) assert.equal(P.runProbe(p, shell, { baseline: P.baselineOf(shell) }), null, p.id);
 });
@@ -121,6 +121,36 @@ test('libraries: versions from file names are matched against offline advisories
   assert.ok(!JSON.stringify(libs).includes('x=1'));
 });
 
+test('outdated libraries: jQuery UI, Handlebars, Underscore, Vue 2, Axios and older jQuery', () => {
+  const libs = P.detectLibraries([
+    'https://code.jquery.com/ui/1.12.1/jquery-ui.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/jqueryui/1.13.1/jquery-ui.min.js',
+    'https://cdn.example/jquery-ui@1.13.2/dist/jquery-ui.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/handlebars.js/4.7.6/handlebars.min.js',
+    'https://cdn.example/handlebars@4.7.7/dist/handlebars.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/underscore.js/1.9.1/underscore-min.js',
+    'https://cdn.example/underscore@1.12.1/underscore-min.js',
+    'https://cdn.example/underscore@1.3.1/underscore-min.js',
+    'https://cdn.example/vue@2.7.16/dist/vue.min.js',
+    'https://cdn.example/vue@3.4.0/dist/vue.global.js',
+    'https://cdn.example/vue-router@3.5.1/dist/vue-router.js',
+    'https://cdn.example/axios@1.5.1/dist/axios.min.js',
+    'https://cdn.example/axios@1.6.0/dist/axios.min.js',
+    'https://code.jquery.com/jquery-1.8.3.min.js',
+  ]);
+  const by = (name, v) => libs.find((l) => l.name === name && l.version === v);
+  assert.deepEqual(libs.map((l) => l.name + ' ' + l.version).sort(), [
+    'Axios 1.5.1', 'Handlebars 4.7.6', 'Underscore 1.9.1', 'Vue 2.7.16', 'jQuery 1.8.3', 'jQuery UI 1.12.1', 'jQuery UI 1.13.1',
+  ]);
+  assert.equal(by('jQuery UI', '1.12.1').advisories.length, 2);
+  assert.ok(/CVE-2022-31160/.test(by('jQuery UI', '1.13.1').advisories.join()));
+  assert.ok(!/CVE-2021-41184/.test(by('jQuery UI', '1.13.1').advisories.join()));
+  assert.ok(/CVE-2012-6708/.test(by('jQuery', '1.8.3').advisories.join()));
+  assert.ok(/CVE-2015-9251/.test(by('jQuery', '1.8.3').advisories.join()));
+  assert.equal(by('Vue', '2.7.16').severity, 'low');
+  assert.ok(/CVE-2023-45857/.test(by('Axios', '1.5.1').advisories.join()));
+});
+
 test('risky hosts: polyfill.io only', () => {
   const hits = P.riskyHosts(['https://cdn.polyfill.io/v3/polyfill.min.js', 'https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js', 'not a url']);
   assert.deepEqual(hits.map((h) => h.host), ['cdn.polyfill.io']);
@@ -147,7 +177,7 @@ test('source map reference and directory listing helpers', () => {
   assert.equal(P.directoryListing('<title>Home</title>'), false);
 });
 
-test('regression: hostile repetitive scripts cannot make secret scanning slow (was quadratic)', () => {
+test('hostile repetitive scripts cannot make secret scanning slow (was quadratic)', () => {
   const MB = 1536 * 1024; // the per-script cap used by the scanner
   // Compare how the time grows instead of using a fixed limit: doubling the input should about
   // double the time when the scan is linear (a quadratic scan roughly quadruples it). A fixed
@@ -177,7 +207,7 @@ test('regression: hostile repetitive scripts cannot make secret scanning slow (w
   }
 });
 
-test('regression: error-output detectors are linear on hostile text (the Node stack pattern was quadratic)', () => {
+test('error-output detectors are linear on hostile text (the Node stack pattern was quadratic)', () => {
   const text = '\n   at a.b (/'.repeat(Math.ceil((200 * 1024) / 12));
   const t0 = process.hrtime.bigint();
   P.findErrorLeaks(text);
