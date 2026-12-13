@@ -86,6 +86,9 @@ Not released yet. Work in progress on the `next` branch.
 - `test/fonts.test.js` fails when a font family is set anywhere but the two tokens in `sidepanel.css`.
 
 ### Fixed
+- On a page with smooth scrolling (`scroll-behavior: smooth`), the preview picture in an Export ZIP could
+  come out blank right after picking, because the page was still gliding. Screenshot's "Selected element"
+  and "Full page" had the same problem. They now jump straight to the place and wait until the page stops.
 - Automate's "Export" and "Export JSON" saved the workflow and the extracted values without the secrets
   check that every other download goes through. They now go through it.
 - The secrets check said "1 value that look like secrets". It now says "1 value that looks like a secret".
@@ -150,7 +153,7 @@ Not released yet. Work in progress on the `next` branch.
 ### Changed
 - Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node
   7.2.0 (Node 24 actions), pinned by SHA.
-- The page agent is version 34.
+- The page agent is version 35.
 - Docs and messages reworded in plain language (Owner mode, security model, exports, live check).
 - Settings: the capability table is split into "Works fully", "Works with limits", "Only in some cases" and
   "Not possible in an extension", and each result label is explained on its own line.

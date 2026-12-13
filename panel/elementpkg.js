@@ -19,7 +19,7 @@ function elpkgPretty(kind, text) {
 // browser refuses (no access, part outside the viewport) so the export can go on without it.
 async function elpkgPreview(handle) {
   try {
-    const box = await call('rectOf', handle);
+    const box = await settledRect(handle);
     await call('clearHighlight');
     await sleep(250);
     const img = await loadImg(await capture());

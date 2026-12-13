@@ -426,6 +426,17 @@ customElements.define('fancy-card', FancyCard);
 .unrelated-sheet-rule{color:red}`,
         'text/css'
       );
+    // Smooth scrolling on the page and on a scrolling box inside it, with a heading far down in each.
+    if (p === '/demo/smooth')
+      return html(
+        res,
+        '<!doctype html><html><head><title>Smooth</title><style>html{scroll-behavior:smooth}body{margin:0;font:16px sans-serif;background:#fff7f0}' +
+          'h2{margin:0 0 0 250px;width:224px;font-size:30px;color:#000}#box{height:300px;overflow:auto;scroll-behavior:smooth}</style></head><body>' +
+          '<h2 id="top">Top Offers</h2><div style="height:4600px"></div><h2 id="far">Weekly Offers</h2><div style="height:600px"></div>' +
+          '<div id="box"><div style="height:2000px"></div><h2 id="inner">Inner Offers</h2><div style="height:600px"></div></div><div style="height:2000px"></div>' +
+          // The page itself keeps scrolling for about a second, as some sites do on their own.
+          '<script>window.glide=function(){var n=0,t=setInterval(function(){scrollBy({top:n%2?300:-300,behavior:"smooth"});if(++n>9)clearInterval(t)},100)}</script></body></html>'
+      );
     // A page with fake credentials in an inline script and in a script file, for the Secrets check.
     if (p === '/demo/leaky')
       return html(

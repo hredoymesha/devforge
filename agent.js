@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 34; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 35; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -3955,10 +3955,36 @@
   }
 
   // Screenshot support
+  // Where the element is now, without scrolling.
+  function rectNow(h) {
+    const r = dom.getBoundingClientRect(target(h));
+    return { x: r.x, y: r.y, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight, dpr: devicePixelRatio, sy: scrollY };
+  }
+  // 'instant' skips the page's smooth scrolling where Chrome supports it; the panel still waits until the
+  // page stands still, because older Chrome (116) ignores it in scrollIntoView and a page can keep scrolling.
+  function scrollToY(y) {
+    scrollTo({ top: y, behavior: 'instant' });
+    return scrollY;
+  }
   // Scrolls the element into view and reports where it ended up, for cropping a visible capture.
   function rectOf(h) {
     const el = target(h);
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    // Chrome 116 ignores 'instant' in scrollIntoView and glides there when the page asks for smooth
+    // scrolling. scrollBy keeps it, so move each scrolling box and then the page by what is left.
+    // A fixed element does not move with the page, so the page is left where it is.
+    const scrollBy = Element.prototype.scrollBy;
+    let fixed = getComputedStyle(el).position === 'fixed';
+    for (let p = parentOf(el); p && p !== document.body && p !== document.documentElement; p = parentOf(p)) {
+      const cs = getComputedStyle(p);
+      if (cs.position === 'fixed') fixed = true;
+      if (!/auto|scroll|overlay/.test(cs.overflowX + ' ' + cs.overflowY)) continue;
+      const r = dom.getBoundingClientRect(el);
+      const pr = dom.getBoundingClientRect(p);
+      scrollBy.call(p, { top: r.top + r.height / 2 - (pr.top + pr.height / 2), left: r.left + r.width / 2 - (pr.left + pr.width / 2), behavior: 'instant' });
+    }
+    const r0 = dom.getBoundingClientRect(el);
+    if (!fixed) window.scrollBy({ top: r0.top + r0.height / 2 - innerHeight / 2, left: r0.left + r0.width / 2 - innerWidth / 2, behavior: 'instant' });
     const r = dom.getBoundingClientRect(el);
     return {
       x: r.x,
@@ -4083,6 +4109,8 @@
       for (const [k, fn] of Object.entries(api)) if (!(k in this)) this[k] = fn;
     },
     rectOf,
+    rectNow,
+    scrollToY,
     fixedToggle,
     probeDispatch,
     takeContextTarget,

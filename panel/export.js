@@ -424,6 +424,29 @@ async function compareExports(inA, inB, out) {
     status(e.message, 'err');
   }
 }
+// Scrolls the element into view and waits until it stays put. A scroll started earlier (picking the
+// element, on a page with smooth scrolling) can still be moving and would carry the page away again.
+async function settledRect(handle) {
+  let box = await call('rectOf', handle);
+  for (let i = 0; i < 10; i++) {
+    await sleep(120);
+    const now = await call('rectNow', handle);
+    if (Math.abs(now.x - box.x) < 1 && Math.abs(now.y - box.y) < 1) return now;
+    box = await call('rectOf', handle);
+  }
+  return box;
+}
+// The same for a page position, for the slices of a full-page picture.
+async function settledScroll(y) {
+  let at = await call('scrollToY', y);
+  for (let i = 0; i < 10; i++) {
+    await sleep(120);
+    const now = await exec(() => scrollY);
+    if (Math.abs(now - at) < 1) return now;
+    at = await call('scrollToY', y);
+  }
+  return at;
+}
 // Chrome allows two captureVisibleTab calls per second per extension; space them out.
 let lastCapture = 0;
 async function capture() {
@@ -463,7 +486,7 @@ async function shot(mode) {
     } else if (mode === 'element') {
       if (!DF.state.h) throw new Error('Select an element first.');
       // By handle, so elements inside shadow roots (unreachable by querySelector) work too.
-      const box = await call('rectOf', DF.state.h);
+      const box = await settledRect(DF.state.h);
       await call('clearHighlight');
       await sleep(250);
       const img = await loadImg(await capture());
@@ -499,7 +522,7 @@ async function shot(mode) {
       try {
         for (let i = 0; i < n; i++) {
           const y = Math.min(i * m.vh, Math.max(0, m.sh - m.vh));
-          await exec((yy) => window.scrollTo(0, yy), [y]);
+          await settledScroll(y);
           // Fixed/sticky headers would repeat on every slice: keep them on the first one only.
           if (i === 1) await call('fixedToggle', true);
           status(`Capturing ${i + 1} / ${n}…`);
@@ -509,7 +532,7 @@ async function shot(mode) {
         }
       } finally {
         await call('fixedToggle', false).catch(() => {});
-        await exec((yy) => window.scrollTo(0, yy), [m.sy]).catch(() => {});
+        await call('scrollToY', m.sy).catch(() => {});
         status('');
       }
       const s = parts[0].img.width / m.vw;

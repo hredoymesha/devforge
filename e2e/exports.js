@@ -543,6 +543,89 @@ async function main() {
     await target.close();
     await panel.close();
 
+    /* ---------- preview on a page with smooth scrolling ---------- */
+    // The part is scrolled into view before the picture. With "scroll-behavior: smooth" the scroll used
+    // to be still moving when the picture was taken, so the preview was empty or missing.
+    console.log('\nExport: preview on a page with smooth scrolling');
+    const sm = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/smooth`);
+    const darkIn = (png) =>
+      sm.panel.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = 'data:image/png;base64,' + b64;
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const x = c.getContext('2d');
+        x.drawImage(img, 0, 0);
+        const px = x.getImageData(0, 0, img.width, img.height).data;
+        let dark = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] < 200) dark++;
+        return dark / (img.width * img.height);
+      }, png.toString('base64'));
+    for (const id of ['far', 'inner']) {
+      // Back to the top at once (behavior 'instant' works in scrollTo on every version tested).
+      await sm.target.evaluate(() => { scrollTo({ top: 0, behavior: 'instant' }); document.querySelector('#box').scrollTo({ top: 0, behavior: 'instant' }); });
+      await selectPart(sm.panel, '#' + id);
+      await sm.panel.evaluate(() => show('export'));
+      await sm.panel.waitForSelector('#el-zip:not([disabled])');
+      await sm.target.bringToFront();
+      // Picking scrolls the page smoothly. Start that scroll again from the top and download at once,
+      // while it is still moving.
+      await sm.target.evaluate(() => { scrollTo({ top: 0, behavior: 'instant' }); document.querySelector('#box').scrollTo({ top: 0, behavior: 'instant' }); });
+      await sm.panel.evaluate(async (sel) => { const d = await call('selectBySelector', sel); DF.state.h = d.h; DF.state.info = d; }, '#' + id);
+      const smZip = await saveDownload(sm.panel, () => sm.panel.click('#el-zip'), scratch, 'smooth-' + id + '.zip');
+      const pv = zipList(smZip).find((n) => /\/preview\.png$/.test(n));
+      const share = pv ? await darkIn(execFileSync('unzip', ['-p', smZip, pv], { maxBuffer: 1 << 26 })) : 0;
+      check(`the preview shows the heading on a smooth-scrolling ${id === 'far' ? 'page' : 'box'}`, share > 0.05, pv ? 'dark share ' + share.toFixed(3) : 'no preview.png');
+    }
+    // The page scrolls by itself while the picture is taken: the panel waits until it stands still.
+    await selectPart(sm.panel, '#far');
+    await sm.target.bringToFront();
+    await sm.target.evaluate(() => window.glide());
+    const glidePng = await sm.panel.evaluate(async () => {
+      const png = await elpkgPreview(DF.state.h);
+      return png ? btoa(String.fromCharCode(...png)) : '';
+    });
+    const glideShare = glidePng ? await darkIn(Buffer.from(glidePng, 'base64')) : 0;
+    check('the preview waits for a page that is still scrolling by itself', glideShare > 0.05, 'dark share ' + glideShare.toFixed(3));
+    // The Screenshot buttons wait the same way: the selected element, and the full page in slices.
+    const shotShare = (mode, crop) =>
+      sm.panel.evaluate(async ([m, c]) => {
+        await sleep(150);
+        await shot(m);
+        const img = document.querySelector('#shot-out img');
+        if (!img) return -1;
+        await img.decode();
+        const cv = document.createElement('canvas');
+        const r = c || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
+        cv.width = r.w;
+        cv.height = r.h;
+        const x = cv.getContext('2d');
+        x.drawImage(img, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+        const px = x.getImageData(0, 0, r.w, r.h).data;
+        let dark = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] < 200) dark++;
+        return dark / (r.w * r.h);
+      }, [mode, crop]);
+    await sm.target.evaluate(() => window.glide());
+    const elShot = await shotShare('element');
+    check('Screenshot, Selected element: waits for a page that is still scrolling', elShot > 0.05, 'dark share ' + elShot.toFixed(3));
+    // Full page from far down: the first slice is at the top, and a smooth scroll there takes a while.
+    // A slice taken before the page arrives shows the wrong part (here: no "Top Offers").
+    await sm.target.evaluate(() => scrollTo({ top: 4000, behavior: 'instant' }));
+    await sm.panel.evaluate(() => sleep(700));
+    const tops = await sm.target.evaluate(() => ['#top', '#far'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top + scrollY)));
+    const topShot = await shotShare('full', { x: 250, y: tops[0], w: 224, h: 34 });
+    check('Screenshot, Full page: the first slice waits until the page has scrolled to the top', topShot > 0.05, 'dark share in the top heading ' + topShot.toFixed(3));
+    await sm.panel.evaluate(() => sleep(700));
+    await sm.target.evaluate(() => window.glide());
+    const fullShot = await shotShare('full', { x: 250, y: tops[1], w: 224, h: 34 });
+    check('Screenshot, Full page: the slices line up while the page scrolls by itself', fullShot > 0.05, 'dark share in the heading area ' + fullShot.toFixed(3));
+    const leftover = await sm.target.evaluate(() => [document.documentElement.getAttribute('style'), document.body.getAttribute('style'), document.querySelector('#box').getAttribute('style'), getComputedStyle(document.documentElement).scrollBehavior]);
+    check('the page keeps its own smooth scrolling and gets no style attribute from DevForge', leftover[0] === null && leftover[1] === null && leftover[2] === null && leftover[3] === 'smooth', JSON.stringify(leftover));
+    await sm.panel.close();
+
     /* ---------- secrets check before an export ---------- */
     console.log('\nExport: secrets check');
     const leaky = `http://127.0.0.1:${fx.demo.port}/demo/leaky`;
