@@ -3,6 +3,7 @@
 // whole page is selected the same entry point produces a page export instead.
 
 const ELPKG_MAX_SCRIPT = 6 * 1024 * 1024;
+const ELPKG_MAX_ASSETS = 80;
 
 // Readable indentation for HTML, CSS and JavaScript. Falls back to the original text if the
 // formatter cannot handle it, so formatting never loses code.
@@ -133,7 +134,13 @@ async function elpkgFetchAssets(list, files) {
   const FETCH = new Set(['image', 'background-image', 'media', 'font']);
   for (const x of list)
     if (x.url && !FETCH.has(x.type) && x.type !== 'svg-inline') report.push({ url: x.url, status: 'listed, not downloaded (' + x.type + (x.via ? ': ' + x.via : '') + ')' });
-  const targets = list.filter((x) => x.url && FETCH.has(x.type) && /^(https?:|data:)/.test(x.url)).slice(0, 80);
+  // At most 80 files. Fonts and the picture each image shows now come first; the other sizes an image
+  // offers (srcset) only fill what is left, so a part with many responsive images still gets its fonts.
+  const all = list.filter((x) => x.url && FETCH.has(x.type) && /^(https?:|data:)/.test(x.url));
+  const later = (x) => (/srcset/.test(x.via || '') ? 1 : 0);
+  const ranked = all.map((x, i) => [x, i]).sort((p, q) => later(p[0]) - later(q[0]) || p[1] - q[1]).map((p) => p[0]);
+  const targets = ranked.slice(0, ELPKG_MAX_ASSETS);
+  for (const x of ranked.slice(ELPKG_MAX_ASSETS)) report.push({ url: x.url, status: 'not downloaded: the limit of ' + ELPKG_MAX_ASSETS + ' files per export was reached' });
   const perm = await ensureOrigins(targets.filter((a) => /^https?:/.test(a.url)).map((a) => a.url));
   let n = 0;
   for (const a of targets) {
@@ -295,7 +302,7 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
       title.replace(/</g, '&lt;') + '</title>\n<link rel="stylesheet" href="../css/styles.css">\n</head>\n<body style="margin:0">\n' + pretty('html', safeHtml) + '\n</body>\n</html>\n',
     'Opens in a browser with the styles applied (including open shadow roots). Event handlers and scripts are removed, so it is for looking at.'
   );
-  (facts.svgs || []).forEach((s, i) => add('html/svg/' + String(i + 1).padStart(2, '0') + '.svg', s + '\n'));
+  (facts.svgs || []).forEach((s, i) => add('html/svg/' + String(i + 1).padStart(2, '0') + '.svg', s.markup + '\n'));
   if ((facts.svgs || []).length) notes.push({ path: 'html/svg/', note: 'Each inline SVG as its own file.' });
 
   // CSS

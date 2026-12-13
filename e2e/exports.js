@@ -432,7 +432,11 @@ async function main() {
     check('inline scripts: the function the handler calls and the click listener on the part', /function buy/.test(inlineJs) && /promo-title/.test(inlineJs));
     const ext = zipRead(zip, root0 + 'js/external-fragments.js');
     check('script files: only code that refers to the part is included', /highlightBuy|#promo/.test(ext) && !/formatPrice/.test(ext) && !/unrelatedHelper/.test(ext), ext.slice(0, 500));
-    check('inline SVG is saved as its own file', has(/html\/svg\/01\.svg$/));
+    const svg1 = has(/html\/svg\/01\.svg$/) ? zipRead(zip, root0 + 'html/svg/01.svg') : '';
+    check('inline SVG is saved as its own file, with its markup', /^<svg[^>]*aria-label="Arrow"[^>]*>\s*<path d="M3 12h18"/.test(svg1) && /<\/svg>\s*$/.test(svg1), svg1.slice(0, 120));
+    const textFiles = names.filter((n) => /\.(md|html|css|js|json|txt|svg)$/.test(n));
+    const objText = textFiles.filter((n) => zipRead(zip, n).includes('[object Object]'));
+    check('no text file in the ZIP holds "[object Object]"', textFiles.length > 5 && !objText.length, objText.join(', '));
     check('JSON-LD of the page is not mixed into a part that does not contain it', !has(/data\/json-ld\.json$/));
     check('images are downloaded', has(/assets\/\d+-bean\.png$/), names.join(', '));
     const readme = zipRead(zip, root0 + 'README.md');
@@ -625,6 +629,26 @@ async function main() {
     const leftover = await sm.target.evaluate(() => [document.documentElement.getAttribute('style'), document.body.getAttribute('style'), document.querySelector('#box').getAttribute('style'), getComputedStyle(document.documentElement).scrollBehavior]);
     check('the page keeps its own smooth scrolling and gets no style attribute from DevForge', leftover[0] === null && leftover[1] === null && leftover[2] === null && leftover[3] === 'smooth', JSON.stringify(leftover));
     await sm.panel.close();
+
+    /* ---------- more files than an export downloads ---------- */
+    console.log('\nExport: a part with more files than the download limit');
+    const sz = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/sizes`);
+    await selectPart(sz.panel, '#many');
+    await sz.panel.evaluate(() => show('export'));
+    await sz.panel.waitForSelector('#el-zip:not([disabled])');
+    await sz.target.bringToFront();
+    const szZip = await saveDownload(sz.panel, () => sz.panel.click('#el-zip'), scratch, 'sizes.zip');
+    const szNames = zipList(szZip);
+    const szRoot = szNames.find((n) => /README\.md$/.test(n)).replace(/README\.md$/, '');
+    const szAssets = JSON.parse(zipRead(szZip, szRoot + 'data/assets.json')).downloads;
+    const limited = szAssets.filter((d) => /limit of 80 files/.test(d.status));
+    check('the web font is saved even when the picture offers more sizes than the limit', szNames.some((n) => /assets\/\d+-brand\.woff2$/.test(n)), szNames.filter((n) => /assets\//.test(n)).slice(0, 5).join(', '));
+    const shownSrc = await sz.target.evaluate(() => document.querySelector('#many img').currentSrc.split('/').pop());
+    check('the picture the page shows is saved first', szNames.some((n) => n.endsWith('/assets/01-' + shownSrc)), shownSrc + ' / ' + szNames.filter((n) => /assets\/0[12]-/.test(n)).join(', '));
+    check('80 files are saved and every one left out is listed with the reason', szNames.filter((n) => /\/assets\//.test(n)).length === 80 && limited.length === szAssets.length - 80 && limited.length > 0, szNames.filter((n) => /\/assets\//.test(n)).length + ' saved, ' + limited.length + ' listed as over the limit, ' + szAssets.length + ' in all');
+    check('the README shows the files left out', /not downloaded: the limit of 80 files per export was reached/.test(zipRead(szZip, szRoot + 'README.md')));
+    await sz.panel.close();
+    await sz.target.close();
 
     /* ---------- secrets check before an export ---------- */
     console.log('\nExport: secrets check');

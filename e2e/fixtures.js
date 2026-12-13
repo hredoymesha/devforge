@@ -389,6 +389,16 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
     if (p === '/demo/brand.woff2') return bin(FONT_BYTES, 'font/woff2');
     if (p === '/demo/bean.png' || p === '/demo/hero.png' || p === '/demo/favicon.png') return bin(PNG_BYTES, 'image/png');
     if (/^\/demo\/img\/[\w-]+\.png$/.test(p)) return bin(PNG_BYTES, 'image/png');
+    // A part whose one picture offers 90 sizes (srcset), on a page with a web font: more files than an
+    // export downloads.
+    if (p === '/demo/sizes')
+      return html(
+        res,
+        '<!doctype html><html><head><title>Sizes</title><link rel="stylesheet" href="/demo/site.css"></head><body><section id="many"><h2>Many sizes</h2>' +
+          '<img src="/demo/img/s0.png" alt="Bean" width="48" height="48" srcset="' +
+          Array.from({ length: 90 }, (_, i) => '/demo/img/s' + (i + 1) + '.png ' + (i + 1) * 20 + 'w').join(', ') +
+          '"></section></body></html>'
+      );
     if (p === '/demo/rich')
       return html(
         res,

@@ -89,6 +89,12 @@ Not released yet. Work in progress on the `next` branch.
 - On a page with smooth scrolling (`scroll-behavior: smooth`), the preview picture in an Export ZIP could
   come out blank right after picking, because the page was still gliding. Screenshot's "Selected element"
   and "Full page" had the same problem. They now jump straight to the place and wait until the page stops.
+- Export ZIP: the files in `html/svg/` held only the text "[object Object]" instead of the SVG. This
+  was wrong since 4.2.0.
+- Export ZIP: on a part with many responsive images, the 80-file limit was used up by image sizes and the
+  web fonts were left out without a word. Fonts and the picture each image shows now come first, and
+  every file left out is listed with the reason. The README also says "1 fragment refers" and "2 items
+  are" where it said "1 fragment refer" and "2 items is".
 - Automate's "Export" and "Export JSON" saved the workflow and the extracted values without the secrets
   check that every other download goes through. They now go through it.
 - The secrets check said "1 value that look like secrets". It now says "1 value that looks like a secret".

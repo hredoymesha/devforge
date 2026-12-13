@@ -202,6 +202,17 @@ test('pageReadme: explains that the whole page was selected and lists what was c
   assert.ok(!md.includes('undefined'));
 });
 
+test('partReadme: the verb agrees with the count (one fragment refers, two refer)', () => {
+  const one = D.partReadme(ctxFor({ relatedInline: [{ index: 1, matchedOn: ['promo'] }], scriptFiles: [{ label: 'app.js', url: 'https://example.test/app.js', count: 1 }], pseudo: [{ element: '.a', pseudo: '::before', content: '"x"' }] }));
+  assert.match(one, /1 fragment of `app\.js` refers to this part/);
+  assert.match(one, /1 inline script refers to this part/);
+  assert.match(one, /1 generated content item \(`::before` or `::after`\) is not in the HTML/);
+  const many = D.partReadme(ctxFor({ relatedInline: [{ index: 1, matchedOn: ['promo'] }, { index: 2, matchedOn: ['promo'] }], pseudo: [{ element: '.a', pseudo: '::before', content: '"x"' }, { element: '.b', pseudo: '::after', content: '"y"' }] }));
+  assert.match(many, /2 fragments of `app\.js` refer to this part/);
+  assert.match(many, /2 inline scripts refer to this part/);
+  assert.match(many, /2 generated content items \(`::before` or `::after`\) are not in the HTML/);
+});
+
 test('slug: safe, short file name parts', () => {
   assert.equal(D.slug('Autumn Blend!'), 'autumn-blend');
   assert.equal(D.slug('../../etc/passwd'), 'etc-passwd');
