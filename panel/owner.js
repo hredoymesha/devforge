@@ -31,6 +31,7 @@ async function ownerDropGrants() {
 
 const DFOwnerSession = (() => {
   let key = null; // non-extractable CryptoKey, present only while unlocked
+  let exportBase = null; // non-extractable HKDF key for exports sealed with the Owner key, same lifetime
   let timer = null;
   let events = []; // diagnostic events, kept in memory and only while unlocked
   let wsActive = false; // cached copy of the stored Workspace-encryption switch
@@ -50,6 +51,7 @@ const DFOwnerSession = (() => {
   };
   function lock() {
     key = null;
+    exportBase = null;
     verifiedAt = 0;
     events = [];
     clearTimeout(timer);
@@ -66,7 +68,7 @@ const DFOwnerSession = (() => {
   const readSealed = async () => (await chrome.storage.local.get(OWNER_SEALED_KEY))[OWNER_SEALED_KEY] || { index: null, items: {} };
 
   // Checks a passphrase against the stored vault, applying the same guessing limit everywhere.
-  // Returns the derived key; never changes the session by itself.
+  // Returns the derived keys ({ key, exportBase }); never changes the session by itself.
   async function checkPass(pass) {
     const st = await readStore();
     if (!st) throw new DFOwner.OwnerAuthError('Owner mode has not been set up.');
@@ -74,7 +76,7 @@ const DFOwnerSession = (() => {
     if (wait > 0) throw new DFOwner.OwnerAuthError('Too many wrong attempts. Try again in ' + Math.ceil(wait / 1000) + ' seconds.');
     let k;
     try {
-      k = await DFOwner.unlock(pass, st.vault);
+      k = await DFOwner.unlockKeys(pass, st.vault);
     } catch (e) {
       if (e instanceof DFOwner.OwnerAuthError && /not correct/.test(e.message)) {
         st.attempts = DFOwner.registerFailure(st.attempts);
@@ -96,6 +98,12 @@ const DFOwnerSession = (() => {
 
   return {
     isUnlocked: () => key !== null,
+    // Seals export bytes with the Owner key (lib/encexport.js version 2). Opens with the Owner passphrase.
+    async sealExport(bytes) {
+      need();
+      const st = await readStore();
+      return DFEncExport.encryptWithOwner(bytes, exportBase, st && st.vault);
+    },
     onChange: (f) => (listeners.add(f), () => listeners.delete(f)),
     lock,
     touch: arm,
@@ -111,13 +119,14 @@ const DFOwnerSession = (() => {
       const made = await DFOwner.createVault(pass);
       await chrome.storage.local.set({ [OWNER_VAULT_KEY]: { vault: made.vault, attempts: DFOwner.freshAttempts() } });
       key = made.key;
+      exportBase = made.exportBase;
       verifiedAt = Date.now();
       arm();
       notify();
     },
 
     async unlock(pass) {
-      key = await checkPass(pass);
+      ({ key, exportBase } = await checkPass(pass));
       verifiedAt = Date.now();
       arm();
       notify();
@@ -149,7 +158,7 @@ const DFOwnerSession = (() => {
       const check = DFOwner.checkPassphrase(newPass);
       if (!check.ok) throw new DFOwner.OwnerAuthError(check.reason);
       if (String(newPass).normalize('NFKC') === String(oldPass).normalize('NFKC')) throw new DFOwner.OwnerAuthError('The new passphrase must be different from the current one.');
-      const oldKey = await checkPass(oldPass);
+      const oldKey = (await checkPass(oldPass)).key;
       const store = await readSealed();
       const index = store.index ? await DFOwner.open(oldKey, store.index) : [];
       const technical = {};
@@ -161,6 +170,7 @@ const DFOwnerSession = (() => {
       const made = await DFOwner.createVault(newPass);
       await chrome.storage.local.set({ [OWNER_VAULT_KEY]: { vault: made.vault, attempts: DFOwner.freshAttempts() } });
       key = made.key;
+      exportBase = made.exportBase;
       verifiedAt = Date.now();
       const next = { index: await DFOwner.seal(key, index), items: {} };
       for (const [id, tech] of Object.entries(technical)) next.items[id] = await DFOwner.seal(key, tech);

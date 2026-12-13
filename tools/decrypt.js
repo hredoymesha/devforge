@@ -6,6 +6,15 @@
   const error = document.getElementById('error');
   const result = document.getElementById('result');
 
+  const passLabel = document.getElementById('pass-label');
+
+  // A file sealed with the Owner key needs the Owner passphrase; say so as soon as it is chosen.
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    const owner = !!f && DFEncExport.sealedWith(await f.text()) === 'owner';
+    passLabel.textContent = owner ? 'Owner passphrase (the one in use when the file was made)' : 'Passphrase';
+  });
+
   const say = (el, text) => {
     el.textContent = text;
     el.hidden = false;

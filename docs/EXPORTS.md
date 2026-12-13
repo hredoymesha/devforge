@@ -313,24 +313,32 @@ copy.
 
 ## Encrypted ZIP
 
-Tick **encrypt the full ZIP with a passphrase** in the Export tab, type the passphrase twice (at
-least 12 characters), and click **Download everything (ZIP)**. The file is named
-`<name>.zip.devforge-enc`. It is a JSON file that holds the ZIP sealed with:
+Tick **encrypt the full ZIP** in the Export tab and choose what it is sealed with:
 
-- a key from your passphrase, made with PBKDF2-SHA256 (600,000 rounds and a random salt), and
-- AES-GCM with a random IV.
+- **a passphrase typed here**: type it twice (at least 12 characters).
+- **my Owner key**: there is nothing to type. This choice is there only while Owner mode is unlocked, and
+  it goes back to a passphrase when Owner mode locks.
 
-The header (the key settings, the IV and the time) is checked with the data, so changing any part of
-the file makes it fail to open. There is no way to recover a file whose passphrase you lost.
+Then click **Download everything (ZIP)**. The file is named `<name>.zip.devforge-enc`. It is a JSON file
+that holds the ZIP sealed with AES-GCM and a random IV. The header (the key settings, the IV and the time)
+is checked with the data, so changing any part of the file makes it fail to open. There is no way to
+recover a file whose passphrase you lost.
+
+With a passphrase (version 1 of the format), the key comes from that passphrase with PBKDF2-SHA256, 600,000
+rounds and a random salt.
+
+With the Owner key (version 2), the file opens with your Owner passphrase. The key starts from the same
+PBKDF2 step that unlocks Owner mode (the salt and rounds of your Owner record, copied into the file). Of the
+64 bytes it gives, the second 32 go through HKDF-SHA256 with a new random salt for each file, which gives
+the file's key. So the file never holds the Owner check value, and its key is not the one that seals the
+scan records. The file holds the Owner salt, which is not secret. If you change the Owner passphrase later,
+files made before still open only with the passphrase that was in use when they were made.
 
 To open the file, download DevForge's source code (the repository, or "Source code (zip)" on its Releases
-page), unzip it and open `tools/decrypt.html` in a browser. It works
-without a network connection, and it does not send the file or the passphrase anywhere. Choose the
-file, type the passphrase and save the ZIP. A wrong passphrase gives one message and no output.
-
-Not included: sealing with the Owner key. The decrypt page cannot open the Owner vault, so a file
-sealed that way could not be opened without DevForge's Owner mode. Only the passphrase method is
-available for exports.
+page), unzip it and open `tools/decrypt.html` in a browser. It works without a network connection, and it
+does not send the file or the passphrase anywhere. Choose the file, type the passphrase (for a file sealed
+with the Owner key, the page asks for the Owner passphrase) and save the ZIP. A wrong passphrase gives one
+message and no output.
 
 ## Builder sections
 

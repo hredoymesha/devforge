@@ -26,6 +26,7 @@ not let a scan do more. Each section says which test covers it.
 | A scan's technical record (header values, probes, timings, request log, extension state) | sealed with AES-GCM under `ownerSealed`. While locked only the number of records shows. It is never part of the ordinary report. | e2e "Owner mode", `test/owner.test.js` |
 | The list of sites you authorised | sealed under `ownerOrigins` | e2e "authorised sites" |
 | Workspace items, if you turn this on: title, address and content | sealed one by one. Id, project, kind and date stay readable but are bound to the sealed part, so editing them breaks the item. Saving while locked is refused instead of writing plain data. Turning it off writes plain data back. Reset leaves the sealed items in place, unreadable, instead of deleting them. | `test/wsseal.test.js`, e2e "Workspace encryption at rest" |
+| An encrypted export ZIP, if you choose the Owner key for it | sealed with a key made from the Owner passphrase through HKDF, with a new salt per file. It opens offline in `tools/decrypt.html` with the Owner passphrase. See [EXPORTS.md](EXPORTS.md), Encrypted ZIP. | `test/encexport.test.js`, e2e "encrypted ZIP sealed with the Owner key" |
 | Exports of technical data | redacted by default (host names, paths, header values, request log and cookie names removed). Each option adds one kind back. Headers that carry credentials are never exported. | `test/owner.test.js`, e2e |
 
 ## 3. What changes while it is unlocked
@@ -40,6 +41,7 @@ not let a scan do more. Each section says which test covers it.
 | Technical record | not collected | collected and sealed (on by default). It never holds cookie, storage or token values, secrets or response bodies. |
 | Workspace | plain IndexedDB | sealed if you turn it on |
 | Export | redacted | redacted by default; each kind of detail is its own tick, with a note |
+| Encrypted export ZIP | a passphrase only | a passphrase, or the Owner key |
 | Reset | a confirmation | a confirmation, plus typing `RESET` when sealed Workspace items exist |
 | Browser permissions | asked per site or feature, from a click | unchanged; Owner mode asks for nothing |
 | Browser pages (`chrome://`, the Web Store, other extensions, the PDF viewer) | out of reach | out of reach; Chrome decides this |
@@ -60,7 +62,7 @@ click, and branded Chrome refusing unpacked extensions from the command line.
 | Someone who can edit extension storage | can reset the try counter, remove the vault (Owner mode then shows "not set up") or delete sealed data, but cannot read or forge it |
 | Someone who can change the extension's files, or run code in an unlocked extension page | not defended: such code could catch the passphrase or the key |
 | Malware with memory or debugger access | not defended |
-| A forgotten passphrase | there is no way back in to the technical records, authorised sites or sealed Workspace items |
+| A forgotten passphrase | there is no way back in to the technical records, authorised sites, sealed Workspace items or exports sealed with the Owner key |
 | A false claim to own a site | cannot be detected; the tick is your statement |
 
 Argon2 or scrypt would hold up better against GPUs than PBKDF2, but WebCrypto only offers PBKDF2. A WASM

@@ -79,6 +79,23 @@ registerTab('export', 'Export', async (v) => {
     optLate = h('input', { type: 'checkbox', id: 'opt-late' }),
     encPass = h('input', { type: 'password', id: 'enc-pass', autocomplete: 'new-password', 'aria-label': 'Passphrase for the encrypted ZIP' }),
     encPass2 = h('input', { type: 'password', id: 'enc-pass2', autocomplete: 'new-password', 'aria-label': 'Repeat the passphrase' });
+  // Sealing with the Owner key needs no passphrase now; the Owner passphrase opens the file later.
+  const ownerOpt = h('option', { value: 'owner' });
+  const encMethod = h('select', { id: 'enc-method', 'aria-label': 'Encrypt with' }, h('option', { value: 'passphrase' }, 'a passphrase typed here'), ownerOpt);
+  const passFields = [h('label', null, 'Passphrase ', encPass), h('label', null, 'Repeat it ', encPass2)];
+  const ownerNote = h('div', { class: 'sev-info', id: 'enc-owner-note', hidden: true }, 'The file opens with your Owner passphrase, the one in use when it was made. If you change the Owner passphrase later, older files still need the old one.');
+  const syncEnc = () => {
+    const open = typeof DFOwnerSession !== 'undefined' && DFOwnerSession.isUnlocked();
+    ownerOpt.disabled = !open;
+    ownerOpt.textContent = open ? 'my Owner key' : 'my Owner key (unlock Owner mode first)';
+    if (!open && encMethod.value === 'owner') encMethod.value = 'passphrase';
+    const owner = encMethod.value === 'owner';
+    passFields.forEach((l) => (l.hidden = owner));
+    ownerNote.hidden = !owner;
+  };
+  encMethod.addEventListener('change', syncEnc);
+  syncEnc();
+  if (typeof DFOwnerSession !== 'undefined') onLeave(DFOwnerSession.onChange(syncEnc));
   const opts = () => ({ assets: optAssets.checked, scripts: optScripts.checked, format: optFormat.checked, preview: optPreview.checked, responsive: optWidths.checked, late: optLate.checked });
   // One-file downloads reuse the package builder so every file has the same content as in the ZIP.
   const single = (label, id, pick, type) =>
@@ -120,9 +137,10 @@ registerTab('export', 'Export', async (v) => {
         h('label', null, optWidths, ' capture 3 widths (resizes this browser window for a moment)'),
         h('label', null, optLate, ' include resources that load after the page (start watching first)'),
         h('button', { id: 'el-late-start', on: { click: startLateWatch } }, 'Start watching for late resources'),
-        h('label', null, optEncrypt, ' encrypt the full ZIP with a passphrase (at least 12 characters)'),
-        h('label', null, 'Passphrase ', encPass),
-        h('label', null, 'Repeat it ', encPass2),
+        h('label', null, optEncrypt, ' encrypt the full ZIP'),
+        h('label', { class: 'enc-with' }, 'with ', encMethod),
+        ...passFields,
+        ownerNote,
         h('label', null, optSave, ' also save to workspace')
       ),
       h(
@@ -136,7 +154,12 @@ registerTab('export', 'Export', async (v) => {
             disabled: !sel,
             on: {
               click: async () => {
-                if (optEncrypt.checked && (encPass.value.length < DFEncExport.MIN_PASSPHRASE || encPass.value !== encPass2.value)) {
+                const withOwner = optEncrypt.checked && encMethod.value === 'owner';
+                if (withOwner && !DFOwnerSession.isUnlocked()) {
+                  toast('Owner mode is locked. Unlock it in the Owner tab, or encrypt with a passphrase.');
+                  return;
+                }
+                if (optEncrypt.checked && !withOwner && (encPass.value.length < DFEncExport.MIN_PASSPHRASE || encPass.value !== encPass2.value)) {
                   toast(encPass.value.length < DFEncExport.MIN_PASSPHRASE ? 'Use a passphrase of at least ' + DFEncExport.MIN_PASSPHRASE + ' characters.' : 'The two passphrases do not match.');
                   return;
                 }
@@ -146,7 +169,8 @@ registerTab('export', 'Export', async (v) => {
                 if (!safe) return;
                 const zip = await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data })));
                 if (optEncrypt.checked) {
-                  const sealed = await DFEncExport.encrypt(new Uint8Array(await zip.arrayBuffer()), encPass.value);
+                  const plain = new Uint8Array(await zip.arrayBuffer());
+                  const sealed = withOwner ? await DFOwnerSession.sealExport(plain) : await DFEncExport.encrypt(plain, encPass.value);
                   encPass.value = '';
                   encPass2.value = '';
                   download(root + '-' + stamp() + '.zip.devforge-enc', sealed, 'application/json');

@@ -91,3 +91,27 @@ test('reading stats count sentences and words', () => {
   assert.equal(s.longest, 3);
   assert.deepEqual(G.readingStats([]).sentences, 0);
 });
+
+// A label must be the whole text of a control, not part of a longer one: [Download ZIP] must not pass
+// because some button reads "Download ZIP + report". A tab card's labels must be in that tab's own file.
+test('each [Label] is a whole control text, and a card names controls of its own tab', () => {
+  const files = fs.readdirSync(path.join(root, 'panel'));
+  const fileOf = {};
+  for (const f of files) for (const m of read('panel/' + f).matchAll(/^registerTab\('([a-z]+)'/gm)) fileOf[m[1]] = f;
+  // Parts of a tab that live in their own file. Workspace points at buttons in other tabs.
+  const extra = { export: ['bundle.js'], site: ['mirror.js'], work: files };
+  const shared = read('sidepanel.html') + read('panel/core.js') + read('panel/boot.js');
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The label starts a string or follows an icon/space, and ends the string or comes before " (" or a name.
+  const whole = (l, code) => new RegExp(`(['"\`]|>\\s*|['"\`][^'"\`\\n]{0,2}\\s)${esc(l)}(['"\`]|\\s*<|\\s\\(|\\s'\\s*\\+)`).test(code);
+  const bad = [];
+  for (const c of G.CARDS) {
+    const own = [fileOf[c.id], ...(extra[c.id] || [])].map((f) => read('panel/' + f)).join('\n') + shared;
+    const text = [c.does, ...c.steps, c.cannot].join(' ');
+    for (const m of text.matchAll(/\[([^\]]+)\]/g)) if (!whole(m[1], own)) bad.push(c.id + ': ' + m[1]);
+  }
+  const all = [shared, ...files.map((f) => read('panel/' + f))].join('\n');
+  const loose = [...G.FIRST_STEPS, ...G.PRIVACY, ...G.PROBLEMS.map((p) => p.a)].join(' ');
+  for (const m of loose.matchAll(/\[([^\]]+)\]/g)) if (!whole(m[1], all)) bad.push('text: ' + m[1]);
+  assert.deepEqual(bad, []);
+});

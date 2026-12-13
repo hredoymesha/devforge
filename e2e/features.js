@@ -172,6 +172,17 @@ async function main() {
       check('the Guide tab sits right after Home', (await panel.evaluate(() => DF.tabs.map((t) => t.id).slice(0, 2).join(','))) === 'home,guide');
       await panel.evaluate(() => document.getElementById('guide-tab-network').querySelector('summary').click());
       check('opening a card shows its three steps', (await panel.locator('#guide-tab-network ol li').count()) === 3);
+      // Each card shows an arrow, turned down when open, and each part heading keeps a gap above it
+      // (a general "first heading" rule once pulled every Guide heading up against the text before it).
+      const look = await panel.evaluate(() => {
+        const arrow = (d) => { const c = getComputedStyle(d.querySelector('summary'), '::before'); return { w: parseFloat(c.borderLeftWidth), t: c.transform }; };
+        const shut = arrow(document.querySelector('.guide details.guide-card:not([open])'));
+        const open = arrow(document.getElementById('guide-tab-network'));
+        const gaps = [...document.querySelectorAll('.guide > h2')].slice(1).map((h) => Math.round(h.getBoundingClientRect().top - h.previousElementSibling.getBoundingClientRect().bottom));
+        return { shut, open, gaps };
+      });
+      check('every Guide card shows an arrow that turns when it opens', look.shut.w >= 4 && look.shut.t === 'none' && look.open.w >= 4 && look.open.t !== 'none', JSON.stringify(look));
+      check('each part of the Guide has a gap above its heading', look.gaps.length === 5 && look.gaps.every((g) => g >= 12), JSON.stringify(look.gaps));
       await panel.locator('#guide-tab-security summary').click();
       await panel.locator('#guide-tab-security button', { hasText: 'Open Security' }).click();
       check('the Open button on a card switches to that tab', (await panel.evaluate(() => DF.state.tab)) === 'security');

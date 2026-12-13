@@ -72,6 +72,12 @@ Not released yet. Work in progress on the `next` branch.
 - The welcome card on Home offers three first steps: pick an element, build a page in the Builder, or read
   "First 5 minutes" in the Guide. It stays until "Got it", and the Guide can bring it back. Home also has a
   "Build a page from sections" tile.
+- An encrypted export ZIP can be sealed with the Owner key while Owner mode is unlocked, instead of a typed
+  passphrase. It opens in `tools/decrypt.html` with the Owner passphrase, which the page asks for by name.
+  Each file gets its own key, made with HKDF from the Owner passphrase's key material.
+- Guide: the cards and common problems show an arrow that turns when they open, and each part has room above
+  its heading. A few button names in the text now match the panel ("Mask them", "Download ZIP + report"),
+  and the Data card no longer mentions a copy button that tab does not have.
 - The panel opens at Home. Settings → Appearance can switch back to opening at the last tab.
 - The panel font is Source Serif 4, shipped inside the extension, so it looks the same on every computer.
 - `npm run e2e:layout` opens every panel from 247 to 1280 px (the narrowest panel at 150% zoom up to a wide

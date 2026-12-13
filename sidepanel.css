@@ -2053,6 +2053,19 @@ button .ico {
   display: contents;
 }
 
+/* "with [choice]" under "encrypt the full ZIP": one line, the box takes the rest, so it does not jump
+   between two lines when the Owner choice changes its text. */
+.enc-with {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 6px;
+}
+.enc-with select {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ---------- guide ---------- */
 .guide ol,
 .guide ul {
@@ -2083,6 +2096,29 @@ button .ico {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+/* The flex summary loses the browser's arrow, so draw one: it shows the card opens. */
+.guide-card > summary::before {
+  content: '';
+  flex: none;
+  margin-right: 2px;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s;
+}
+.guide-card > :last-child {
+  margin-bottom: 0;
+}
+.guide-card[open] > summary::before {
+  transform: rotate(90deg);
+}
+/* The guide is one box, so the "first heading" rule above would pull every heading up to the text before it. */
+#view > .view-host > .guide > h2 {
+  margin-top: var(--s5);
+}
+#view > .view-host > .guide > h2:first-of-type {
+  margin-top: 12px;
 }
 .guide dl {
   margin: 4px 0 8px;
