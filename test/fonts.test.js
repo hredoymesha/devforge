@@ -1,5 +1,5 @@
 // The panel uses two font families, both defined once in sidepanel.css (--font and --mono).
-// A font-family written anywhere else would bring back the mix of fonts this rule removed.
+// A font-family written anywhere else would mix in a third font.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

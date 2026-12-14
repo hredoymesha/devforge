@@ -17,7 +17,7 @@ test('add keeps order, de-duplicates close or identical readings and caps the li
   let s = {};
   s = P.add(s, 'k', P.pointFrom(v(1000), 1000), 3);
   s = P.add(s, 'k', P.pointFrom(v(1000), 9000), 3); // identical
-  s = P.add(s, 'k', P.pointFrom(v(1500), 9500), 3); // within 3 s of the last kept? last is 1000 -> kept (8.5 s later)
+  s = P.add(s, 'k', P.pointFrom(v(1500), 9500), 3); // 8.5 s after the last kept reading, so it is kept
   s = P.add(s, 'k', P.pointFrom(v(1600), 20000), 3);
   s = P.add(s, 'k', P.pointFrom(v(1700), 30000), 3);
   assert.deepEqual(s.k.map((p) => p.lcp), [1500, 1600, 1700]);

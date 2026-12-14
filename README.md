@@ -1,6 +1,6 @@
 # DevForge
 
-A local-first web development workbench that lives in Chrome's side panel. DevForge sits next to
+A web development workbench that lives in Chrome's side panel and works entirely in your browser. DevForge sits next to
 the page you are working on and gives you an inspector, a network layer you can intercept and
 rewrite, Core Web Vitals profiling, a DOM mutation timeline, storage editing and design-token
 extraction. Everything runs in your browser. There are no accounts, servers or analytics.
@@ -62,7 +62,7 @@ The panels are grouped the way you would move through a debugging session.
 | --- | --- |
 | Perf | LCP, CLS, INP, FCP and TTFB, each linked to the element that caused it. Slow interactions are split into input delay, processing and presentation. Also shows navigation timing, Long Animation Frame script attribution and a frame-rate profiler. |
 | Mutations | A timeline of DOM changes with old and new values. Shows the most-changed elements and the change rate, detects writes that change nothing, can flash changes on the page, and exports to JSON. |
-| Audit | Accessibility, performance, script and responsive checks, and unused CSS (a guess: rules that match nothing on the page now), run only when you ask. Its old security button now opens the Security tab. |
+| Audit | Accessibility, performance, script and responsive checks, and unused CSS (a guess: rules that match nothing on the page now), run only when you ask. |
 | Security | A security check in three levels for sites you own, have permission to test, or run locally: passive reading, low-impact checks, and an opt-in advanced level. Findings have a severity, a confidence level and a status (Confirmed, Potential, Needs manual verification), with evidence, impact, safe verification steps and fixes. Includes potential attack paths, a remediation plan, scan coverage and Markdown/JSON reports. See [Security checker](#security-checker). The Export section downloads the findings as a SARIF 2.1.0 file (no details or evidence, and no query strings), and the coverage view groups them by OWASP ASVS 4.0.3 chapter (chapter level only). |
 
 ### Application
@@ -245,7 +245,7 @@ its rules. Code that runs in the page before DevForge can still tamper with buil
 | Site access (all sites) | Lets DevForge work on the page in front without asking for each site. Settings → Site access can limit DevForge to sites you list. Chrome's own Site access setting for the extension still applies. |
 | `cookies` (optional) | Asked for only from the Security tab, for one site, to read whether cookies are HttpOnly, Secure and SameSite. Cookie values are never read into reports. |
 
-`debugger` is not requested. No permission was added in 4.4.0 or 4.5.0; 4.5.0 removes `activeTab` (see the CHANGELOG).
+`debugger` is not requested. `activeTab` is not requested either.
 
 The code holds one web address that DevForge never loads: `cdn.tailwindcss.com` in `lib/gen.js`. It is
 written into the `index.html` of a Tailwind export, so that exported page can load Tailwind.

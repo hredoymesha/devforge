@@ -4,8 +4,7 @@
 
 `npm run a11y` (`e2e/a11y.js`, axe-core 4.14.0) loads the real extension in Chromium and scans every panel
 listed in `panel/boot.js`, in the dark and light themes, at 1280 px and 360 px, in each panel's first
-state. It fails on any serious or critical problem and currently reports none. Over time it found these,
-all fixed:
+state. It fails on any serious or critical problem. Problems it found, each one fixed:
 
 | Found | Fix |
 | --- | --- |

@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 37; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 38; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -42,7 +42,7 @@
   // makes a read throw, or a loop that walks parentElement go round forever (DOM clobbering). Every
   // read of an element in the agent goes through `dom`. It finds the property or method on the
   // element's prototype chain, which the page cannot shadow, and calls it on the element. A value
-  // that is not an element is read the ordinary way. eslint (no-restricted-properties) keeps new code
+  // that is not an element is read the ordinary way. eslint (no-restricted-syntax) keeps new code
   // from calling these directly.
   const dom = (() => {
     const find = (el, name) => {
@@ -75,9 +75,9 @@
     return out;
   })();
 
-  // Every url(...) reference in a CSS string, found in one pass with bounded look-ahead. The regexes
-  // this replaces used a lazy `.*?` with a back-reference and went quadratic on text with many
-  // unclosed "url(" (80 KB took seconds), which a hostile page could use to freeze its own tab.
+  // Every url(...) reference in a CSS string, found in one pass with bounded look-ahead. A regex with a
+  // lazy `.*?` and a back-reference goes quadratic on text with many unclosed "url(" (80 KB takes
+  // seconds), which a hostile page could use to freeze its own tab.
   function cssUrls(text, max = 400) {
     const out = [];
     const src = String(text).slice(0, 400000);
@@ -933,8 +933,8 @@
 
   // CSS engine
   // Splits a selector list at top-level commas in one linear pass (commas inside (), [] or quotes
-  // stay). The regex it replaces rescanned to the end of the text for every comma, so a rule with a
-  // very long selector list could stall the tab. Anything over 4 KB is not matched at all.
+  // stay). A regex would rescan to the end of the text for every comma, so a rule with a very long
+  // selector list could stall the tab. Anything over 4 KB is not matched at all.
   function splitSelectors(sel) {
     const text = String(sel);
     if (text.length > 4000) return [];
@@ -1218,7 +1218,7 @@
     });
     // Inherited text properties: for each one the element does not set, the nearest ancestor with a rule
     // that sets it. Only rules that set one of these properties are tested against the ancestors, and
-    // they are collected once per tree (page or shadow root): testing every rule of every ancestor took
+    // they are collected once per tree (page or shadow root): testing every rule of every ancestor takes
     // seconds on pages with large stylesheets.
     const inherited = {};
     const need = INHERITED_PROPS.filter((p) => !winners[p]);
@@ -4087,7 +4087,7 @@
         if (pos !== 'fixed' && pos !== 'sticky') continue;
         // A fixed element (a header bar) is hidden so it does not repeat on every slice. A sticky one
         // keeps its place in the page, so it is drawn where it sits before it sticks (position static)
-        // and comes out whole across slices; hiding it cut off the part below the first slice.
+        // and comes out whole across slices (hiding it would cut off the part below the first slice).
         const prop = pos === 'sticky' ? 'position' : 'visibility';
         hiddenFixed.push({
           el,

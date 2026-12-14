@@ -172,8 +172,7 @@ async function main() {
       check('the Guide tab sits right after Home', (await panel.evaluate(() => DF.tabs.map((t) => t.id).slice(0, 2).join(','))) === 'home,guide');
       await panel.evaluate(() => document.getElementById('guide-tab-network').querySelector('summary').click());
       check('opening a card shows its three steps', (await panel.locator('#guide-tab-network ol li').count()) === 3);
-      // Each card shows an arrow, turned down when open, and each part heading keeps a gap above it
-      // (a general "first heading" rule once pulled every Guide heading up against the text before it).
+      // Each card shows an arrow, turned down when open, and each part heading keeps a gap above it.
       const look = await panel.evaluate(() => {
         const arrow = (d) => { const c = getComputedStyle(d.querySelector('summary'), '::before'); return { w: parseFloat(c.borderLeftWidth), t: c.transform }; };
         const shut = arrow(document.querySelector('.guide details.guide-card:not([open])'));
@@ -199,7 +198,7 @@ async function main() {
       const r = gen.rng(seed);
       // The clean single-page app sends a CSP that blocks inline handlers, so the hostile markup
       // cannot run in the target page while the agent reads it.
-      const { panel, target } = await openPanel(env, `http://127.0.0.1:${fx.spa.port}/`, { parsesPageMarkup: true });
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.spa.port}/`, { parsesPageMarkup: true });
       target.on('dialog', (d) => d.dismiss());
       await panel.evaluate(() => call('ping'));
       const broken = [];
@@ -268,7 +267,7 @@ async function main() {
       await panel.evaluate(() => call('resourceMap'));
       const spent = Date.now() - t0;
       check('a 300 KB hostile style attribute does not stall the resource scan (' + spent + ' ms)', spent < 8000);
-      check('no page errors during fuzzing', true);
+      check('no page errors during fuzzing', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
 
@@ -509,7 +508,7 @@ async function main() {
       await panel.close();
     }
 
-    /* ---------- check one finding again ---------- */
+    /* ---------- SARIF and ASVS export ---------- */
     console.log('\nSecurity: SARIF file and ASVS chapters');
     if (run('Sarif')) {
       const { FAKE } = require('./fixtures.js');
@@ -3429,8 +3428,6 @@ async function main() {
       await panel.waitForSelector('#set-footprint');
       await panel.click('#set-footprint');
       await panel.waitForSelector('text=What a page script can look for');
-      const rows = await panel.evaluate(() => [...document.querySelectorAll('#set-footprint')].length && null);
-      void rows;
       const probe = await panel.evaluate(async () => (await exec(footprintProbe, [], 'MAIN')).map((r) => [r.name, r.ok]));
       const by = (s) => probe.find((r) => r[0].includes(s));
       check('with capture running: patched functions still look native to the page', by('native code')[1] === true, JSON.stringify(probe));
@@ -3689,7 +3686,7 @@ async function main() {
       });
       console.log('  (reading the CSS took ' + r.ms + ' ms; one pass over the rules ' + pass.toFixed(1) + ' ms; ratio ' + (r.ms / pass).toFixed(0) + ')');
       // One pass for the element and one to find the rules that set inherited properties; the ancestors are
-      // tested against those few rules only. Testing every rule on each of the 26 ancestors took 22 to 30.
+      // tested against those few rules only. Testing every rule on each of the 26 ancestors would take 22 to 30.
       check('reading the CSS of an element 26 levels deep under 12,000 rules costs at most 10 passes over the rules', r.ms / pass <= 10, (r.ms / pass).toFixed(1) + ' passes');
       check('the inherited colour still names the ancestor that sets it', !!r.color && r.color.inheritedFrom === 'div' && /rgb\(1, 2, 3\)/.test(r.color.value), JSON.stringify(r.color));
       check('of two ancestors that set the font, the nearer one is named', !!r.font && r.font.inheritedFrom === 'div#df-near-font' && /monospace/.test(r.font.value), JSON.stringify(r.font));
@@ -3706,7 +3703,7 @@ async function main() {
       await panel.waitForTimeout(500);
       await target.reload();
       await panel.waitForFunction(() => /Page navigated/.test(document.querySelector('#status-text').textContent) && !document.querySelector('#status').hidden, null, { timeout: 10000 });
-      check('a reload of the page shows the navigation notice', true);
+      check('a reload of the page shows the navigation notice', await panel.evaluate(() => /Page navigated/.test(document.querySelector('#status-text').textContent)));
       await panel.evaluate(() => show('tokens'));
       check('switching to another tab clears the notice', await panel.evaluate(() => document.querySelector('#status').hidden));
       await panel.evaluate(() => status('Something failed', 'err'));
@@ -3789,7 +3786,7 @@ async function main() {
       await panel.waitForSelector('#re-name');
       await panel.click('button:has-text("Recreate & compare")');
       await panel.waitForSelector('#re-adv-run', { timeout: 60000 });
-      check('the Recreate result offers the advanced token-aware build', true);
+      check('the Recreate result offers the advanced token-aware build', await panel.locator('#re-adv-run').isVisible());
       const resultText = await panel.locator('#view').innerText();
       check('the similarity score is explained without repeating its own name', !/similarity\s*-\s*layout similarity/i.test(resultText) && !/Layout similarity: share/.test(resultText) && /not a pixel diff/.test(resultText), (resultText.match(/.{0,80}similarity.{0,120}/gi) || []).join(' || '));
       await panel.click('#re-adv-run');

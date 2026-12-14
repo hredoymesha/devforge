@@ -323,7 +323,7 @@ async function runSiteDownload(opts, ui) {
   await Promise.all(workers);
   const cancelled = siteS.cancel;
 
-  // rewrite phase: only URLs that were actually saved are rewritten
+  // Point links only at files that were saved.
   let rewrittenCss = 0;
   for (const [url, f] of fetched) {
     if (f.kind === 'css' && f.text) {
@@ -588,7 +588,7 @@ registerTab('site', 'Site', async (v) => {
         : h(
             'div',
             { class: 'sev-info' },
-            'Tip: enable Network capture first, reload/interact, to include the API responses your page received.'
+            'Turn on Network capture and reload the page to include the API responses it receives.'
           )
     );
   };
@@ -596,8 +596,7 @@ registerTab('site', 'Site', async (v) => {
     h(
       'div',
       { class: 'card sev-warn' },
-      h('b', null, 'What this does: '),
-      'finds every file this page uses and downloads it from where it came from. It cannot see server-side code. Where a site publishes source maps, original unminified sources are recovered. Use only on sites you are allowed to copy; the snapshot contains whatever you can see in your session.'
+      'Finds every file this page uses and downloads it from where it came from. It cannot see server-side code. Where a site publishes source maps, original unminified sources are recovered. Use only on sites you are allowed to copy; the snapshot contains whatever you can see in your session.'
     ),
     h(
       'div',
@@ -696,7 +695,7 @@ registerTab('site', 'Site', async (v) => {
                   h(
                     'div',
                     { class: c.failed ? 'sev-warn' : 'sev-ok' },
-                    `${res.summary.cancelled ? 'CANCELLED (partial). ' : ''}Saved ${plural(c.saved, 'file')} (${fmtBytes(res.summary.totalBytes)}), ${plural(c.mapFiles, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped. ZIP: ${res.files.length} entries.`
+                    `${res.summary.cancelled ? 'Cancelled, so the download is partial. ' : ''}Saved ${plural(c.saved, 'file')} (${fmtBytes(res.summary.totalBytes)}), ${plural(c.mapFiles, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped. ZIP: ${res.files.length} entries.`
                   ),
                   perm.denied.length
                     ? h(

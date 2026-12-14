@@ -39,12 +39,12 @@ test('discoverCssUrls lists web addresses once, ignores data: and fragments', ()
   assert.deepEqual(Site.discoverCssUrls(css, 'https://a.example/s/x.css').sort(), ['https://a.example/i.png', 'https://a.example/more.css', 'https://cdn.example/f.css']);
 });
 
-test('a stylesheet of "url(" and spaces no longer freezes the rewrite', () => {
+test('a stylesheet of "url(" and spaces is rewritten quickly', () => {
   const hostile = 'url(' + ' '.repeat(8000);
   const t = Date.now();
   Site.rewriteCss(hostile, 'https://a.example/x.css', 'x.css', MAP);
   Site.discoverCssUrls(hostile, 'https://a.example/x.css');
-  // With the old regular expression this took more than eight seconds for 8 KB.
+  // A backtracking regular expression takes more than eight seconds for 8 KB of this.
   assert.ok(Date.now() - t < 500, 'took ' + (Date.now() - t) + ' ms');
 });
 

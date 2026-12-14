@@ -113,6 +113,8 @@ Not released yet. Work in progress on the `next` branch.
 - The green line under the tabs kept naming the part picked on another browser tab after you moved to
   a new one, and a part chosen with the Inspect search, the DOM tree or Parent/Child was not named there
   at all. Now it always names the part DevForge is working on.
+- The "learn more" link on cookie findings in the Security tab pointed at a page MDN does not have
+  (`/docs/Web/Web/HTTP/Cookies`).
 - Screenshot → Full page: on systems that show scroll bars (Windows, Linux) each slice carried a piece of the
   window's scroll bar, so the picture had a broken grey strip down its right edge. The slices are now cut to
   the page without the scroll bars.
@@ -194,7 +196,7 @@ Not released yet. Work in progress on the `next` branch.
 - Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node
   7.2.0 (Node 24 actions), pinned by SHA.
 - The page agent is version 36.
-- Docs and messages reworded in plain language (Owner mode, security model, exports, live check).
+- Owner mode, security model, export and live check docs rewritten in shorter sentences.
 - Settings: the capability table is split into "Works fully", "Works with limits", "Only in some cases" and
   "Not possible in an extension", and each result label is explained on its own line.
 - Development only: npm overrides move `cross-spawn` to 7.1.2 and `minimatch` to 11.0.10 (advisories in the

@@ -79,7 +79,7 @@ registerTab('export', 'Export', async (v) => {
     optLate = h('input', { type: 'checkbox', id: 'opt-late' }),
     encPass = h('input', { type: 'password', id: 'enc-pass', autocomplete: 'new-password', 'aria-label': 'Passphrase for the encrypted ZIP' }),
     encPass2 = h('input', { type: 'password', id: 'enc-pass2', autocomplete: 'new-password', 'aria-label': 'Repeat the passphrase' });
-  // Sealing with the Owner key needs no passphrase now; the Owner passphrase opens the file later.
+  // Sealing with the Owner key asks for no passphrase; the Owner passphrase opens the file later.
   const ownerOpt = h('option', { value: 'owner' });
   const encMethod = h('select', { id: 'enc-method', 'aria-label': 'Encrypt with' }, h('option', { value: 'passphrase' }, 'a passphrase typed here'), ownerOpt);
   const passFields = [h('label', null, 'Passphrase ', encPass), h('label', null, 'Repeat it ', encPass2)];

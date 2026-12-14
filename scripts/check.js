@@ -44,9 +44,9 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'u
 if (manifest.description.length > 132) {
   problems.push(`manifest description is ${manifest.description.length} characters (limit 132)`);
 }
-// All-sites access is a required host permission (Settings → Site access
-// can still limit DevForge to chosen sites). What must stay out is the debugger permission: it shows
-// Chrome's \"is debugging this browser\" bar and nothing in DevForge needs it.
+// All-sites access is a required host permission (Settings → Site access can still limit DevForge to
+// chosen sites). What must stay out is the debugger permission: it shows Chrome's "is debugging this
+// browser" bar and nothing in DevForge needs it.
 if ((manifest.permissions || []).includes('debugger') || (manifest.optional_permissions || []).includes('debugger')) {
   problems.push('manifest requests the debugger permission, which DevForge does not use');
 }
@@ -75,7 +75,7 @@ for (const file of tracked.filter((f) => /^agent\/[^/]+\.js$/.test(f))) {
   if (!injected.has(file)) problems.push(`${file} is not in AGENT_FILES`);
 }
 
-// The capture log must never be reachable from the page again: no global named __dfNet (the
+// The capture log must never be reachable from the page: no global named __dfNet (the
 // extension-side key holder __dfNetKey lives in the isolated world and is a different name).
 for (const file of tracked.filter((f) => /^(netcap|netbridge|agent)\.js$|^(panel|lib|agent)\/.*\.js$/.test(f))) {
   const text = fs.readFileSync(path.join(root, file), 'utf8');

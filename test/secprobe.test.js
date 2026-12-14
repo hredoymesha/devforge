@@ -177,11 +177,11 @@ test('source map reference and directory listing helpers', () => {
   assert.equal(P.directoryListing('<title>Home</title>'), false);
 });
 
-test('hostile repetitive scripts cannot make secret scanning slow (was quadratic)', () => {
+test('hostile repetitive scripts cannot make secret scanning slow', () => {
   const MB = 1536 * 1024; // the per-script cap used by the scanner
   // Compare how the time grows instead of using a fixed limit: doubling the input should about
   // double the time when the scan is linear (a quadratic scan roughly quadruples it). A fixed
-  // millisecond limit failed on slow CI machines, so only a very generous limit is kept as a backstop.
+  // millisecond limit is unreliable on slow CI machines, so only a very generous one is kept as a backstop.
   const best = (text) => {
     let min = Infinity;
     for (let i = 0; i < 3; i++) {
@@ -207,7 +207,7 @@ test('hostile repetitive scripts cannot make secret scanning slow (was quadratic
   }
 });
 
-test('error-output detectors are linear on hostile text (the Node stack pattern was quadratic)', () => {
+test('error-output detectors are linear on hostile text, the Node stack pattern included', () => {
   const text = '\n   at a.b (/'.repeat(Math.ceil((200 * 1024) / 12));
   const t0 = process.hrtime.bigint();
   P.findErrorLeaks(text);

@@ -297,7 +297,7 @@ registerTab('ai', 'AI', async (v) => {
               },
             },
           },
-          'Build critique prompt (self-critic loop)'
+          'Build critique prompt'
         )
       )
     );
@@ -320,7 +320,7 @@ registerTab('ai', 'AI', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        'Free path: you paste into the chat site you already use. No API keys, no costs. Copy & open copies the prompt and opens the site; nothing is put in its address.'
+        'You paste the prompt into the chat site you already use, so no API key is needed. Copy & open copies the prompt and opens the site; nothing is put in its address.'
       )
     ),
     out,

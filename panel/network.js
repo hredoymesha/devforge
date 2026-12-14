@@ -1552,7 +1552,7 @@ registerTab('network', 'Network', async (v) => {
     const terms = parseQuery(net.query);
     const all = allRows();
     const rows = sortRows(all.filter((r) => rowMatches(r, terms)));
-    // Summary bar
+    // Totals for the line above the table.
     const transfer = all.reduce((s, r) => s + (r.transfer || 0), 0);
     const errors = all.filter((r) => r.error || r.status >= 400).length;
     const protos = {};

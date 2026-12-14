@@ -176,7 +176,7 @@ registerTab('proto', 'Prototype', async (v) => {
     const d = DF.state.info;
     const el = PR.analysis && PR.analysis.element;
     if (!d || !el) {
-      out.append(h('div', { class: 'empty' }, h('p', null, 'Pick an element on the page to restyle it.'), h('button', { class: 'primary', id: 'proto-pick', on: { click: async () => { await startPick(); } } }, '⌖ Pick an element'), h('p', { class: 'sev-info' }, 'Or select one in the Inspect tab, then come back and press “Analyse selection”.')));
+      out.append(h('div', { class: 'empty' }, h('p', null, 'Pick an element on the page to restyle it.'), h('button', { class: 'primary', id: 'proto-pick', on: { click: async () => { await startPick(); } } }, '⌖ Pick an element'), h('p', { class: 'sev-info' }, 'Or select one in the Inspect tab, then come back and press “Analyse page and selection”.')));
       return out;
     }
     const sels = d.selectors.slice(0, 5);
@@ -254,7 +254,7 @@ registerTab('proto', 'Prototype', async (v) => {
   }
   function analysisCard() {
     const a = PR.analysis;
-    if (!a) return h('div', { class: 'sev-info' }, 'Press “Analyse page” to read the site\'s theme and the layout around the selected element, so the controls fit.');
+    if (!a) return h('div', { class: 'sev-info' }, 'Press “Analyse page and selection” to read the site\'s theme and the layout around the selected element, so the controls fit.');
     const t = a.theme;
     return h(
       'div',

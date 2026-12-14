@@ -55,7 +55,7 @@ registerTab('recreate', 'Recreate', async (v) => {
   if (reState.last && reState.last.h === DF.state.h) renderRecreate(out, reState.last);
 });
 async function runRecreate(out, target, name) {
-  clear(out).append(loading('Analyzing structure and styles'));
+  clear(out).append(loading('Analysing structure and styles'));
   try {
     const hd = DF.state.h;
     const attempts = [];
@@ -268,7 +268,7 @@ function renderRecreate(out, S) {
 function reportMd(S, gen) {
   const c = S.best.cmp,
     i = S.info;
-  return `# Recreation report: ${S.name}\n\n- Original: \`${i.selectors[0].selector}\` on ${DF.state.url}\n- Target: ${S.target} (generated)\n- Date: ${new Date().toISOString()}\n\n## Detected\n- Structure: ${c.elementCountOriginal} elements (observed)\n- Styles: computed values per element, non-default only (observed)\n- Framework hints: ${(i.framework.value || []).join(', ') || 'none'} (inferred)\n- Assets: ${i.assets.length} referenced; the recreation links them by original URL (not downloaded here - use Component ZIP for local copies)\n\n## Browser limitations / unavailable\n- Event listeners, application state and animations driven by JavaScript are **not** reconstructed.\n- CSS :hover/:focus/@media variants are not captured: only the current computed state at the current viewport width.\n- Backend behaviour: unavailable.\n\n## Measured similarity (layout)\n${c.basis}\n\n| Check | Score |\n|---|---|\n| Structure | ${c.structure}% |\n| Position | ${c.position}% |\n| Size | ${c.size}% |\n| Style | ${c.style}% |\n| **Overall** | **${c.similarity}%** |\n\n## Refinement attempts\n${S.attempts.map((a, k) => `${k + 1}. ${a.pin === 'none' ? 'natural flow' : 'pinned sizes'} → ${a.cmp.similarity}%`).join('\n')}\n\n## Remaining differences\n${
+  return `# Recreation report: ${S.name}\n\n- Original: \`${i.selectors[0].selector}\` on ${DF.state.url}\n- Target: ${S.target} (generated)\n- Date: ${new Date().toISOString()}\n\n## Detected\n- Structure: ${c.elementCountOriginal} elements (observed)\n- Styles: computed values per element, non-default only (observed)\n- Framework hints: ${(i.framework.value || []).join(', ') || 'none'} (inferred)\n- Assets: ${i.assets.length} referenced; the recreation links them by original URL (not downloaded here - use Component ZIP for local copies)\n\n## Not captured\n- Event listeners, application state and animations driven by JavaScript are not rebuilt.\n- CSS :hover/:focus/@media variants are not captured: only the current computed state at the current viewport width.\n- Backend behaviour: unavailable.\n\n## Measured similarity (layout)\n${c.basis}\n\n| Check | Score |\n|---|---|\n| Structure | ${c.structure}% |\n| Position | ${c.position}% |\n| Size | ${c.size}% |\n| Style | ${c.style}% |\n| **Overall** | **${c.similarity}%** |\n\n## Refinement attempts\n${S.attempts.map((a, k) => `${k + 1}. ${a.pin === 'none' ? 'natural flow' : 'pinned sizes'} → ${a.cmp.similarity}%`).join('\n')}\n\n## Remaining differences\n${
     c.diffs
       .slice(0, 15)
       .map(
@@ -276,5 +276,5 @@ function reportMd(S, gen) {
           `- ${d.kind} on ${d.el}: ${JSON.stringify(d.original)} vs ${JSON.stringify(d.recreated)}`
       )
       .join('\n') || 'none measured'
-  }\n\n## Assumptions & recommendations\n- Responsive behaviour was captured only at the current width (${S.info.box.width}px element width). Re-run at other viewport widths for variants.\n- Replace generated class names with your own naming scheme and extract repeated groups into components.\n- Add behaviour (events, state) manually; consider the AI tab for a guided prompt.\n`;
+  }\n\n## Next steps\n- Responsive behaviour was captured only at the current width (${S.info.box.width}px element width). Re-run at other viewport widths for variants.\n- Replace generated class names with your own naming scheme and extract repeated groups into components.\n- Add behaviour (events, state) by hand, or use the AI tab to write a prompt for it.\n`;
 }

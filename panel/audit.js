@@ -235,7 +235,7 @@ registerTab('audit', 'Audit', async (v) => {
       h(
         'button',
         {
-          title: 'Security checks now live in their own tab: headers, cookies, exposed files, risky code and a full report.',
+          title: 'Open the Security tab: headers, cookies, exposed files, risky code and a full report.',
           on: { click: () => show('security') },
         },
         icon('security', 13),

@@ -1,4 +1,4 @@
-// Tokens tab: reverse-engineers a design system from computed styles (agent/tokens.js) and exports
+// Tokens tab: reads the design values a page uses from computed styles (agent/tokens.js) and exports
 // it as CSS variables, SCSS, W3C design-token JSON or a Tailwind theme (lib/tokens.js).
 const tokS = { raw: null, minCount: 2 };
 
@@ -27,7 +27,7 @@ function renderTokens(box) {
       `${raw.scanned} visible elements scanned (${raw.scope}). Values used fewer than ${plural(tokS.minCount, 'time')} are left out of the token set.`
     ),
     section(
-      `Colors (${t.colors.length})`,
+      `Colours (${t.colors.length})`,
       t.colors.length
         ? h(
             'div',
@@ -53,7 +53,7 @@ function renderTokens(box) {
               );
             })
           )
-        : h('div', { class: 'sev-info' }, 'No repeated colors.')
+        : h('div', { class: 'sev-info' }, 'No repeated colours.')
     ),
     t.colors.length > 1 ? section('Palette contrast (text row on background column)', paletteMatrix(t.colors)) : '',
     section(
@@ -402,11 +402,11 @@ registerTab('tokens', 'Tokens', async (v) => {
     h(
       'div',
       { class: 'sev-info' },
-      'Collects the colors, type scale, spacing, radii and shadows this page actually renders, and turns them into a token set you can drop into a project.'
+      'Lists the colours, font sizes, spacing, radii and shadows this page uses, and exports them as tokens.'
     ),
     box
   );
   if (tokS.raw) renderTokens(box);
   else
-    box.append(emptyState('No scan yet', 'Scan to extract the design system in use on this page.'));
+    box.append(emptyState('No scan yet', 'Scan to list the design values this page uses.'));
 });

@@ -243,9 +243,6 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
   });
 
 
-  // A small site for "Mirror this site": pages that link to each other, a page robots.txt keeps out,
-  // redirects inside and out of the site, a file that is not a page and a long chain of pages for
-  // the page limit.
   // Pictures that are sent only when the request says it comes from the demo site (its Referer), the way
   // apple.com sends its fonts. Every Referer received is kept so a test can see what was sent.
   const referers = [];
@@ -258,6 +255,9 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
   };
   const MIRROR_PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
   const mpage = (title, body, head = '') => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
+  // A small site for "Mirror this site": pages that link to each other, a page robots.txt keeps out,
+  // redirects inside and out of the site, a file that is not a page and a long chain of pages for
+  // the page limit.
   const mirror = await listen((req, res, u) => {
     const p = u.pathname;
     if (p === '/robots.txt') return text(res, 'User-agent: *\nDisallow: /private/\n');
@@ -327,8 +327,8 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
     return text(res, '<h1>Not Found</h1>', 'text/html', 404);
   });
 
-  // Bytes that look like a font and an image, so downloads have real binary content to carry.
-  // A real font (the one the panel ships), so a browser can load it from an exported ZIP.
+  // A real font (the one the panel ships), so a browser can load it from an exported ZIP, and a
+  // 1x1 PNG.
   const FONT_BYTES = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'fonts', 'source-serif-4-latin.woff2'));
   const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
   const demo = await listen((req, res, u) => {

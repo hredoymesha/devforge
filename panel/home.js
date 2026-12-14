@@ -1,5 +1,5 @@
-// Home: a starting point that makes the main tools easy to find. It shows whether DevForge can
-// work on the current page, one-click entry points for common jobs, and recent Workspace items.
+// Home: whether DevForge can work on the current page, one-click entry points for common jobs, and
+// recent Workspace items.
 
 const HOME_TILES = [
   { icon: 'build', title: 'Build a page from sections', text: 'Add ready-made sections such as a hero or a pricing table to the page, then edit and export them.', run: () => show('build') },
@@ -135,7 +135,7 @@ async function homeGlance(box) {
 
   await add(async () => {
     const u = await DFKeep.usage();
-    return card('home-card-data', 'Stored on this device', h('div', null, plural(u.itemCount, 'Workspace item') + ', ' + fmtBytes(u.itemBytes + u.localBytes)), h('div', { class: 'sev-info' }, plural(u.autoSavedScans, 'automatically saved scan') + ', ' + plural(u.perfPoints, 'performance reading') + '. Nothing leaves this browser.'), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Clean up')));
+    return card('home-card-data', 'Stored on this device', h('div', null, plural(u.itemCount, 'Workspace item') + ', ' + fmtBytes(u.itemBytes + u.localBytes)), h('div', { class: 'sev-info' }, plural(u.autoSavedScans, 'automatically saved scan') + ', ' + plural(u.perfPoints, 'performance reading') + '. Nothing is sent unless you start it.'), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Clean up')));
   });
 
   clear(box).append(...cards);
@@ -177,7 +177,7 @@ registerTab('home', 'Home', async (v) => {
     h(
       'div',
       { class: 'home-hero' },
-      h('h2', null, 'What would you like to do?'),
+      h('h2', null, 'Start here'),
       h('p', { class: 'sev-info' }, 'DevForge works on the page in your active tab. It has no server, and nothing is sent unless you start it.'),
       status1
     )

@@ -31,10 +31,10 @@ test('sensitive keys are redacted', () => {
 });
 
 test('ordinary keys that merely contain a sensitive fragment are kept', () => {
-  for (const key of ['author', 'design', 'designer', 'shipping', 'mapping', 'cardigan', 'passport', 'spinner', 'pass']) {
-    if (key === 'pass') continue; // "pass" on its own is treated as a password field
+  for (const key of ['author', 'design', 'designer', 'shipping', 'mapping', 'cardigan', 'passport', 'spinner']) {
     assert.equal(S.isSensitiveKey(key), false, key);
   }
+  // "pass" on its own is a password field.
   assert.equal(S.isSensitiveKey('pass'), true);
 });
 
@@ -65,7 +65,7 @@ test('isPrivateHost / blocksPrivate', () => {
   for (const host of ['example.com', '172.32.0.1', '8.8.8.8', 'fe80.example.com']) {
     assert.equal(S.isPrivateHost(host), false, host);
   }
-  // A trailing dot names the same host; it used to slip past the name checks.
+  // A trailing dot names the same host, so it must not slip past the name checks.
   for (const host of ['localhost.', 'app.localhost.', 'printer.local.', 'db.internal.', 'LOCALHOST']) assert.equal(S.isPrivateHost(host), true, host);
   assert.equal(S.blocksPrivate('http://localhost./admin', 'https://example.com/'), true);
   assert.equal(S.blocksPrivate('http://2130706433/', 'https://example.com/'), true, 'decimal IPv4 is normalised by URL');

@@ -3,7 +3,7 @@ registerTab('css', 'CSS', async (v) => {
     v.append(needsSelection());
     return;
   }
-  v.append(loading('Analyzing CSS'));
+  v.append(loading('Analysing CSS'));
   let c;
   try {
     c = await call('css', DF.state.h);

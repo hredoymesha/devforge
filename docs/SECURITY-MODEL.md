@@ -145,11 +145,11 @@ Fixed in 4.3.0 and covered by tests (`e2e/features.js`, blocks "Page agent again
 
 - A form answers to the names of its controls before its own properties, so a page could name an input
   `getAttribute` or `parentElement` and break an agent read, or make a loop that walks `parentElement`
-  run forever and freeze the tab. The agent now reads elements through `dom` (see `agent.js`), and
+  run forever and freeze the tab. The agent reads elements through `dom` (see `agent.js`), and
   ESLint stops new code from calling the shadowable properties directly.
-- The agent no longer skips an inline script because its id is `__df_bridge`. DevForge stopped using
-  that id long ago, so the check only let a page hide code from the scripts list, the Site download and
-  the Security scan.
+- The agent does not skip an inline script because its id is `__df_bridge`. DevForge does not use that
+  id, so such a check would only let a page hide code from the scripts list, the Site download and the
+  Security scan.
 - Pick mode ends when the panel closes. The agent holds a port to the panel while picking.
 
 Still open: DevForge removes its own highlight elements from a saved page by the id prefix `__df_`, so a

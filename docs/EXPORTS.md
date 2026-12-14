@@ -271,7 +271,7 @@ full.
 What is not done, and why:
 
 - API and XHR calls are listed, not sent again. Sending a request again can change data on the
-  server, so the Site download has always left these out. Network capture keeps their responses.
+  server, so the Site download leaves these out. Network capture keeps their responses.
 - Resources loaded before watching started are listed only if the browser still has their
   timing. Nothing before that point is recorded, and the file says so.
 - Frames, shadow roots and elements that are added and removed again are not watched.
@@ -448,7 +448,7 @@ bring the settings back later or on another computer:
 }
 ```
 
-- `settings` holds the theme, density, start tab, shortcuts, site access, scan history, capture size,
+- `settings` holds the theme, density, start tab, shortcuts, site access, how many scans to keep, capture size,
   clean-up and redirect choices. The last open tab and whether the welcome was seen stay with each
   install, so they are not in the file.
 - `rules` holds the Network tab's interception rules, and is there only when "Include the interception

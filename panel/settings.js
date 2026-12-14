@@ -14,7 +14,7 @@ const CAPS = [
     ['Reading AI replies by itself', 'There is no API or scraping. You paste the reply.'],
   ]],
   ['Not possible in an extension', [
-    ['Server code, private APIs and keys, original source without source maps, listeners added with addEventListener, closed shadow roots, frames from other sites', 'DevForge says so and never makes anything up.'],
+    ['Server code, private APIs and keys, original source without source maps, listeners added with addEventListener, closed shadow roots, frames from other sites', 'DevForge says it cannot see these.'],
   ]],
 ];
 
@@ -554,7 +554,7 @@ registerTab('settings', 'Settings', async (v) => {
       h(
         'div',
         null,
-        "Everything runs locally. DevForge makes no network requests of its own except those you trigger: asset downloads for an export (from the page's own sites), and opening an AI website with a prompt you chose to send. No analytics, no accounts, no API keys, no servers."
+        "Everything runs locally. DevForge makes no network requests of its own except those you trigger: asset downloads for an export (from the page's own sites), and opening the AI website you chose (the prompt goes only to your clipboard). No analytics, no accounts, no API keys, no servers."
       )
     ),
     section(

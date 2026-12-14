@@ -6,8 +6,8 @@
  *
  *   node e2e/run.js [--shots <dir>]
  *
- * Playwright is found with require('playwright'), then $PLAYWRIGHT_MODULE, then the global
- * location used in the cloud sessions. Set CHROME_PATH to use a specific Chromium.
+ * Playwright is found with require('playwright'), then $PLAYWRIGHT_MODULE, then
+ * /opt/node-tools/node_modules/playwright. Set CHROME_PATH to use a specific Chromium.
  *
  * The extension is copied to a scratch folder first and the copy's manifest is set to request host
  * access up front, so no permission prompt is needed. The repository's own manifest is never
@@ -336,7 +336,7 @@ async function main() {
       await sendSecrets(target);
       await target.waitForTimeout(300);
       const a = await target.evaluate(pageAttack, MARKER);
-      check('there is no window.__dfNet any more', a.globalType === 'undefined', JSON.stringify(a));
+      check('the page has no window.__dfNet global', a.globalType === 'undefined', JSON.stringify(a));
       check('the hidden entry point exists (exactly one), so the test is meaningful', a.entryCandidates === 1, JSON.stringify(a));
       check('it is not enumerable (Object.keys(window) does not list it)', a.entryEnumerable === false, JSON.stringify(a));
       check('a page script cannot get anything out of the entry point without the secret (' + a.tried + ' probes)', !a.leaked, JSON.stringify(a));
@@ -380,14 +380,14 @@ async function main() {
       await panel.close();
     }
 
-    console.log('\nPage agent hardening (findings from the line-by-line audit)');
+    console.log('\nPage agent hardening');
     {
       const { panel, target, errors } = await openPanel(env, vuln + 'agent-hostile');
       const sel = (css) => panel.evaluate((c) => call('selectBySelector', c), css);
       const big = await sel('#big');
       const t0 = Date.now();
       const comp = await panel.evaluate((h) => call('collectComponent', h, {}).then((r) => ({ ok: true, n: (r.html || '').length }), (e) => ({ ok: false, e: e.message })), big.h);
-      check('a style attribute with 20,000 unclosed url( finishes quickly (was quadratic)', comp.ok && Date.now() - t0 < 2500, JSON.stringify(comp) + ' ' + (Date.now() - t0) + ' ms');
+      check('a style attribute with 20,000 unclosed url( finishes within 2.5 s', comp.ok && Date.now() - t0 < 2500, JSON.stringify(comp) + ' ' + (Date.now() - t0) + ' ms');
       const t1 = Date.now();
       const map = await panel.evaluate(() => call('resourceMap').then((r) => ({ ok: true, nodes: r.nodes.length }), (e) => ({ ok: false, e: e.message })));
       check('resourceMap survives unparseable addresses (script src="http://[" and url("http://["))', map.ok && map.nodes > 1 && Date.now() - t1 < 2500, JSON.stringify(map));
@@ -657,7 +657,7 @@ async function main() {
       await panel.fill('#owner-pass', 'short');
       await panel.fill('#owner-pass2', 'short');
       await panel.click('button:has-text("Set up Owner mode")');
-      check('a weak passphrase is rejected with a spoken-friendly message and focus returns to the field', /at least 12/.test(await panel.locator('#owner-msg').innerText()) && (await panel.evaluate(() => document.activeElement.id)) === 'owner-pass');
+      check('a weak passphrase is rejected with a message and focus returns to the field', /at least 12/.test(await panel.locator('#owner-msg').innerText()) && (await panel.evaluate(() => document.activeElement.id)) === 'owner-pass');
       check('the message is an alert for screen readers', (await panel.locator('#owner-msg').getAttribute('role')) === 'alert');
       await panel.fill('#owner-pass', OWNER_PASS);
       await panel.fill('#owner-pass2', OWNER_PASS + 'x');
@@ -719,7 +719,7 @@ async function main() {
       await panel.evaluate(() => startCapture());
       await panel.click('button:has-text("Run isolation probe")');
       await panel.waitForSelector('text=cannot read DevForge data here', { timeout: 15000 });
-      check('the owner isolation probe reports a clean page world', true);
+      check('the owner isolation probe reports a clean page world', await panel.locator('text=cannot read DevForge data here').first().isVisible());
 
       // lock: nothing privileged is reachable any more
       await panel.click('button:has-text("Lock now")');

@@ -57,7 +57,7 @@ const AGENT_FILES = [
   'agent/pagesnap.js',
 ];
 // Bump whenever the agent API changes so pages holding an older copy get a fresh one.
-const AGENT_VERSION = 37;
+const AGENT_VERSION = 38;
 
 // Records what lib/stored.js left out of the saved data and tells the user once per new note.
 function noteIgnored(list) {

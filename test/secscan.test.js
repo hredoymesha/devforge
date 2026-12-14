@@ -173,6 +173,9 @@ test('cookies: script-readable heuristic vs exact flags, names only', () => {
   assert.ok(!ids(exact).includes('cookie-script-readable'));
   for (const id of ['cookie-samesite-none', 'cookie-long-lived', 'cookie-broad-domain']) assert.ok(ids(exact).includes(id), id);
   assert.ok(exact.every((f) => !/\btheme\b/.test(f.evidence)));
+  for (const f of [...inexact, ...exact]) for (const r of f.refs || []) assert.match(r, /^https:\/\/developer\.mozilla\.org\/en-US\/docs\/Web\/HTTP\//, r);
+  // The anchor has to exist on the MDN page, or the link opens at the top.
+  for (const f of [...inexact, ...exact]) assert.ok((f.refs || []).includes('https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies#block_access_to_your_cookies'), String(f.refs));
 });
 
 test('cookie flags that are unknown are not guessed', () => {

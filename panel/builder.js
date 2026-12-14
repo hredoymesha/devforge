@@ -615,7 +615,6 @@ registerTab('build', 'Builder', async (v) => {
   const CODE_PAUSE_MS = 600;
   let codeTimer = 0;
   function readTyped(text, kind) {
-    // Parsed into a document that is never shown: nothing in it runs or loads.
     const trusted = DFTrusted.html('<body>' + DFBuildTree.muteHandlers(text));
     const doc = new DOMParser().parseFromString(trusted, 'text/html');
     const nodes = [...doc.body.childNodes].filter((n) => n.nodeType === 1 || (n.nodeType === 3 && n.nodeValue.trim()));

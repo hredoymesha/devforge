@@ -123,7 +123,7 @@ test('an unknown page address fails closed instead of switching the private-addr
   assert.equal(called, false);
 });
 
-test('downloads revalidate instead of trusting any cached copy (force-cache served stale exports)', async () => {
+test('downloads revalidate instead of trusting any cached copy', async () => {
   let init;
   const fetchImpl = async (url, i) => ((init = i), { type: 'basic', ok: true, status: 200, url, headers: new Headers({ 'content-length': '2' }), body: { getReader: () => { let d = false; return { read: async () => (d ? { done: true } : ((d = true), { done: false, value: new Uint8Array([104, 105]) })), cancel: async () => {} }; } } });
   const r = await fetchBounded('https://public.example/a.css', { pageUrl: page, fetchImpl });

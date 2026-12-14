@@ -571,8 +571,8 @@ async function main() {
     await panel.close();
 
     /* ---------- preview on a page with smooth scrolling ---------- */
-    // The part is scrolled into view before the picture. With "scroll-behavior: smooth" the scroll used
-    // to be still moving when the picture was taken, so the preview was empty or missing.
+    // The part is scrolled into view before the picture. With "scroll-behavior: smooth" the scroll can
+    // still be moving when the picture is taken, so the export has to wait until it stops.
     console.log('\nExport: preview on a page with smooth scrolling');
     const sm = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/smooth`);
     const darkIn = (png) =>

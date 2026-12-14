@@ -9,7 +9,7 @@ const findings = [
   { id: 'lib-old', theme: 'misc', severity: 'low', title: 'Old library', resource: 'javascript:alert(1)' },
 ];
 
-test('a SARIF log has the schema, version, one run, one rule per finding kind and one result per finding', () => {
+test('a SARIF log has version 2.1.0, one run, one rule per finding kind and one result per finding', () => {
   const doc = D.toSarif(findings, { version: '4.4.0', endedAt: '2026-01-02T03:04:05.000Z' });
   assert.equal(doc.version, '2.1.0');
   assert.equal(doc.runs.length, 1);
