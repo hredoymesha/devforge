@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 35; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 36; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -1087,6 +1087,9 @@
           order++;
           if (rule.type === 1) {
             let hit = null;
+            // Most rules do not match: one test of the whole list skips them without splitting it.
+            // A list the browser will not test as a whole falls through to the per-selector check.
+            if (safe(() => !dom.matches(el, rule.selectorText), false)) continue;
             const sels = splitSelectors(rule.selectorText).map((s) => s.trim());
             for (const s of sels) {
               if (safe(() => dom.matches(el, s), false)) {
@@ -1189,8 +1192,14 @@
     varNames.forEach((v) => {
       vars[v] = cs.getPropertyValue(v).trim();
     });
-    // inherited text properties
+    // inherited text properties. Each ancestor's rules are read once: reading them per property went
+    // through every stylesheet up to nine times per ancestor, seconds on pages with large stylesheets.
     const inherited = {};
+    const ruleCache = new Map();
+    const rulesOf = (a) => {
+      if (!ruleCache.has(a)) ruleCache.set(a, matchedRules(a).matches);
+      return ruleCache.get(a);
+    };
     for (const p of [
       'color',
       'font-family',
@@ -1205,7 +1214,7 @@
       if (!winners[p]) {
         let a = parentOf(el);
         while (a && isEl(a)) {
-          const r = matchedRules(a).matches.find((m) => m.declarations.some((d) => d.prop === p));
+          const r = rulesOf(a).find((m) => m.declarations.some((d) => d.prop === p));
           if (r) {
             inherited[p] = {
               value: getComputedStyle(el).getPropertyValue(p),
@@ -2383,7 +2392,22 @@
           if (usedFamilies.has(fam)) {
             const t = absCssUrls(rule.cssText, curBase);
             out += t + '\n';
-            (t.match(/url\("([^"]+)"\)/g) || []).forEach((u) => fontUrls.push(u.slice(5, -2)));
+            // One file per face: the first one Chrome can use (woff2, woff, TrueType or OpenType). The
+            // other formats in src are older copies of the same font. A face the page never loaded is
+            // marked, so the export saves it after the pictures.
+            const srcs = (absCssUrls(rule.style.getPropertyValue('src') || '', curBase).match(/url\("[^"]+"\)(\s*format\([^)]*\))?/g) || []).map((m) => ({ u: m.match(/url\("([^"]+)"\)/)[1], f: (m.match(/format\(\s*["']?([\w-]+)/) || [])[1] || '' }));
+            const usable = (x) => (x.f ? /^(woff2|woff|truetype|opentype)$/i.test(x.f) : !/\.eot(\?|#|$)/i.test(x.u));
+            const pick = srcs.find(usable) || srcs[0];
+            if (pick) {
+              const norm = (v) => String(v || '').replace(/^["']|["']$/g, '').trim().toLowerCase();
+              const weight = norm(rule.style.getPropertyValue('font-weight')) || 'normal';
+              const style = norm(rule.style.getPropertyValue('font-style')) || 'normal';
+              let loaded = false;
+              safe(() => document.fonts.forEach((f) => {
+                if (f.status === 'loaded' && norm(f.family) === norm(fam) && norm(f.weight) === weight && norm(f.style) === style) loaded = true;
+              }));
+              fontUrls.push({ url: pick.u, loaded });
+            }
           }
         }
       }
@@ -2455,8 +2479,8 @@
     });
     const externalScripts = [...document.querySelectorAll('script[src]')].map((s) => s.src);
     const assets = assetsOf(el);
-    fontUrls.forEach((u) => {
-      if (!assets.some((a) => a.url === u)) assets.push({ type: 'font', url: u });
+    fontUrls.forEach(({ url, loaded }) => {
+      if (!assets.some((a) => a.url === url)) assets.push({ type: 'font', url, via: loaded ? '@font-face' : '@font-face, not loaded on this page' });
     });
     const handlers = [];
     nodes.forEach((n) =>
@@ -4008,20 +4032,25 @@
         const el = w.currentNode;
         const pos = getComputedStyle(el).position;
         if (pos !== 'fixed' && pos !== 'sticky') continue;
+        // A fixed element (a header bar) is hidden so it does not repeat on every slice. A sticky one
+        // keeps its place in the page, so it is drawn where it sits before it sticks (position static)
+        // and comes out whole across slices; hiding it cut off the part below the first slice.
+        const prop = pos === 'sticky' ? 'position' : 'visibility';
         hiddenFixed.push({
           el,
-          value: el.style.getPropertyValue('visibility'),
-          prio: el.style.getPropertyPriority('visibility'),
+          prop,
+          value: el.style.getPropertyValue(prop),
+          prio: el.style.getPropertyPriority(prop),
         });
-        el.style.setProperty('visibility', 'hidden', 'important');
+        el.style.setProperty(prop, pos === 'sticky' ? 'static' : 'hidden', 'important');
       }
       if (state.overlay) state.overlay.style.display = 'none';
       return { hidden: hiddenFixed.length };
     }
     if (!hide && hiddenFixed) {
-      for (const { el, value, prio } of hiddenFixed) {
-        if (value) el.style.setProperty('visibility', value, prio);
-        else el.style.removeProperty('visibility');
+      for (const { el, prop, value, prio } of hiddenFixed) {
+        if (value) el.style.setProperty(prop, value, prio);
+        else el.style.removeProperty(prop);
       }
       const count = hiddenFixed.length;
       hiddenFixed = null;

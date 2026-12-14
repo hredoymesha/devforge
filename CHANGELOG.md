@@ -86,6 +86,26 @@ Not released yet. Work in progress on the `next` branch.
 - `test/fonts.test.js` fails when a font family is set anywhere but the two tokens in `sidepanel.css`.
 
 ### Fixed
+- Export ZIP, Site download: sites that send a file only to requests from their own pages (apple.com does
+  this for its fonts, answering "404") gave nothing: 0 of 81 files on apple.com. DevForge's downloads now
+  carry the page's origin as `Referer` (for example `https://www.apple.com/`, not the page path), as the
+  browser does. See PRIVACY.md.
+- Export ZIP: every format of every font weight was downloaded (woff2, woff and ttf of each), so on
+  apple.com fonts the page never uses filled the 80-file limit before any picture. Now one file per face
+  is downloaded, the first format Chrome can use, and weights the page never loaded come after the
+  pictures.
+- Screenshot → Full page: a sticky side box (Wikipedia's Appearance menu, for example) that reached below
+  the first screen was cut off. It now comes out whole; fixed header bars still show once, at the top.
+- CSS tab: on pages with large stylesheets it showed "Analyzing CSS" for up to 10 seconds per element
+  (github.com about 7, youtube.com about 10). It read every stylesheet again for each inherited text
+  property and each parent element. Each parent is now read once, and a rule whose selectors cannot match
+  is skipped in one step. The same pages now take about 1 to 2 seconds, with the same result.
+- Export ZIP: when there was no `preview.png`, the README gave a vague reason. On theguardian.com the cookie
+  box fixes the page in place, so a part further down cannot be scrolled to. The README now says that the
+  page did not scroll to the part and that closing such a box and exporting again helps.
+- Screenshot → Full page: on systems that show scroll bars (Windows, Linux) each slice carried a piece of the
+  window's scroll bar, so the picture had a broken grey strip down its right edge. The slices are now cut to
+  the page without the scroll bars.
 - On a page with smooth scrolling (`scroll-behavior: smooth`), the preview picture in an Export ZIP could
   come out blank right after picking, because the page was still gliding. Screenshot's "Selected element"
   and "Full page" had the same problem. They now jump straight to the place and wait until the page stops.
@@ -163,7 +183,7 @@ Not released yet. Work in progress on the `next` branch.
 ### Changed
 - Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node
   7.2.0 (Node 24 actions), pinned by SHA.
-- The page agent is version 35.
+- The page agent is version 36.
 - Docs and messages reworded in plain language (Owner mode, security model, exports, live check).
 - Settings: the capability table is split into "Works fully", "Works with limits", "Only in some cases" and
   "Not possible in an extension", and each result label is explained on its own line.

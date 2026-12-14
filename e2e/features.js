@@ -3643,6 +3643,52 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- CSS tab: large stylesheets and a deep element ---------- */
+    console.log('\nCSS tab on a page with large stylesheets');
+    if (run('CssSpeed')) {
+      const { panel, target } = await openPanel(env, vuln);
+      // 12,000 rules that do not match, with three selectors each, and an element 26 levels down that sets
+      // none of the inherited text properties, so the tab looks for them in every ancestor.
+      await target.evaluate(() => {
+        const rules = Array.from({ length: 12000 }, (_, i) => `.nm${i} a, .nm${i} > span:hover, #nm${i}::before { margin: ${i % 7}px }`);
+        rules.push('.df-anc { color: rgb(1, 2, 3) }', 'p::before, #df-deep-target { letter-spacing: 1px }');
+        const st = document.createElement('style');
+        st.textContent = rules.join('\n');
+        document.head.append(st);
+        let box = document.body;
+        for (let i = 0; i < 25; i++) {
+          const d = document.createElement('div');
+          if (i === 10) d.className = 'df-anc';
+          box.append(d);
+          box = d;
+        }
+        const t = document.createElement('p');
+        t.id = 'df-deep-target';
+        t.textContent = 'Deep';
+        box.append(t);
+      });
+      // One plain pass over the rules on this machine, so the limit scales with the machine's speed.
+      const pass = await target.evaluate(() => {
+        const el = document.querySelector('#df-deep-target');
+        const t0 = performance.now();
+        for (let k = 0; k < 5; k++) for (const s of document.styleSheets) for (const rule of s.cssRules) if (rule.selectorText) el.matches(rule.selectorText);
+        return (performance.now() - t0) / 5;
+      });
+      const r = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#df-deep-target');
+        const t0 = performance.now();
+        const c = await call('css', d.h);
+        return { ms: Math.round(performance.now() - t0), color: c.inherited.color, rules: c.rules.map((x) => x.selector), spacing: c.winners['letter-spacing'] };
+      });
+      console.log('  (reading the CSS took ' + r.ms + ' ms; one pass over the rules ' + pass.toFixed(1) + ' ms; ratio ' + (r.ms / pass).toFixed(0) + ')');
+      // Each of the 26 ancestors needs one pass for the inherited properties, plus one for the element.
+      check('reading the CSS of an element 26 levels deep under 12,000 rules costs at most 42 passes over the rules', r.ms / pass <= 42, (r.ms / pass).toFixed(1) + ' passes');
+      check('the inherited colour still names the ancestor that sets it', !!r.color && r.color.inheritedFrom === 'div' && /rgb\(1, 2, 3\)/.test(r.color.value), JSON.stringify(r.color));
+      check('a rule whose selector list matches by one of its selectors is still listed', r.rules.includes('#df-deep-target') && r.spacing && r.spacing.value === '1px', JSON.stringify({ rules: r.rules, spacing: r.spacing }));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- the navigation notice belongs to the moment it was shown ---------- */
     console.log('\nNavigation notice');
     if (run('Notice')) {

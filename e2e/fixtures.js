@@ -246,6 +246,16 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
   // A small site for "Mirror this site": pages that link to each other, a page robots.txt keeps out,
   // redirects inside and out of the site, a file that is not a page and a long chain of pages for
   // the page limit.
+  // Pictures that are sent only when the request says it comes from the demo site (its Referer), the way
+  // apple.com sends its fonts. Every Referer received is kept so a test can see what was sent.
+  const referers = [];
+  const guarded = (req, res) => {
+    const ref = req.headers.referer || '';
+    referers.push({ url: req.url, ref, dest: req.headers['sec-fetch-dest'] || '' });
+    if (!ref.startsWith('http://127.0.0.1:' + demo.port + '/')) return text(res, 'not found', 'text/plain', 404);
+    res.writeHead(200, { 'content-type': 'image/png', 'access-control-allow-origin': '*' });
+    return res.end(MIRROR_PNG);
+  };
   const MIRROR_PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
   const mpage = (title, body, head = '') => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body>${body}</body></html>`;
   const mirror = await listen((req, res, u) => {
@@ -305,6 +315,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
     // A stylesheet behind a script address, the way Wikipedia serves its CSS from load.php.
     if (p === '/style.php') return text(res, 'h1{color:rgb(1,2,3)}', 'text/css; charset=utf-8');
     if (p === '/js/app.js') return text(res, `var key="${FAKE.aws}";`, 'application/javascript');
+    if (p === '/cdn/guarded.png') return guarded(req, res);
     if (p === '/img/logo.png' || p === '/img/bg.png' || p === '/img/big.png') {
       res.writeHead(200, { 'content-type': 'image/png' });
       return res.end(MIRROR_PNG);
@@ -400,6 +411,35 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
           '<img src="/demo/img/s0.png" alt="Bean" width="48" height="48" srcset="' +
           Array.from({ length: 90 }, (_, i) => '/demo/img/s' + (i + 1) + '.png ' + (i + 1) * 20 + 'w').join(', ') +
           '"></section></body></html>'
+      );
+    // A fixed header bar and a sticky side box taller than the window, for the full-page screenshot.
+    if (p === '/demo/sticky')
+      return html(
+        res,
+        '<!doctype html><html><head><title>Sticky</title><style>body{margin:0;padding-top:40px;background:#fff}#bar{position:fixed;top:0;left:0;right:0;height:40px;background:#00f}' +
+          '#wrap{display:flex}#side{position:sticky;top:40px;align-self:flex-start;width:200px;height:1300px;background:#0a0}#main{flex:1;height:3200px}</style></head>' +
+          '<body><div id="bar"></div><div id="wrap"><aside id="side"></aside><main id="main"><h1>Sticky</h1></main></div></body></html>'
+      );
+    // A page held still the way cookie boxes do it: the body is fixed in place, so nothing scrolls and
+    // a part further down cannot be brought into the window.
+    if (p === '/demo/locked')
+      return html(
+        res,
+        '<!doctype html><html><head><title>Locked</title><style>body{position:fixed;top:0;left:0;right:0;margin:0;overflow:hidden}#far{margin-top:3000px;height:60px;background:#c00}</style></head>' +
+          '<body><h1>Locked</h1><div id="far">Far down</div></body></html>'
+      );
+    // One family in two weights, each offered in three formats, of which the page uses weight 400 only.
+    if (p === '/demo/fonts') {
+      const face = (w) => `@font-face{font-family:"Brand Two";font-weight:${w};src:url(/demo/f/brand-${w}.woff2) format("woff2"),url(/demo/f/brand-${w}.woff) format("woff"),url(/demo/f/brand-${w}.ttf) format("truetype")}`;
+      return html(res, `<!doctype html><html><head><title>Fonts</title><style>${face(900)}${face(400)}#part h2{font-family:"Brand Two";font-weight:400}#part b{font-family:"Brand Two";font-weight:900;display:none}</style></head><body><section id="part"><h2>Two weights</h2><b>never shown</b><img src="/demo/bean.png" alt="Bean" width="20" height="20"></section></body></html>`);
+    }
+    if (/^\/demo\/f\/brand-\d+\.(woff2|woff|ttf)$/.test(p)) return bin(FONT_BYTES, 'font/woff2');
+    if (p === '/demo/guarded.png') return guarded(req, res);
+    // One picture from the site itself and one from another address, both sent only with the site's Referer.
+    if (p === '/demo/guarded')
+      return html(
+        res,
+        `<!doctype html><html><head><title>Guarded</title></head><body><section id="g"><h2>Guarded pictures</h2><img src="/demo/guarded.png" alt="Own" width="20" height="20"><img src="http://127.0.0.1:${mirror.port}/cdn/guarded.png" alt="Other" width="20" height="20"></section></body></html>`
       );
     if (p === '/demo/rich')
       return html(
@@ -558,6 +598,7 @@ document.getElementById('data').addEventListener('click', function () { fetch('/
   });
 
   return {
+    referers,
     vuln,
     spa,
     sink,

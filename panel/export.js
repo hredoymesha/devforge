@@ -349,7 +349,7 @@ registerTab('export', 'Export', async (v) => {
       h(
         'div',
         { class: 'sev-info' },
-        'Full page stitches scrolled captures (fixed/sticky bars are kept on the first slice only); very long pages are capped at 20 screens. Needs access to this tab (a click on the toolbar icon or all-sites access).'
+        'Full page stitches scrolled captures (a fixed bar shows once, at the top; a sticky part shows once, in its place); very long pages are capped at 20 screens. Needs access to this tab (a click on the toolbar icon or all-sites access).'
       ),
       h('div', { id: 'shot-out' })
     ),
@@ -521,19 +521,26 @@ async function shot(mode) {
           )
         );
     } else {
-      const m = await exec(() => ({
-        sh: document.documentElement.scrollHeight,
-        vh: innerHeight,
-        vw: innerWidth,
-        dpr: devicePixelRatio,
-        sy: scrollY,
-      }));
-      const n = Math.max(1, Math.min(20, Math.ceil(m.sh / m.vh)));
+      // cw and ch are the visible page without the window's scroll bars. The picture of the window includes
+      // them, so each slice is cut to that size, and the slices are ch apart.
+      const m = await exec(() => {
+        const root = document.compatMode === 'CSS1Compat' ? document.documentElement : document.body;
+        return {
+          sh: document.documentElement.scrollHeight,
+          vh: innerHeight,
+          vw: innerWidth,
+          cw: root.clientWidth || innerWidth,
+          ch: root.clientHeight || innerHeight,
+          dpr: devicePixelRatio,
+          sy: scrollY,
+        };
+      });
+      const n = Math.max(1, Math.min(20, Math.ceil(m.sh / m.ch)));
       const parts = [];
       await call('clearHighlight');
       try {
         for (let i = 0; i < n; i++) {
-          const y = Math.min(i * m.vh, Math.max(0, m.sh - m.vh));
+          const y = Math.min(i * m.ch, Math.max(0, m.sh - m.ch));
           await settledScroll(y);
           // Fixed/sticky headers would repeat on every slice: keep them on the first one only.
           if (i === 1) await call('fixedToggle', true);
@@ -549,11 +556,13 @@ async function shot(mode) {
       }
       const s = parts[0].img.width / m.vw;
       canvas = document.createElement('canvas');
-      canvas.width = parts[0].img.width;
-      canvas.height = Math.min(m.sh, n * m.vh) * s;
+      const sw = Math.round(m.cw * s),
+        sh = Math.round(m.ch * s);
+      canvas.width = sw;
+      canvas.height = Math.round(Math.min(m.sh, n * m.ch) * s);
       const ctx = canvas.getContext('2d');
-      parts.forEach((p) => ctx.drawImage(p.img, 0, p.y * s));
-      if (n * m.vh < m.sh)
+      parts.forEach((p) => ctx.drawImage(p.img, 0, 0, sw, sh, 0, Math.round(p.y * s), sw, sh));
+      if (n * m.ch < m.sh)
         out.append(
           h('div', { class: 'sev-warn' }, 'Page is longer than 20 screens; the bottom was cut off.')
         );

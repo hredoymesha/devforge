@@ -643,6 +643,30 @@ async function main() {
     await sm.target.evaluate(() => window.glide());
     const fullShot = await shotShare('full', { x: 250, y: tops[1], w: 224, h: 34 });
     check('Screenshot, Full page: the slices line up while the page scrolls by itself', fullShot > 0.05, 'dark share in the heading area ' + fullShot.toFixed(3));
+    // The window's scroll bar is not part of the page: a stitched picture would show a piece of it at the
+    // right edge of every slice. The page background is #fff7f0 all the way to the right, except beside the
+    // page's own scrolling box #box, whose scroll bar is part of the page.
+    const boxRows = await sm.target.evaluate(() => { const r = document.querySelector('#box').getBoundingClientRect(); return [r.top + scrollY, r.bottom + scrollY, document.documentElement.clientWidth]; });
+    const edge = await sm.panel.evaluate(async ([top, bottom, cw]) => {
+      const img = document.querySelector('#shot-out img');
+      await img.decode();
+      const cv = document.createElement('canvas');
+      cv.width = 3;
+      cv.height = img.naturalHeight;
+      const x = cv.getContext('2d');
+      x.drawImage(img, img.naturalWidth - 3, 0, 3, img.naturalHeight, 0, 0, 3, img.naturalHeight);
+      const px = x.getImageData(0, 0, 3, img.naturalHeight).data;
+      const k = img.naturalWidth / cw;
+      let off = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const row = Math.floor(i / 4 / 3) / k;
+        if (row >= top - 1 && row <= bottom + 1) continue;
+        if (Math.abs(px[i] - 255) + Math.abs(px[i + 1] - 247) + Math.abs(px[i + 2] - 240) > 12) off++;
+      }
+      return { off, n: px.length / 4, w: img.naturalWidth };
+    }, boxRows);
+    const bar = await sm.target.evaluate(() => innerWidth - document.documentElement.clientWidth);
+    check('Screenshot, Full page: no piece of the scroll bar at the right edge', edge.off === 0, `${edge.off} of ${edge.n} edge pixels are not the page background; picture ${edge.w} px wide; scroll bar ${bar} px`);
     const leftover = await sm.target.evaluate(() => [document.documentElement.getAttribute('style'), document.body.getAttribute('style'), document.querySelector('#box').getAttribute('style'), getComputedStyle(document.documentElement).scrollBehavior]);
     check('the page keeps its own smooth scrolling and gets no style attribute from DevForge', leftover[0] === null && leftover[1] === null && leftover[2] === null && leftover[3] === 'smooth', JSON.stringify(leftover));
     await sm.panel.close();
@@ -668,6 +692,100 @@ async function main() {
     check('the README shows the files left out', /not downloaded: the limit of 80 files per export was reached/.test(zipRead(szZip, szRoot + 'README.md')));
     await sz.panel.close();
     await sz.target.close();
+
+    /* ---------- full page with a fixed bar and a tall sticky box ---------- */
+    console.log('\nScreenshot, Full page: fixed bar and sticky side box');
+    const st = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/sticky`);
+    await st.target.bringToFront();
+    await st.panel.evaluate(() => show('export'));
+    await st.panel.waitForSelector('#shot-out', { state: 'attached' });
+    const stRows = await st.panel.evaluate(async () => {
+      await shot('full');
+      const img = document.querySelector('#shot-out img');
+      await img.decode();
+      const cv = document.createElement('canvas');
+      cv.width = img.naturalWidth;
+      cv.height = img.naturalHeight;
+      const x = cv.getContext('2d');
+      x.drawImage(img, 0, 0);
+      const k = img.naturalWidth / (await exec(() => document.documentElement.clientWidth));
+      // For each page row (in CSS pixels): is the pixel at x=100 (the side box) green, at x=400 blue?
+      const rows = [];
+      for (let y = 0; y < img.naturalHeight / k; y += 5) {
+        const a = x.getImageData(Math.round(100 * k), Math.round(y * k), 1, 1).data;
+        const b = x.getImageData(Math.round(400 * k), Math.round(y * k), 1, 1).data;
+        rows.push({ y, green: a[1] > 120 && a[0] < 60 && a[2] < 60, blue: b[2] > 200 && b[0] < 60 && b[1] < 60 });
+      }
+      return rows;
+    });
+    const blueBelow = stRows.filter((r) => r.y > 45 && r.blue).length;
+    const side = stRows.filter((r) => r.y >= 45 && r.y <= 1335);
+    const greenShare = side.filter((r) => r.green).length / side.length;
+    check('the fixed bar shows once, at the top', stRows.some((r) => r.y < 35 && r.blue) && blueBelow === 0, blueBelow + ' rows of the bar further down');
+    check('a sticky box taller than the window comes out whole', greenShare > 0.98, (greenShare * 100).toFixed(1) + '% of its rows');
+    await st.panel.close();
+    await st.target.close();
+
+    /* ---------- one file per font face ---------- */
+    console.log('\nExport: a font offered in several formats and weights');
+    const ft = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/fonts`);
+    await ft.target.evaluate(() => document.fonts.ready);
+    await selectPart(ft.panel, '#part');
+    await ft.panel.evaluate(() => show('export'));
+    await ft.panel.waitForSelector('#el-zip:not([disabled])');
+    await ft.target.bringToFront();
+    const ftZip = await saveDownload(ft.panel, () => ft.panel.click('#el-zip'), scratch, 'fonts.zip');
+    const ftNames = zipList(ftZip);
+    const ftRoot = ftNames.find((n) => /README\.md$/.test(n)).replace(/README\.md$/, '');
+    const ftData = JSON.parse(zipRead(ftZip, ftRoot + 'data/assets.json'));
+    const fontFiles = ftNames.filter((n) => /assets\/.*brand-\d+\./.test(n)).map((n) => n.split('/').pop());
+    check('only the woff2 of each font face is downloaded, not the older formats', fontFiles.length === 2 && fontFiles.every((n) => /\.woff2$/.test(n)) && !ftData.downloads.some((d) => /brand-\d+\.(woff|ttf)$/.test(d.url)), fontFiles.join(', '));
+    const used = ftData.assets.find((a) => /brand-400\.woff2$/.test(a.url)), unused = ftData.assets.find((a) => /brand-900\.woff2$/.test(a.url));
+    // Saved files are numbered in the order they were downloaded (01-, 02-, …).
+    const order = (w) => parseInt(fontFiles.find((n) => n.includes('brand-' + w)) || 'NaN', 10);
+    check('a weight the page never loaded is marked so and saved after the used one', !!used && !!unused && used.via === '@font-face' && /not loaded/.test(unused.via) && order(400) < order(900), JSON.stringify({ used, unused, fontFiles }));
+    const ftCss = zipRead(ftZip, ftRoot + 'css/styles.css');
+    check('the exported CSS still lists every format, the woff2 pointing at the saved file', /brand-400\.woff"/.test(ftCss) && /brand-400\.ttf"/.test(ftCss) && /url\("\.\.\/assets\/\d+-brand-400\.woff2"\)/.test(ftCss), (ftCss.match(/@font-face[^}]*brand-400[^}]*}/) || ['no @font-face'])[0].slice(0, 300));
+    await ft.panel.close();
+    await ft.target.close();
+
+    /* ---------- a page that will not scroll ---------- */
+    console.log('\nExport: a part the page will not scroll to');
+    const held = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/locked`);
+    await selectPart(held.panel, '#far');
+    await held.panel.evaluate(() => show('export'));
+    await held.panel.waitForSelector('#el-zip:not([disabled])');
+    await held.target.bringToFront();
+    const heldZip = await saveDownload(held.panel, () => held.panel.click('#el-zip'), scratch, 'locked.zip');
+    const heldNames = zipList(heldZip);
+    const heldRoot = heldNames.find((n) => /README\.md$/.test(n)).replace(/README\.md$/, '');
+    const heldNote = (zipRead(heldZip, heldRoot + 'README.md').match(/^- preview\.png: .*$/m) || ['no preview note'])[0];
+    check('without a preview, the README says the page did not scroll to the part and what to close', !heldNames.includes(heldRoot + 'preview.png') && /did not scroll/.test(heldNote) && /cookie/.test(heldNote), heldNote);
+    await held.panel.close();
+    await held.target.close();
+
+    /* ---------- files sent only to requests from the site ---------- */
+    console.log('\nExport: pictures a site sends only with its own Referer');
+    const gd = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/guarded`);
+    const pageShows = await gd.target.evaluate(async () => {
+      await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+      return [...document.images].filter((i) => i.naturalWidth > 0).length;
+    });
+    await selectPart(gd.panel, '#g');
+    await gd.panel.evaluate(() => show('export'));
+    await gd.panel.waitForSelector('#el-zip:not([disabled])');
+    await gd.target.bringToFront();
+    fx.referers.length = 0;
+    const gdZip = await saveDownload(gd.panel, () => gd.panel.click('#el-zip'), scratch, 'guarded.zip');
+    const gdNames = zipList(gdZip);
+    check('the page itself shows both pictures', pageShows === 2, pageShows + ' of 2');
+    check('the export saves a picture from the site that needs its Referer', gdNames.some((n) => /assets\/\d+-guarded\.png$/.test(n)) && gdNames.filter((n) => /assets\/\d+-guarded/.test(n)).length === 2, gdNames.filter((n) => /assets\//.test(n)).join(', '));
+    // What DevForge sent: the site's address only (as a browser does for another site), not the page path.
+    const sent = fx.referers.filter((r) => r.dest !== 'image').map((r) => r.ref);
+    const origin = `http://127.0.0.1:${fx.demo.port}/`;
+    check('DevForge sends only the site address as Referer, not the page path', sent.length >= 2 && sent.every((r) => r === origin), JSON.stringify(fx.referers));
+    await gd.panel.close();
+    await gd.target.close();
 
     /* ---------- secrets check before an export ---------- */
     console.log('\nExport: secrets check');

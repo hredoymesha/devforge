@@ -52,10 +52,21 @@ test('install() fails closed when the API is missing, and sets both rules when p
   await assert.rejects(() => G.install({}, 'id', 'http://a.test/'), /unavailable/);
   const calls = [];
   const api = { declarativeNetRequest: { updateSessionRules: async (o) => calls.push(o) } };
-  assert.equal(await G.install(api, 'id', 'http://localhost:3000/'), 8);
-  assert.deepEqual(calls[0].removeRuleIds, [...G.BLOCK_RULE_IDS, G.ALLOW_RULE_ID]);
-  assert.equal(calls[0].addRules.length, 8);
+  assert.equal(await G.install(api, 'id', 'http://localhost:3000/'), 9);
+  assert.deepEqual(calls[0].removeRuleIds, [...G.BLOCK_RULE_IDS, G.ALLOW_RULE_ID, G.REFERER_RULE_ID]);
+  assert.equal(calls[0].addRules.length, 9);
   assert.equal(await G.install(api, 'id', 'not a url'), 7, 'no exception for an unparseable page address');
+  assert.equal(await G.install(api, 'id', 'chrome://settings/'), 8, 'no Referer for a page that is not on the web');
+});
+
+test('refererRule: the page origin only, for this extension\'s own requests, above the allow rule', () => {
+  const r = G.refererRule('https://www.apple.com/shop/buy-iphone?color=blue#top', 'ext');
+  assert.deepEqual(r.action, { type: 'modifyHeaders', requestHeaders: [{ header: 'referer', operation: 'set', value: 'https://www.apple.com/' }] });
+  assert.deepEqual(r.condition.initiatorDomains, ['ext']);
+  assert.ok(r.priority > G.allowRule('https://www.apple.com/', 'ext').priority, 'an allow rule of higher priority would stop the header');
+  assert.equal(G.refererRule('http://127.0.0.1:8080/a/b', 'ext').action.requestHeaders[0].value, 'http://127.0.0.1:8080/');
+  assert.throws(() => G.refererRule('file:///C:/x.html', 'ext'));
+  assert.ok(!G.BLOCK_RULE_IDS.includes(G.REFERER_RULE_ID) && G.REFERER_RULE_ID !== G.ALLOW_RULE_ID);
 });
 
 // The network rule and the host-name check are two implementations of one policy. Every address

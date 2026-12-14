@@ -42,6 +42,10 @@ Exports, the Site download, source-map recovery and the Subresource Integrity he
   rule cannot be installed, following redirects is refused.
 - Every fetch has a size and time limit, uses `credentials: 'omit'` unless same-origin is required,
   and revalidates instead of trusting a cached copy.
+- The same session rules give DevForge's own downloads a `Referer` of the open page's origin (for
+  example `https://www.apple.com/`, never the path), as a browser sends to another site. Some sites
+  answer "not found" to a request without it. The rule changes no other header and does not apply to
+  requests the page makes.
 
 Limit: a public-looking name that resolves to a private address (DNS rebinding) cannot be seen by
 an extension, so host-name checks and the redirect rule do not catch it.

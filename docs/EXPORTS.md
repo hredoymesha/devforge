@@ -55,9 +55,11 @@ the output: **format code** (readable indentation, on by default; off keeps the 
 the browser serialised it) and **include a preview picture** (uses the visible-tab capture, so the
 part is scrolled into view and the tab must stay visible for a moment).
 
-An export downloads at most 80 images, fonts and media files. Fonts and the picture each image shows
-come first; the other sizes an image offers (`srcset`) fill the rest. Every file that was left out is
-listed in `data/assets.json` and the README with the reason.
+An export downloads at most 80 images, fonts and media files. Fonts the page uses and the picture each
+image shows come first; the other sizes an image offers (`srcset`) and font weights the page never loaded
+fill the rest. Of each `@font-face`, only the first format Chrome can use (usually woff2) is downloaded;
+`css/styles.css` still lists the others. Every file that was left out is listed in `data/assets.json` and
+the README with the reason.
 
 The buttons beside the ZIP download one file each: Outer HTML, Inner HTML, CSS, JavaScript (handlers,
 inline scripts and script-file fragments joined), Documentation (the README) and Metadata.

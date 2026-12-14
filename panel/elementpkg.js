@@ -16,11 +16,19 @@ function elpkgPretty(kind, text) {
   }
 }
 
+// Why the last elpkgPreview call returned no picture, for the README.
+let elpkgPreviewMiss = '';
 // A PNG of the part as it is drawn now, using the visible-tab capture. Returns null when the
 // browser refuses (no access, part outside the viewport) so the export can go on without it.
 async function elpkgPreview(handle) {
+  elpkgPreviewMiss = 'the browser did not allow a capture of this part (no screenshot permission).';
   try {
     const { box, img } = await captureElement(handle);
+    // Still outside the window after scrolling to it: the page did not move. Cookie and sign-in boxes
+    // often hold the page still this way until they are closed.
+    if (box.y >= box.vh || box.y + box.h <= 0 || box.x >= box.vw || box.x + box.w <= 0)
+      elpkgPreviewMiss = 'the part is outside the window and the page did not scroll to it. A cookie or sign-in box can hold a page still: close it and export again.';
+    else elpkgPreviewMiss = 'the part has no size on the page.';
     const sx = img.width / box.vw;
     const cx = Math.max(0, box.x * sx),
       cy = Math.max(0, box.y * sx),
@@ -33,7 +41,8 @@ async function elpkgPreview(handle) {
     canvas.getContext('2d').drawImage(img, cx, cy, cw, ch, 0, 0, cw, ch);
     const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
-  } catch (_) {
+  } catch (e) {
+    if (!/permission/i.test(e.message)) elpkgPreviewMiss = e.message;
     return null; // a preview is a bonus; the code files do not depend on it
   }
 }
@@ -131,10 +140,11 @@ async function elpkgFetchAssets(list, files) {
   const FETCH = new Set(['image', 'background-image', 'media', 'font']);
   for (const x of list)
     if (x.url && !FETCH.has(x.type) && x.type !== 'svg-inline') report.push({ url: x.url, status: 'listed, not downloaded (' + x.type + (x.via ? ': ' + x.via : '') + ')' });
-  // At most 80 files. Fonts and the picture each image shows now come first; the other sizes an image
-  // offers (srcset) only fill what is left, so a part with many responsive images still gets its fonts.
+  // At most 80 files. Fonts the page uses and the picture each image shows come first; the other sizes
+  // an image offers (srcset) and fonts the page never loaded only fill what is left, so a part with many
+  // responsive images still gets its fonts, and a long list of font weights does not push out pictures.
   const all = list.filter((x) => x.url && FETCH.has(x.type) && /^(https?:|data:)/.test(x.url));
-  const later = (x) => (/srcset/.test(x.via || '') ? 1 : 0);
+  const later = (x) => (/srcset|not loaded/.test(x.via || '') ? 1 : 0);
   const ranked = all.map((x, i) => [x, i]).sort((p, q) => later(p[0]) - later(q[0]) || p[1] - q[1]).map((p) => p[0]);
   const targets = ranked.slice(0, ELPKG_MAX_ASSETS);
   for (const x of ranked.slice(ELPKG_MAX_ASSETS)) report.push({ url: x.url, status: 'not downloaded: the limit of ' + ELPKG_MAX_ASSETS + ' files per export was reached' });
@@ -371,7 +381,7 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
     onStep('Capturing a preview image');
     const png = await elpkgPreview(handle);
     if (png) add('preview.png', png, 'A picture of the part as drawn in the browser when it was exported.');
-    else notes.push({ path: '(preview.png)', note: 'Not written: the browser did not allow a capture of this part (outside the visible area, or no screenshot permission).' });
+    else notes.push({ path: '(preview.png)', note: 'Not written: ' + elpkgPreviewMiss });
   }
 
   // Resources the page loaded after its first render, when the user watched for them. Each one that
