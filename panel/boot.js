@@ -574,6 +574,7 @@ async function restoreSelection() {
       const d = await call('select', hnd);
       DF.state.h = d.h;
       DF.state.info = d;
+      status('Selected ' + d.selectors[0].selector, 'ok');
     }
   } catch (_) {
     /* restricted page or no access: nothing to restore */
@@ -582,6 +583,8 @@ async function restoreSelection() {
 const SELECTION_TABS = ['inspect', 'css', 'export', 'recreate'];
 chrome.tabs.onActivated.addListener(async () => {
   resetSelection();
+  // The line named the part on the tab left behind; other messages (an export still running) stay.
+  if (/^Selected /.test($('#status-text').textContent)) status('');
   try {
     await activeTab();
     await restoreSelection();

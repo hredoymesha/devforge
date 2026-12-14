@@ -776,6 +776,33 @@ async function main() {
     await held.panel.evaluate(() => shot('element'));
     const goneText = await held.panel.evaluate(() => document.querySelector('#status-text').textContent);
     check('Screenshot, Selected element: a hidden part is reported as having no size', /no size/.test(goneText) && !/cookie/.test(goneText), goneText);
+    // The green line under the tabs names the selected part. A part chosen with the Inspect search is
+    // named there too, and a selection made on another browser tab is not shown on this one.
+    const other = await env.ctx.newPage();
+    await other.goto(`http://127.0.0.1:${fx.demo.port}/demo/rich`);
+    const otherId = await env.sw.evaluate(async (u) => {
+      for (const t of (await chrome.tabs.query({ url: u })).sort((a, b) => b.id - a.id)) if (await chrome.tabs.get(t.id).then(() => true, () => false)) return t.id;
+    }, `http://127.0.0.1:${fx.demo.port}/demo/rich`);
+    await held.target.bringToFront();
+    // Let the panel finish its own work for the tab change before searching.
+    await new Promise((r) => setTimeout(r, 1000));
+    await held.panel.evaluate(() => show('inspect'));
+    await held.panel.fill('#insp-q', 'body');
+    await held.panel.selectOption('#insp-mode', 'select-css');
+    await held.panel.click('button:text-is("Go")');
+    await held.panel.waitForFunction(() => DF.state.info && DF.state.info.tag === 'body', null, { timeout: 5000 }).catch(() => {});
+    const searchLine = await held.panel.evaluate(() => document.querySelector('#status-text').textContent);
+    check('a part chosen with the Inspect search is named on the status line', /^Selected .*body/.test(searchLine), searchLine);
+    await held.panel.evaluate((id) => {
+      chrome.tabs.query = async () => [await chrome.tabs.get(id)];
+    }, otherId);
+    await env.sw.evaluate((id) => chrome.tabs.update(id, { active: true }), otherId);
+    await held.panel.waitForFunction((id) => DF.state.tabId === id, otherId, { timeout: 5000 }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 1000));
+    const otherLine = await held.panel.evaluate(() => (document.querySelector('#status').hidden ? '' : document.querySelector('#status-text').textContent));
+    const onOther = await held.panel.evaluate((id) => DF.state.tabId === id, otherId);
+    check('after moving to another browser tab, the status line no longer names the part on the first tab', onOther && !/Selected/.test(otherLine), otherLine);
+    await other.close();
     await held.panel.close();
     await held.target.close();
 

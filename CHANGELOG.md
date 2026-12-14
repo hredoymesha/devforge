@@ -110,6 +110,9 @@ Not released yet. Work in progress on the `next` branch.
 - Pictures listed in a `srcset` without a space after the comma (`a.jpg 1024w,b.jpg 1536w`, as on
   bbc.com) were read as one wrong address, and an address with commas in it (`w_40,h_40` on image CDNs)
   was cut in two. Export ZIP, the site copy and the Site tab now read a `srcset` the way the browser does.
+- The green line under the tabs kept naming the part picked on another browser tab after you moved to
+  a new one, and a part chosen with the Inspect search, the DOM tree or Parent/Child was not named there
+  at all. Now it always names the part DevForge is working on.
 - Screenshot → Full page: on systems that show scroll bars (Windows, Linux) each slice carried a piece of the
   window's scroll bar, so the picture had a broken grey strip down its right edge. The slices are now cut to
   the page without the scroll bars.

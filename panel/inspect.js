@@ -372,6 +372,7 @@ function nodeRow(n, depth) {
 function setSelection(d, row) {
   DF.state.h = d.h;
   DF.state.info = d;
+  if (d.selectors && d.selectors[0]) status('Selected ' + d.selectors[0].selector, 'ok');
   if (treeSel) treeSel.classList.remove('sel');
   if (row) {
     row.classList.add('sel');
