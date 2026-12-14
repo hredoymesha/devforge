@@ -2827,11 +2827,11 @@ async function main() {
       // The stylesheet served from /style.php?v=1 is saved with a .css ending, so it loads from disk.
       const phpCss = require('../lib/site.js').urlToPath(site + '/style.php.css?v=1', new Map()).split('/').pop();
       const iconSvg = require('../lib/site.js').urlToPath(site + '/icons.svg?name=dot', new Map()).split('/').pop();
-      const filesWant = ['css/site.css', phpCss, iconSvg, 'js/app.js', 'img/logo.png', 'img/bg.png', 'img/big.png', 'img/icon.svg', 'fonts/a.woff2'].map((x) => 'site/' + host + '/' + x);
+      const filesWant = ['css/site.css', phpCss, iconSvg, 'js/app.js', 'img/logo.png', 'img/bg.png', 'img/big.png', 'img/w_9,h_9/cdn.png', 'img/icon.svg', 'fonts/a.woff2'].map((x) => 'site/' + host + '/' + x);
       // _devforge-secrets.md is the note the secrets check adds when it masks something.
       const want = ['README.md', '_devforge-secrets.md', '_devforge/report.json', 'index.html', ...pagesWant, ...filesWant].sort();
       check('10 pages of the site and the files they use are in the ZIP, and nothing else', JSON.stringify(names) === JSON.stringify(want), names.join(' '));
-      check('the panel says what was copied, what failed and what robots.txt kept out', /^Copied 10 pages and 9 files \([^)]+\), 2 could not be read, 1 left out because of robots\.txt\./.test(msg), msg);
+      check('the panel says what was copied, what failed and what robots.txt kept out', /^Copied 10 pages and 10 files \([^)]+\), 2 could not be read, 1 left out because of robots\.txt\./.test(msg), msg);
       const reqs = fx.mirror.log.slice(logFrom).map((r) => r.url);
       check('robots.txt is read first, and the page it keeps out is never requested', reqs[0] === '/robots.txt' && !reqs.some((u) => u.startsWith('/private/')), reqs.slice(0, 5).join(' '));
       check('files that are not pages, and pages of other sites, are not requested as pages', !reqs.includes('/report.pdf') && !reqs.includes('/chain/7'), reqs.join(' '));
@@ -2849,6 +2849,9 @@ async function main() {
       check('links between copied pages point at the copies, others at the live site', home.includes('href="about.html"') && home.includes('href="docs/index.html"') && home.includes('href="docs/intro.html#top"') && home.includes('href="chain/1.html"') && home.includes(`href="${site}/private/plans"`) && home.includes('href="about.html">Old') && home.includes('href="https://other.example/"'), home.slice(0, 900));
       check('the page uses the copied stylesheet, script and image', home.includes('href="css/site.css"') && home.includes('href="' + phpCss + '"') && /\.css$/.test(phpCss) && home.includes('src="js/app.js"') && home.includes('src="img/logo.png"'), home.slice(0, 600));
       check('a <style> in a copied page carries its mask icon too', /\.tag\{mask-image:url\("data:image\/svg\+xml;base64,/.test(home), (home.match(/<style>[^<]*\.tag[^<]*<\/style>/) || [''])[0].slice(0, 200));
+      const docsSets = zread('site/' + host + '/docs/index.html').match(/srcset="[^"]*"/g) || [];
+      // A srcset may leave out the space after a comma, and a picture address may hold commas (image CDNs).
+      check('a srcset with no space after a comma, or with commas in an address, points at the copies', docsSets.includes('srcset="../img/logo.png 1x, ../img/big.png 2x"') && /^srcset="\.\.\/img\/w_9(,|%2C)h_9\/cdn\.png 2x"$/.test(docsSets[1]), docsSets.join(' '));
       const intro = zread('site/' + host + '/docs/intro.html');
       check('a page in a folder links back with a relative path', intro.includes('href="../about.html"') && intro.includes('href="index.html"'), intro);
       const css = zread('site/' + host + '/css/site.css');
@@ -2858,7 +2861,7 @@ async function main() {
       check('the secrets check masked the key in the copied script', asked && !zread('site/' + host + '/js/app.js').includes(FAKE.aws), String(asked));
       const index = zread('index.html');
       check('index.html lists the copied pages with their titles', (index.match(/<li>/g) || []).length === 10 && index.includes('>About us</a>') && index.includes(`href="site/${host}/docs/intro.html"`), index.slice(0, 500));
-      check('the README says what the copy is and how it was made', /^# Copy of http:\/\/127\.0\.0\.1:\d+\//.test(zread('README.md')) && /10 pages and 9 files/.test(zread('README.md')) && /one at a time, 0\.3 s apart/.test(zread('README.md')));
+      check('the README says what the copy is and how it was made', /^# Copy of http:\/\/127\.0\.0\.1:\d+\//.test(zread('README.md')) && /10 pages and 10 files/.test(zread('README.md')) && /one at a time, 0\.3 s apart/.test(zread('README.md')));
       // The copy works from disk: the stylesheet loads and a link opens the copied page.
       const dir = path.join(files, 'open');
       fs.mkdirSync(dir);
@@ -3652,6 +3655,8 @@ async function main() {
       await target.evaluate(() => {
         const rules = Array.from({ length: 12000 }, (_, i) => `.nm${i} a, .nm${i} > span:hover, #nm${i}::before { margin: ${i % 7}px }`);
         rules.push('.df-anc { color: rgb(1, 2, 3) }', 'p::before, #df-deep-target { letter-spacing: 1px }');
+        // Two ancestors set the font: the nearer one is the one to name.
+        rules.push('.df-far-font { font-family: serif }', '#df-near-font { font-family: monospace }');
         const st = document.createElement('style');
         st.textContent = rules.join('\n');
         document.head.append(st);
@@ -3659,6 +3664,8 @@ async function main() {
         for (let i = 0; i < 25; i++) {
           const d = document.createElement('div');
           if (i === 10) d.className = 'df-anc';
+          if (i === 4) d.className = 'df-far-font';
+          if (i === 18) d.id = 'df-near-font';
           box.append(d);
           box = d;
         }
@@ -3678,12 +3685,14 @@ async function main() {
         const d = await call('selectBySelector', '#df-deep-target');
         const t0 = performance.now();
         const c = await call('css', d.h);
-        return { ms: Math.round(performance.now() - t0), color: c.inherited.color, rules: c.rules.map((x) => x.selector), spacing: c.winners['letter-spacing'] };
+        return { ms: Math.round(performance.now() - t0), color: c.inherited.color, font: c.inherited['font-family'], rules: c.rules.map((x) => x.selector), spacing: c.winners['letter-spacing'] };
       });
       console.log('  (reading the CSS took ' + r.ms + ' ms; one pass over the rules ' + pass.toFixed(1) + ' ms; ratio ' + (r.ms / pass).toFixed(0) + ')');
-      // Each of the 26 ancestors needs one pass for the inherited properties, plus one for the element.
-      check('reading the CSS of an element 26 levels deep under 12,000 rules costs at most 42 passes over the rules', r.ms / pass <= 42, (r.ms / pass).toFixed(1) + ' passes');
+      // One pass for the element and one to find the rules that set inherited properties; the ancestors are
+      // tested against those few rules only. Testing every rule on each of the 26 ancestors took 22 to 30.
+      check('reading the CSS of an element 26 levels deep under 12,000 rules costs at most 10 passes over the rules', r.ms / pass <= 10, (r.ms / pass).toFixed(1) + ' passes');
       check('the inherited colour still names the ancestor that sets it', !!r.color && r.color.inheritedFrom === 'div' && /rgb\(1, 2, 3\)/.test(r.color.value), JSON.stringify(r.color));
+      check('of two ancestors that set the font, the nearer one is named', !!r.font && r.font.inheritedFrom === 'div#df-near-font' && /monospace/.test(r.font.value), JSON.stringify(r.font));
       check('a rule whose selector list matches by one of its selectors is still listed', r.rules.includes('#df-deep-target') && r.spacing && r.spacing.value === '1px', JSON.stringify({ rules: r.rules, spacing: r.spacing }));
       await target.close();
       await panel.close();

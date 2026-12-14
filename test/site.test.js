@@ -71,3 +71,35 @@ test('ZIP entry names drop NUL and direction controls, trailing dots and colons'
   assert.deepEqual(await names(['..\u0000/x', '.\u0000./y']), ['x', 'y']);
   assert.deepEqual(await names(['c:x.txt', 'C:\\win\\f.txt', '.\\/..\\c:C:<', 'a.txt:stream']), ['x.txt', 'win/f.txt', 'c_C_<', 'a.txt_stream']);
 });
+
+test('srcsetList reads a srcset the way browsers do', () => {
+  const urls = (v) => Site.srcsetList(v).map((c) => c.url + '|' + c.desc);
+  assert.deepEqual(urls('a.png 1x, b.png 2x'), ['a.png|1x', 'b.png|2x']);
+  // no space after the comma
+  assert.deepEqual(urls('a.png 1024w,https://x.test/b.png 1536w'), ['a.png|1024w', 'https://x.test/b.png|1536w']);
+  // commas inside an address (image CDNs), and a data: address
+  assert.deepEqual(urls('https://cdn.test/w_40,h_40/c.png 2x'), ['https://cdn.test/w_40,h_40/c.png|2x']);
+  assert.deepEqual(urls('data:image/png;base64,AAAA 1x, b.png 2x'), ['data:image/png;base64,AAAA|1x', 'b.png|2x']);
+  // an address alone, trailing commas, extra spaces, empty
+  assert.deepEqual(urls('  a.png,, b.png  2x ,'), ['a.png|', 'b.png|2x']);
+  assert.deepEqual(urls(''), []);
+  assert.deepEqual(urls(null), []);
+});
+
+test('mapSrcset changes each address and keeps its size', () => {
+  assert.equal(Site.mapSrcset('a.png 1x,b.png 2x', (u) => 'x/' + u), 'x/a.png 1x, x/b.png 2x');
+  assert.equal(Site.mapSrcset('/w_9,h_9/c.png 2x', (u) => u.toUpperCase()), '/W_9,H_9/C.PNG 2x');
+  assert.equal(Site.mapSrcset('a.png', (u) => u), 'a.png');
+});
+
+test('the page agent reads a srcset with the same code', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const body = (file) => {
+    const s = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    const at = s.indexOf('  function srcsetList(v) {');
+    assert.ok(at > 0, file);
+    return s.slice(at, s.indexOf('\n  }\n', at));
+  };
+  assert.equal(body('agent.js'), body('lib/site.js'));
+});

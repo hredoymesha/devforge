@@ -273,7 +273,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
         )
       );
     if (p === '/about') return html(res, mpage('About us', '<h1>About us</h1><a href="/">Home</a> <a href="/missing">Gone</a>'));
-    if (p === '/docs/') return html(res, mpage('Docs', '<h1>Docs</h1><a href="intro.html">Intro</a> <img src="../img/logo.png" srcset="../img/logo.png 1x, /img/big.png 2x" alt="">', '<link rel="stylesheet" href="../css/site.css">'));
+    if (p === '/docs/') return html(res, mpage('Docs', '<h1>Docs</h1><a href="intro.html">Intro</a> <img src="../img/logo.png" srcset="../img/logo.png 1x,/img/big.png 2x" alt=""> <img src="../img/logo.png" srcset="/img/w_9,h_9/cdn.png 2x" alt="">', '<link rel="stylesheet" href="../css/site.css">'));
     if (p === '/docs/intro.html') return html(res, mpage('Intro', '<h1 id="top">Intro</h1><a href="../about">About</a> <a href="/docs/">Back</a>'));
     if (p === '/private/plans') return html(res, mpage('Plans', '<h1>Secret plans</h1>'));
     if (p === '/old') {
@@ -316,7 +316,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
     if (p === '/style.php') return text(res, 'h1{color:rgb(1,2,3)}', 'text/css; charset=utf-8');
     if (p === '/js/app.js') return text(res, `var key="${FAKE.aws}";`, 'application/javascript');
     if (p === '/cdn/guarded.png') return guarded(req, res);
-    if (p === '/img/logo.png' || p === '/img/bg.png' || p === '/img/big.png') {
+    if (p === '/img/logo.png' || p === '/img/bg.png' || p === '/img/big.png' || p === '/img/w_9,h_9/cdn.png') {
       res.writeHead(200, { 'content-type': 'image/png' });
       return res.end(MIRROR_PNG);
     }
@@ -400,7 +400,7 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
     if (p === '/demo/app.webmanifest') return text(res, '{"name":"Harbor Coffee","short_name":"Harbor","start_url":"/demo/","display":"standalone"}', 'application/manifest+json');
     if (p === '/demo/brand.woff2') return bin(FONT_BYTES, 'font/woff2');
     if (p === '/demo/bean.png' || p === '/demo/hero.png' || p === '/demo/favicon.png') return bin(PNG_BYTES, 'image/png');
-    if (/^\/demo\/img\/[\w-]+\.png$/.test(p)) return bin(PNG_BYTES, 'image/png');
+    if (/^\/demo\/img\/(?:[\w,]+\/)?[\w-]+\.png$/.test(p)) return bin(PNG_BYTES, 'image/png');
     // A part whose one picture offers 90 sizes (srcset), on a page with a web font: more files than an
     // export downloads.
     if (p === '/demo/sizes')
@@ -460,6 +460,7 @@ customElements.define('fancy-card', FancyCard);
 <main>
 <section id="rich" class="rich">
   <picture><source srcset="/demo/img/bean-2x.png 2x, /demo/img/bean-1x.png 1x" media="(min-width:1px)"><img id="pic" src="/demo/img/bean-1x.png" srcset="/demo/img/bean-1x.png 1x, /demo/img/bean-2x.png 2x" alt="Bean" width="40" height="40"></picture>
+  <img id="tight" src="/demo/img/tight-1x.png" srcset="/demo/img/tight-1x.png 1x,/demo/img/tight-2x.png 2x" alt="" width="10" height="10"><img id="cdn" src="/demo/img/bean-1x.png" srcset="/demo/img/w_40,h_40/cdn.png 2x" alt="" width="10" height="10">
   <video id="clip" poster="/demo/img/poster.png" width="80" height="45" muted><source src="/demo/img/clip.mp4" type="video/mp4"></video>
   <div class="badge" style="background-image:url(/demo/img/badge.png)">New</div>
   <p class="note">Fresh</p>

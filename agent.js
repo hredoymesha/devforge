@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 36; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 37; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -870,11 +870,7 @@
     const add = (type, url, via) => {
       if (url && !/^(javascript:|about:)/i.test(url)) out.push({ type, url: /^data:/i.test(url) ? url : absUrl(url), via });
     };
-    const srcsetUrls = (v) => {
-      const urls = [];
-      for (const m of String(v).matchAll(/(\S+?)(?:\s+[\d.]+[wx])?\s*(?:,\s|,$|$)/g)) if (m[1]) urls.push(m[1].replace(/,$/, ''));
-      return urls;
-    };
+    const srcsetUrls = (v) => srcsetList(v).map((c) => c.url);
     const nodes = [];
     const gather = (root) => {
       for (const n of [root, ...dom.querySelectorAll(root, '*')]) {
@@ -1063,54 +1059,27 @@
     if (cur.trim()) flush();
     return out;
   }
-  function matchedRules(el) {
+  // Calls fn(rule, ctx, sheet, si, order) for each style rule in the sheets that can apply to el, in
+  // sheet order, going into @media, @supports, @import, @layer and @container blocks. ctx lists the
+  // blocks around the rule; order counts every rule passed, blocks included.
+  function eachStyleRule(el, fn, onBlocked) {
     const root = el.getRootNode && dom.getRootNode(el);
     const sheets = [...allSheets(root && root.styleSheets ? root : document)];
     if (root !== document) sheets.push(...allSheets(document)); // light-DOM sheets still can match via :host/::slotted; keep simple
-    const matches = [];
-    const blocked = [];
     let order = 0;
     sheets.forEach((sheet, si) => {
       let rules;
       try {
         rules = sheet.cssRules;
       } catch (e) {
-        blocked.push({
-          source: sheetLabel(sheet, si),
-          reason:
-            'Cross-origin stylesheet: rules are blocked by the browser (no CORS access). Use "Fetch blocked stylesheets" to try the extension network path.',
-        });
+        if (onBlocked) onBlocked(sheet, si);
         return;
       }
       const walkRules = (list, ctx) => {
         for (const rule of list) {
           order++;
-          if (rule.type === 1) {
-            let hit = null;
-            // Most rules do not match: one test of the whole list skips them without splitting it.
-            // A list the browser will not test as a whole falls through to the per-selector check.
-            if (safe(() => !dom.matches(el, rule.selectorText), false)) continue;
-            const sels = splitSelectors(rule.selectorText).map((s) => s.trim());
-            for (const s of sels) {
-              if (safe(() => dom.matches(el, s), false)) {
-                const sp = specificity(s);
-                if (!hit || cmpSpec(sp, hit.spec) > 0) hit = { s, spec: sp };
-              }
-            }
-            if (hit) {
-              const decls = parseDecls(rule.style);
-              matches.push({
-                selector: hit.s,
-                ruleSelector: rule.selectorText,
-                specificity: hit.spec,
-                source: sheetLabel(sheet, si),
-                context: ctx.slice(),
-                declarations: decls,
-                order,
-                cssText: rule.cssText,
-              });
-            }
-          } else if (
+          if (rule.type === 1) fn(rule, ctx, sheet, si, order);
+          else if (
             rule.type === 4 ||
             rule.type === 12 ||
             rule.type === 3 ||
@@ -1139,9 +1108,64 @@
       };
       walkRules(rules, []);
     });
+  }
+  // The selector of a style rule that matches el, the most specific one when several in the list do;
+  // null when none does.
+  function ruleHit(el, rule) {
+    // Most rules do not match: one test of the whole list skips them without splitting it.
+    // A list the browser will not test as a whole falls through to the per-selector check.
+    if (safe(() => !dom.matches(el, rule.selectorText), false)) return null;
+    let hit = null;
+    for (const s of splitSelectors(rule.selectorText).map((x) => x.trim())) {
+      if (safe(() => dom.matches(el, s), false)) {
+        const sp = specificity(s);
+        if (!hit || cmpSpec(sp, hit.spec) > 0) hit = { s, spec: sp };
+      }
+    }
+    return hit;
+  }
+  function matchedRules(el) {
+    const matches = [];
+    const blocked = [];
+    eachStyleRule(
+      el,
+      (rule, ctx, sheet, si, order) => {
+        const hit = ruleHit(el, rule);
+        if (!hit) return;
+        matches.push({
+          selector: hit.s,
+          ruleSelector: rule.selectorText,
+          specificity: hit.spec,
+          source: sheetLabel(sheet, si),
+          context: ctx.slice(),
+          declarations: parseDecls(rule.style),
+          order,
+          cssText: rule.cssText,
+        });
+      },
+      (sheet, si) =>
+        blocked.push({
+          source: sheetLabel(sheet, si),
+          reason:
+            'Cross-origin stylesheet: rules are blocked by the browser (no CORS access). Use "Fetch blocked stylesheets" to try the extension network path.',
+        })
+    );
     return { matches, blocked };
   }
 
+  const INHERITED_PROPS = [
+    'color',
+    'font-family',
+    'font-size',
+    'font-weight',
+    'line-height',
+    'text-align',
+    'visibility',
+    'cursor',
+    'letter-spacing',
+  ];
+  const INHERITED_RE =
+    /(?:^|;)\s*(?:color|font-family|font-size|font-weight|line-height|text-align|visibility|cursor|letter-spacing)\s*:/;
   function cssFor(el) {
     const { matches, blocked } = matchedRules(el);
     // cascade ordering: important, then specificity, then order
@@ -1192,40 +1216,46 @@
     varNames.forEach((v) => {
       vars[v] = cs.getPropertyValue(v).trim();
     });
-    // inherited text properties. Each ancestor's rules are read once: reading them per property went
-    // through every stylesheet up to nine times per ancestor, seconds on pages with large stylesheets.
+    // Inherited text properties: for each one the element does not set, the nearest ancestor with a rule
+    // that sets it. Only rules that set one of these properties are tested against the ancestors, and
+    // they are collected once per tree (page or shadow root): testing every rule of every ancestor took
+    // seconds on pages with large stylesheets.
     const inherited = {};
-    const ruleCache = new Map();
-    const rulesOf = (a) => {
-      if (!ruleCache.has(a)) ruleCache.set(a, matchedRules(a).matches);
-      return ruleCache.get(a);
+    const need = INHERITED_PROPS.filter((p) => !winners[p]);
+    const setters = new Map();
+    const settersFor = (a) => {
+      const root = a.getRootNode && dom.getRootNode(a);
+      const key = root && root.styleSheets ? root : document;
+      if (!setters.has(key)) {
+        const list = [];
+        eachStyleRule(a, (rule) => {
+          // A cheap look at the text first; the parse below decides.
+          if (!INHERITED_RE.test(rule.style.cssText || '')) return;
+          const props = parseDecls(rule.style)
+            .map((d) => d.prop)
+            .filter((p) => INHERITED_PROPS.includes(p));
+          if (props.length) list.push({ rule, props });
+        });
+        setters.set(key, list);
+      }
+      return setters.get(key);
     };
-    for (const p of [
-      'color',
-      'font-family',
-      'font-size',
-      'font-weight',
-      'line-height',
-      'text-align',
-      'visibility',
-      'cursor',
-      'letter-spacing',
-    ]) {
-      if (!winners[p]) {
-        let a = parentOf(el);
-        while (a && isEl(a)) {
-          const r = rulesOf(a).find((m) => m.declarations.some((d) => d.prop === p));
-          if (r) {
-            inherited[p] = {
-              value: getComputedStyle(el).getPropertyValue(p),
-              inheritedFrom: lc(dom.tagName(a)) + (a.id ? '#' + a.id : ''),
-            };
-            break;
-          }
-          a = parentOf(a);
-        }
+    const found = {};
+    let left = need.slice();
+    for (let a = parentOf(el); left.length && a && isEl(a); a = parentOf(a)) {
+      for (const { rule, props } of settersFor(a)) {
+        if (!props.some((p) => left.includes(p)) || !ruleHit(a, rule)) continue;
+        for (const p of props) if (left.includes(p)) found[p] = a;
+        left = left.filter((p) => !found[p]);
+        if (!left.length) break;
       }
     }
+    for (const p of need)
+      if (found[p])
+        inherited[p] = {
+          value: getComputedStyle(el).getPropertyValue(p),
+          inheritedFrom: lc(dom.tagName(found[p])) + (found[p].id ? '#' + found[p].id : ''),
+        };
     return {
       rules: matches.map((m) => ({
         selector: m.selector,
@@ -2288,6 +2318,32 @@
     }
     return out + src.slice(at);
   }
+  // The pictures of a srcset, read the way browsers read it: an address runs to the next space, so it
+  // can hold commas (image CDNs write w_40,h_40), and a comma right after a size ("1x,b.png 2x") starts
+  // the next picture.
+  function srcsetList(v) {
+    const s = String(v || '');
+    const out = [];
+    let i = 0;
+    while (i < s.length) {
+      while (i < s.length && /[\s,]/.test(s[i])) i++;
+      let j = i;
+      while (j < s.length && !/\s/.test(s[j])) j++;
+      let url = s.slice(i, j);
+      let desc = '';
+      if (url.endsWith(',')) url = url.replace(/,+$/, '');
+      else {
+        let depth = 0;
+        let k = j;
+        for (; k < s.length && (s[k] !== ',' || depth); k++) depth = s[k] === '(' ? depth + 1 : s[k] === ')' ? Math.max(0, depth - 1) : depth;
+        desc = s.slice(j, k).trim();
+        j = k;
+      }
+      if (url) out.push({ url, desc });
+      i = j;
+    }
+    return out;
+  }
   function absolutizeTree(root) {
     const attrs = ['src', 'href', 'poster', 'data-src', 'action'];
     const all = [root, ...dom.querySelectorAll(root, '*')];
@@ -2305,15 +2361,15 @@
       const ss = n.getAttribute && dom.getAttribute(n, 'srcset');
       if (ss)
         dom.setAttribute(n, 'srcset',
-          ss
-            .split(',')
-            .map((p) => {
-              const [u, ...rest] = p.trim().split(/\s+/);
+          srcsetList(ss)
+            .map((c) => {
+              let u = c.url;
               try {
-                return [new URL(u, document.baseURI).href, ...rest].join(' ');
+                u = new URL(u, document.baseURI).href;
               } catch (_) {
-                return p;
+                /* left as the page wrote it */
               }
+              return c.desc ? u + ' ' + c.desc : u;
             })
             .join(', '));
       const st = n.getAttribute && dom.getAttribute(n, 'style');
@@ -3833,10 +3889,7 @@
         });
         const ss = dom.getAttribute(n, 'srcset') || dom.getAttribute(n, 'data-srcset');
         if (ss)
-          ss.split(',').forEach((p) => {
-            const u = p.trim().split(/\s+/)[0];
-            if (u) add(u, 'image', t + '[srcset]');
-          });
+          srcsetList(ss).forEach((c) => add(c.url, 'image', t + '[srcset]'));
       });
     document.querySelectorAll('use[href],use[xlink\\:href]').forEach((n) => {
       const v = dom.getAttribute(n, 'href') || dom.getAttribute(n, 'xlink:href');

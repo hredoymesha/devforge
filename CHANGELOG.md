@@ -98,11 +98,18 @@ Not released yet. Work in progress on the `next` branch.
   the first screen was cut off. It now comes out whole; fixed header bars still show once, at the top.
 - CSS tab: on pages with large stylesheets it showed "Analyzing CSS" for up to 10 seconds per element
   (github.com about 7, youtube.com about 10). It read every stylesheet again for each inherited text
-  property and each parent element. Each parent is now read once, and a rule whose selectors cannot match
-  is skipped in one step. The same pages now take about 1 to 2 seconds, with the same result.
+  property and each parent element. Now a rule whose selectors cannot match is skipped in one step, and
+  the parents are tested only against the few rules that set an inherited text property. On github.com a
+  pick now takes about half a second, with the same result (checked on 480 elements across 12 sites).
 - Export ZIP: when there was no `preview.png`, the README gave a vague reason. On theguardian.com the cookie
   box fixes the page in place, so a part further down cannot be scrolled to. The README now says that the
   page did not scroll to the part and that closing such a box and exporting again helps.
+- Screenshot → Selected element said "Element is empty or outside the viewport." for both cases. It now
+  tells them apart: a part the page would not scroll to (with the same cookie box advice), or a part with
+  no size, such as one hidden after it was picked.
+- Pictures listed in a `srcset` without a space after the comma (`a.jpg 1024w,b.jpg 1536w`, as on
+  bbc.com) were read as one wrong address, and an address with commas in it (`w_40,h_40` on image CDNs)
+  was cut in two. Export ZIP, the site copy and the Site tab now read a `srcset` the way the browser does.
 - Screenshot → Full page: on systems that show scroll bars (Windows, Linux) each slice carried a piece of the
   window's scroll bar, so the picture had a broken grey strip down its right edge. The slices are now cut to
   the page without the scroll bars.

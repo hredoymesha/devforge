@@ -132,10 +132,7 @@ function mirrorRead(html, url, origin) {
   doc.querySelectorAll('script[src], img[src], source[src], audio[src], video[src], input[type=image][src], embed[src]').forEach((el) => add(el.getAttribute('src')));
   doc.querySelectorAll('video[poster]').forEach((el) => add(el.getAttribute('poster')));
   doc.querySelectorAll('img[srcset], source[srcset]').forEach((el) =>
-    el
-      .getAttribute('srcset')
-      .split(',')
-      .forEach((p) => add(p.trim().split(/\s+/)[0]))
+    DFSite.srcsetList(el.getAttribute('srcset')).forEach((c) => add(c.url))
   );
   doc.querySelectorAll('style').forEach((s) => DFSite.discoverCssUrls(s.textContent, base).forEach(add));
   doc.querySelectorAll('[style]').forEach((el) => {

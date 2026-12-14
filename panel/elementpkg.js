@@ -24,9 +24,7 @@ async function elpkgPreview(handle) {
   elpkgPreviewMiss = 'the browser did not allow a capture of this part (no screenshot permission).';
   try {
     const { box, img } = await captureElement(handle);
-    // Still outside the window after scrolling to it: the page did not move. Cookie and sign-in boxes
-    // often hold the page still this way until they are closed.
-    if (box.y >= box.vh || box.y + box.h <= 0 || box.x >= box.vw || box.x + box.w <= 0)
+    if (outOfWindow(box))
       elpkgPreviewMiss = 'the part is outside the window and the page did not scroll to it. A cookie or sign-in box can hold a page still: close it and export again.';
     else elpkgPreviewMiss = 'the part has no size on the page.';
     const sx = img.width / box.vw;

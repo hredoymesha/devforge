@@ -488,6 +488,12 @@ async function main() {
     const urls = rassets.assets.map((a) => a.url).join('\n');
     for (const [label, re] of [['every srcset candidate', /bean-2x\.png/], ['the video poster', /poster\.png/], ['an inline-style background', /badge\.png/], ['a CSS mask image', /mask\.png/], ['generated ::before content', /icon-before\.png/], ['an image inside the shadow root', /shadow-bg\.png/], ['the video source', /clip\.mp4/]])
       check('assets include ' + label, re.test(urls), urls);
+    // A srcset may leave out the space after a comma, and a picture address may hold commas (image CDNs).
+    check('assets read a srcset with no space after the comma, and an address with commas in it', /\/demo\/img\/tight-2x\.png$/m.test(urls) && /\/demo\/img\/w_40,h_40\/cdn\.png$/m.test(urls) && !/\d[wx],/.test(urls), urls);
+    const outer2 = zipRead(rzip, rroot + 'html/outer.html');
+    check('the saved HTML points both candidates of such a srcset at the saved files', /srcset="\.\.\/assets\/\d+-tight-1x\.png 1x, \.\.\/assets\/\d+-tight-2x\.png 2x"/.test(outer2) && /srcset="\.\.\/assets\/[^" ,]*cdn\.png 2x"/.test(outer2), (outer2.match(/srcset="[^"]*"/g) || []).join('\n'));
+    const siteRes = await rp.panel.evaluate(() => call('siteResources').then((r) => (Array.isArray(r) ? r : r.resources || []).map((x) => x.url)));
+    check('the site file list reads such a srcset the same way', siteRes.some((u) => /\/demo\/img\/tight-2x\.png$/.test(u)) && siteRes.some((u) => /\/demo\/img\/w_40,h_40\/cdn\.png$/.test(u)) && !siteRes.some((u) => /\d[wx],|\/h_40\/cdn|w_40$/.test(u) && !/w_40,h_40\/cdn\.png$/.test(u)), siteRes.filter((u) => /tight|cdn|w_40|h_40/.test(u)).join('\n'));
     check('images are downloaded into assets/ and the unreachable video is reported, not hidden', rh(/assets\/\d+-bean-2x\.png$/) && rh(/assets\/\d+-poster\.png$/) && rassets.downloads.some((d) => /clip\.mp4/.test(d.url) && /failed|HTTP/.test(d.status)), JSON.stringify(rassets.downloads).slice(0, 500));
     const pseudo = JSON.parse(zipRead(rzip, rroot + 'data/pseudo-elements.json'));
     check('generated ::before content is listed', pseudo.some((x) => x.pseudo === '::before' && /icon-before/.test(x.content)), JSON.stringify(pseudo));
@@ -761,6 +767,15 @@ async function main() {
     const heldRoot = heldNames.find((n) => /README\.md$/.test(n)).replace(/README\.md$/, '');
     const heldNote = (zipRead(heldZip, heldRoot + 'README.md').match(/^- preview\.png: .*$/m) || ['no preview note'])[0];
     check('without a preview, the README says the page did not scroll to the part and what to close', !heldNames.includes(heldRoot + 'preview.png') && /did not scroll/.test(heldNote) && /cookie/.test(heldNote), heldNote);
+    // The Screenshot button on the same part says the same, not that the part is empty.
+    await held.panel.evaluate(() => shot('element'));
+    const heldShot = await held.panel.evaluate(() => ({ text: document.querySelector('#status-text').textContent, img: !!document.querySelector('#shot-out img') }));
+    check('Screenshot, Selected element: on a page that will not scroll, says so and what to close', !heldShot.img && /did not scroll/.test(heldShot.text) && /cookie/.test(heldShot.text), JSON.stringify(heldShot));
+    // A part hidden after it was picked has no box at all (0 x 0 at the corner): that is no size, not a page held still.
+    await held.target.evaluate(() => (document.querySelector('#far').style.display = 'none'));
+    await held.panel.evaluate(() => shot('element'));
+    const goneText = await held.panel.evaluate(() => document.querySelector('#status-text').textContent);
+    check('Screenshot, Selected element: a hidden part is reported as having no size', /no size/.test(goneText) && !/cookie/.test(goneText), goneText);
     await held.panel.close();
     await held.target.close();
 

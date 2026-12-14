@@ -462,6 +462,11 @@ async function captureElement(handle) {
   }
   return { box, img };
 }
+// Still outside the window after scrolling to it: the page did not move. Cookie and sign-in boxes
+// often hold the page still this way until they are closed. A part with no box (display: none) sits
+// at 0, 0 with no size; that is not counted here.
+const outOfWindow = (b) =>
+  b.w > 0 && b.h > 0 && (b.y >= b.vh || b.y + b.h <= 0 || b.x >= b.vw || b.x + b.w <= 0);
 // Chrome allows two captureVisibleTab calls per second per extension; space them out.
 let lastCapture = 0;
 async function capture() {
@@ -507,7 +512,12 @@ async function shot(mode) {
         cy = Math.max(0, box.y * sx),
         cw = Math.min(img.width - cx, box.w * sx),
         ch = Math.min(img.height - cy, box.h * sx);
-      if (cw < 1 || ch < 1) throw new Error('Element is empty or outside the viewport.');
+      if (cw < 1 || ch < 1)
+        throw new Error(
+          outOfWindow(box)
+            ? 'The element is outside the window and the page did not scroll to it. A cookie or sign-in box can hold a page still: close it and try again.'
+            : 'The element has no size on the page.'
+        );
       canvas = document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
