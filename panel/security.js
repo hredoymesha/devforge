@@ -1,4 +1,4 @@
-// Security tab: a layered, evidence-based website security assessment for sites you own or have
+// Security tab: a security check in three levels for sites you own or have
 // permission to test. Scan levels and the confirmation flow live here, collection in
 // panel/securityrun.js + agent/security.js, analysis in lib/secscan.js and lib/secreport.js.
 

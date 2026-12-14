@@ -4146,9 +4146,12 @@ async function main() {
       const cfg = await env.ctx.newPage();
       await cfg.goto('chrome://extensions/?id=' + env.id);
       await cfg.evaluate(() => new Promise((res) => chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }, res)));
-      const back = env.ctx.waitForEvent('serviceworker', { timeout: 20000 });
+      const back = env.ctx.waitForEvent('serviceworker', { timeout: 8000 });
       await cfg.evaluate((id) => new Promise((res) => chrome.developerPrivate.updateExtensionConfiguration({ extensionId: id, fileAccess: false }, res)), env.id);
-      await back;
+      // Chrome 116 can reload the extension without starting its worker until something calls it, so
+      // the worker event may never come. Then wait until Chrome reports the extension enabled again.
+      if (!(await back.then(() => true, () => false)))
+        await cfg.waitForFunction((id) => new Promise((res) => chrome.developerPrivate.getExtensionInfo(id, (i) => res(!!i && i.state === 'ENABLED'))), env.id, { timeout: 20000, polling: 500 });
       await cfg.close();
       const local = path.join(scratch, 'local.html');
       fs.writeFileSync(local, '<!doctype html><title>local file</title><p>local</p>');

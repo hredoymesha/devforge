@@ -20,10 +20,7 @@ function elpkgPretty(kind, text) {
 // browser refuses (no access, part outside the viewport) so the export can go on without it.
 async function elpkgPreview(handle) {
   try {
-    const box = await settledRect(handle);
-    await call('clearHighlight');
-    await sleep(250);
-    const img = await loadImg(await capture());
+    const { box, img } = await captureElement(handle);
     const sx = img.width / box.vw;
     const cx = Math.max(0, box.x * sx),
       cy = Math.max(0, box.y * sx),
@@ -270,9 +267,16 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
     assetResult = await elpkgFetchAssets(c.assets || [], files);
     if (assetResult.report.length) notes.push({ path: 'assets/', note: 'Images, fonts and media this part uses (' + Object.keys(assetResult.map).length + ' saved).' });
   }
+  // Points saved files at assets/. The HTML and CSS files sit one folder down (html/, css/), so the path
+  // starts with ../ . In HTML an address with & is written &amp;, so that form is replaced too. Longer
+  // addresses go first, so one that starts with a shorter saved address is not cut in two.
   const localise = (text) => {
     let out = text;
-    for (const [u, local] of Object.entries(assetResult.map)) out = out.split(u).join(local);
+    const saved = Object.entries(assetResult.map).sort((p, q) => q[0].length - p[0].length);
+    for (const [u, local] of saved) {
+      out = out.split(u).join('../' + local);
+      if (u.includes('&')) out = out.split(u.replace(/&/g, '&amp;')).join('../' + local);
+    }
     return out;
   };
 

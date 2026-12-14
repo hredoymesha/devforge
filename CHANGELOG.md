@@ -91,6 +91,10 @@ Not released yet. Work in progress on the `next` branch.
   and "Full page" had the same problem. They now jump straight to the place and wait until the page stops.
 - Export ZIP: the files in `html/svg/` held only the text "[object Object]" instead of the SVG. This
   was wrong since 4.2.0.
+- Export ZIP: the HTML and CSS files pointed at `assets/…` from inside `html/` and `css/`, so the saved
+  pictures and fonts were never found, and image addresses with `&` in them were not pointed at the saved
+  file at all. They now point at `../assets/…`, and `html/standalone.html` shows the saved pictures and
+  fonts with no network.
 - Export ZIP: on a part with many responsive images, the 80-file limit was used up by image sizes and the
   web fonts were left out without a word. Fonts and the picture each image shows now come first, and
   every file left out is listed with the reason. The README also says "1 fragment refers" and "2 items

@@ -447,6 +447,21 @@ async function settledScroll(y) {
   }
   return at;
 }
+// A picture of the selected element. Chrome spaces captures out (see capture), and a page that
+// scrolls by itself can move again in that pause, so the element's place is read once more after the
+// capture and the picture is taken again if it moved.
+async function captureElement(handle) {
+  let box, img;
+  for (let i = 0; i < 4; i++) {
+    box = await settledRect(handle);
+    await call('clearHighlight');
+    await sleep(250);
+    img = await loadImg(await capture());
+    const now = await call('rectNow', handle);
+    if (Math.abs(now.x - box.x) < 1 && Math.abs(now.y - box.y) < 1) break;
+  }
+  return { box, img };
+}
 // Chrome allows two captureVisibleTab calls per second per extension; space them out.
 let lastCapture = 0;
 async function capture() {
@@ -486,10 +501,7 @@ async function shot(mode) {
     } else if (mode === 'element') {
       if (!DF.state.h) throw new Error('Select an element first.');
       // By handle, so elements inside shadow roots (unreachable by querySelector) work too.
-      const box = await settledRect(DF.state.h);
-      await call('clearHighlight');
-      await sleep(250);
-      const img = await loadImg(await capture());
+      const { box, img } = await captureElement(DF.state.h);
       const sx = img.width / box.vw;
       const cx = Math.max(0, box.x * sx),
         cy = Math.max(0, box.y * sx),

@@ -35,7 +35,7 @@ test('classifyTarget separates local, public and unsupported pages', () => {
   assert.equal(S.classifyTarget('https://example.com/a?b=1').origin, 'https://example.com');
 });
 
-test('every finding has the full evidence-based shape', () => {
+test('every finding has evidence, impact, verify and fix fields', () => {
   const all = [
     ...S.analyzeHeaders({}, { https: true }),
     ...S.analyzeFacts(

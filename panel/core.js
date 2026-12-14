@@ -529,7 +529,7 @@ function loading(label) {
     label || 'Working…'
   );
 }
-// Friendly empty state: a title, a sentence of guidance and an optional call to action.
+// Empty state: a title, one line of help and an optional button.
 function emptyState(title, hint, action) {
   return h(
     'div',

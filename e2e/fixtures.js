@@ -317,7 +317,8 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
   });
 
   // Bytes that look like a font and an image, so downloads have real binary content to carry.
-  const FONT_BYTES = Buffer.from('774f4632000100000000000000000000', 'hex');
+  // A real font (the one the panel ships), so a browser can load it from an exported ZIP.
+  const FONT_BYTES = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'fonts', 'source-serif-4-latin.woff2'));
   const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
   const demo = await listen((req, res, u) => {
     const p = u.pathname;
@@ -395,6 +396,7 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       return html(
         res,
         '<!doctype html><html><head><title>Sizes</title><link rel="stylesheet" href="/demo/site.css"></head><body><section id="many"><h2>Many sizes</h2>' +
+          '<img src="/demo/img/q.png?w=48&h=48" alt="Query" width="48" height="48">' +
           '<img src="/demo/img/s0.png" alt="Bean" width="48" height="48" srcset="' +
           Array.from({ length: 90 }, (_, i) => '/demo/img/s' + (i + 1) + '.png ' + (i + 1) * 20 + 'w').join(', ') +
           '"></section></body></html>'

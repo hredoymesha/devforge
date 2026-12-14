@@ -450,6 +450,23 @@ async function main() {
     check('Documentation button gives the README', /^# /.test(fs.readFileSync(doc1, 'utf8')));
     const std = zipRead(zip, root0 + 'html/standalone.html');
     check('standalone page has no scripts or inline handlers', !/<script/i.test(std) && !/onclick=/i.test(std));
+    // Opened from the unpacked ZIP with no network, the page uses the saved pictures and fonts.
+    const unpacked = fs.mkdtempSync(path.join(scratch, 'unzip-'));
+    execFileSync('unzip', ['-q', zip, '-d', unpacked]);
+    const offline = await env.ctx.newPage();
+    const asked = [];
+    await offline.route('**/*', (r) => (r.request().url().startsWith('file:') ? r.continue() : (asked.push(r.request().url()), r.abort())));
+    await offline.goto('file://' + path.join(unpacked, root0, 'html/standalone.html'));
+    const seen = await offline.evaluate(async () => {
+      // The test part does not use the font itself, so ask for it: this only works if the file is found.
+      await document.fonts.load('16px Brand').catch(() => {});
+      await document.fonts.ready;
+      await Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+      return { imgs: [...document.images].map((i) => [i.getAttribute('src'), i.naturalWidth]), fonts: [...document.fonts].map((f) => f.family.replace(/"/g, '') + ':' + f.status) };
+    });
+    await offline.close();
+    check('standalone.html opened from the ZIP without network shows the saved picture', seen.imgs.length > 0 && seen.imgs.every((x) => x[1] > 0 && /^\.\.\/assets\//.test(x[0])), JSON.stringify(seen.imgs) + ' asked: ' + asked.slice(0, 3).join(' '));
+    check('…and uses the saved web font', seen.fonts.some((f) => f === 'Brand:loaded'), seen.fonts.join(', ') + ' / ' + (css.match(/@font-face[^}]*\}/) || ['no @font-face'])[0].replace(/\s+/g, ' '));
 
     console.log('\nExport: shadow DOM, srcset, posters, pseudo-elements, inherited styles');
     const rich = `http://127.0.0.1:${fx.demo.port}/demo/rich`;
@@ -643,9 +660,11 @@ async function main() {
     const szAssets = JSON.parse(zipRead(szZip, szRoot + 'data/assets.json')).downloads;
     const limited = szAssets.filter((d) => /limit of 80 files/.test(d.status));
     check('the web font is saved even when the picture offers more sizes than the limit', szNames.some((n) => /assets\/\d+-brand\.woff2$/.test(n)), szNames.filter((n) => /assets\//.test(n)).slice(0, 5).join(', '));
-    const shownSrc = await sz.target.evaluate(() => document.querySelector('#many img').currentSrc.split('/').pop());
-    check('the picture the page shows is saved first', szNames.some((n) => n.endsWith('/assets/01-' + shownSrc)), shownSrc + ' / ' + szNames.filter((n) => /assets\/0[12]-/.test(n)).join(', '));
+    const shownSrc = await sz.target.evaluate(() => document.querySelector('#many img[srcset]').currentSrc.split('/').pop());
+    check('the picture the page shows is saved before the other sizes', szNames.some((n) => n.endsWith('/assets/02-' + shownSrc)), shownSrc + ' / ' + szNames.filter((n) => /assets\/0[12]-/.test(n)).join(', '));
     check('80 files are saved and every one left out is listed with the reason', szNames.filter((n) => /\/assets\//.test(n)).length === 80 && limited.length === szAssets.length - 80 && limited.length > 0, szNames.filter((n) => /\/assets\//.test(n)).length + ' saved, ' + limited.length + ' listed as over the limit, ' + szAssets.length + ' in all');
+    const szOuter = zipRead(szZip, szRoot + 'html/outer.html');
+    check('an address with & in it (written &amp; in HTML) points at the saved file', /src="\.\.\/assets\/\d+-q\.png"/.test(szOuter) && !/q\.png\?w=48/.test(szOuter), (szOuter.match(/<img[^>]*q\.png[^>]*>/) || ['no img'])[0]);
     check('the README shows the files left out', /not downloaded: the limit of 80 files per export was reached/.test(zipRead(szZip, szRoot + 'README.md')));
     await sz.panel.close();
     await sz.target.close();

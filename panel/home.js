@@ -4,7 +4,7 @@
 const HOME_TILES = [
   { icon: 'build', title: 'Build a page from sections', text: 'Add ready-made sections such as a hero or a pricing table to the page, then edit and export them.', run: () => show('build') },
   { icon: 'pick', title: 'Inspect an element', text: 'Pick anything on the page for its selectors, styles, box model and accessibility info.', run: () => pickNow() },
-  { icon: 'security', title: 'Check site security', text: 'A guided, evidence-based assessment of headers, cookies, exposed files and risky code.', run: () => show('security') },
+  { icon: 'security', title: 'Check site security', text: 'Checks headers, cookies, exposed files and risky code, and shows the evidence for each finding.', run: () => show('security') },
   { icon: 'network', title: 'Watch network traffic', text: 'Record fetch, XHR and WebSocket calls, then mock, delay or replay them.', run: async () => { show('network'); await startCapture(); toast('Network capture on'); } },
   { icon: 'perf', title: 'Measure performance', text: 'Core Web Vitals with the element behind each slow metric.', run: () => show('perf') },
   { icon: 'mutations', title: 'Track DOM changes', text: 'A timeline of what changed on the page, with old and new values.', run: () => show('mutations') },
