@@ -199,8 +199,8 @@ Released on 15 December 2026.
   with an id or class such as `tw:card` (`#tw\:card`) the pasted line failed with "is not a valid
   selector". The selector is now written as a JSON string.
 - Markdown tables (Compare, the Export ZIP README, Data → Markdown): a backslash in the text was read as
-  an escape, so `a\|b` showed as `a|b` and a pattern such as `\d+\.` lost its backslashes. Backslashes
-  are now escaped as well as pipes.
+  an escape, so `a\|b` showed as `a|b` and a pattern such as `\d+\.` showed as `\d+.`. Backslashes are
+  now escaped as well as pipes.
 
 ### Changed
 - Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node
