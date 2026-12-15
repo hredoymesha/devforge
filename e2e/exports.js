@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const { startFixtures, FAKE } = require('./fixtures.js');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
@@ -518,6 +519,31 @@ async function main() {
     check('CSS of a small part leaves out the rules of the other parts', !/unrelated-sheet-rule/.test(zipRead(nzip, nroot + 'css/styles.css')));
     check('no page errors on the rich page', rp.errors.length === 0, rp.errors.join(' | '));
     await rp.panel.close();
+
+    // A part whose best selector holds a CSS escape (an id or a Tailwind class with a colon in it):
+    // the JS path line must still find it when pasted into the console.
+    console.log('\nExport: JS path for a selector with a CSS escape');
+    const ep = await openPanel(env, rich);
+    await ep.target.evaluate(() => {
+      const d = document.createElement('div');
+      d.id = 'tw:card';
+      d.textContent = 'Card';
+      document.body.append(d);
+    });
+    await selectPart(ep.panel, '#tw\\:card');
+    await ep.panel.evaluate(() => show('export'));
+    await ep.panel.waitForSelector('#el-zip');
+    const ezip = await saveDownload(ep.panel, () => ep.panel.click('#el-zip'), scratch, 'escaped.zip');
+    const esel = zipRead(ezip, zipList(ezip).find((n) => /data\/selectors\.txt$/.test(n)));
+    const jsArg = (esel.match(/^JS path: document\.querySelector\((.*)\)$/m) || [])[1] || '';
+    let found;
+    try {
+      found = await ep.target.evaluate((s) => (document.querySelector(s) || {}).id || 'nothing', vm.runInNewContext(jsArg));
+    } catch (e) {
+      found = String(e.message || e);
+    }
+    check('the JS path finds a part whose selector has a CSS escape', /\\/.test(jsArg) && found === 'tw:card', found + ' | ' + esel);
+    await ep.panel.close();
 
     console.log('\nExport: whole page');
     await selectPart(panel, 'body');

@@ -327,6 +327,7 @@ function toMD(rows) {
     : [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const cell = (v) =>
     String(v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : v)
+      .replace(/\\/g, '\\\\')
       .replace(/\|/g, '\\|')
       .replace(/\n/g, ' ');
   const body = rows.map(

@@ -195,6 +195,12 @@ Released on 15 December 2026.
   an "Errors" button after a copy of a page with `onclick` and the like ("Executing inline event handler
   violates the following Content Security Policy directive"), though nothing ran. The panel now renames
   those attributes while it reads the page, and the saved copy has them as the page did.
+- Export ZIP, `data/selectors.txt`: the "JS path" line lost the backslash of a CSS escape, so for a part
+  with an id or class such as `tw:card` (`#tw\:card`) the pasted line failed with "is not a valid
+  selector". The selector is now written as a JSON string.
+- Markdown tables (Compare, the Export ZIP README, Data → Markdown): a backslash in the text was read as
+  an escape, so `a\|b` showed as `a|b` and a pattern such as `\d+\.` lost its backslashes. Backslashes
+  are now escaped as well as pipes.
 
 ### Changed
 - Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node

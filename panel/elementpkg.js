@@ -365,7 +365,7 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
     const sel = (d.selectors || []).map((s) => s.kind + '\t' + s.selector + '\t' + s.label);
     const css1 = (d.selectors || []).find((s) => s.kind !== 'xpath' && s.kind !== 'xpath-text');
     const xp = (d.selectors || []).find((s) => s.kind === 'xpath');
-    add('data/selectors.txt', ['# Ways to find this part again (kind, selector, how stable the selector is)', ...sel, '', css1 ? "JS path: document.querySelector('" + css1.selector.replace(/'/g, "\\'") + "')" : '', xp ? 'XPath: ' + xp.selector : ''].join('\n') + '\n', 'CSS selectors, XPath and a JS path that find the part, ranked by how stable they are.');
+    add('data/selectors.txt', ['# Ways to find this part again (kind, selector, how stable the selector is)', ...sel, '', css1 ? "JS path: document.querySelector(" + JSON.stringify(css1.selector) + ')' : '', xp ? 'XPath: ' + xp.selector : ''].join('\n') + '\n', 'CSS selectors, XPath and a JS path that find the part, ranked by how stable they are.');
     add('data/accessibility.json', JSON.stringify({ accessibility: d.accessibility, form: d.form }, null, 2) + '\n', 'Role, accessible name and related accessibility facts of the outer element.');
   } catch (e) {
     notes.push({ path: '(data/selectors.txt)', note: 'Not written: ' + e.message });
