@@ -105,7 +105,9 @@ function mirrorText(bytes, type) {
 
 // The links and the files of one page, read from its HTML without running anything.
 function mirrorRead(html, url, origin) {
-  const trusted = DFTrusted.html(html);
+  // Handler attributes are renamed first: nothing here reads them, and the browser would report each
+  // one as a blocked inline script.
+  const trusted = DFTrusted.html(DFBuildTree.muteHandlers(html));
   const doc = new DOMParser().parseFromString(trusted, 'text/html');
   let base = url;
   const b = doc.querySelector('base[href]');

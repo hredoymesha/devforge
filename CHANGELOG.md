@@ -191,14 +191,20 @@ Not released yet. Work in progress on the `next` branch.
   serve CSS from a script address (Wikipedia's load.php), and without icons drawn with CSS masks. Files are
   now saved with the ending their type calls for, and small SVG icons and fonts are written into the
   stylesheets that use them. A url() in a stylesheet with no known file ending now counts as an image.
+- Site → Download all site code and Mirror this site: in Chrome 158 and later the Extensions page showed
+  an "Errors" button after a copy of a page with `onclick` and the like ("Executing inline event handler
+  violates the following Content Security Policy directive"), though nothing ran. The panel now renames
+  those attributes while it reads the page, and the saved copy has them as the page did.
 
 ### Changed
 - Store name "DevForge: Web Dev Workbench". CI runs on `next` as well and uses checkout 7.0.1 and setup-node
   7.2.0 (Node 24 actions), pinned by SHA.
-- The page agent is version 36.
+- The page agent is version 38.
 - Owner mode, security model, export and live check docs rewritten in shorter sentences.
 - Settings: the capability table is split into "Works fully", "Works with limits", "Only in some cases" and
   "Not possible in an extension", and each result label is explained on its own line.
+- Development only: an end-to-end check uses every button, list, tick box and field on every tab, with a
+  part of the page selected, and fails on any error in the panel or the page.
 - Development only: npm overrides move `cross-spawn` to 7.1.2 and `minimatch` to 11.0.10 (advisories in the
   copies ESLint pulls in).
 

@@ -9,7 +9,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { startFixtures, FAKE } = require('./fixtures.js');
-const { splitReports } = require('./violations.js');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
 function loadPlaywright() {
@@ -77,8 +76,9 @@ async function openPanel(env, targetUrl) {
   const close = panel.close.bind(panel);
   panel.close = async () => {
     const ttv = await panel.evaluate(() => window.__ttv || []).catch(() => []);
-    // Every session here exports pages, and exporting parses their markup in the panel.
-    const failing = splitReports(ttv).other;
+    // Exports parse page markup in the panel with the handler attributes renamed first, so there is
+    // nothing the browser should report here.
+    const failing = ttv;
     check('no Trusted Types violation in this panel session', failing.length === 0, plural(failing.length, 'refusal') + ', first 5: ' + failing.slice(0, 5).join(' | '));
     await close();
     await target.close();
@@ -547,6 +547,8 @@ async function main() {
     const siteReadme = zipRead(siteZip, 'README.md');
     check('site README names the real counts and layout', /Harbor Coffee/.test(siteReadme) && /Saved: \d+ files/.test(siteReadme) && /docs\/OVERVIEW\.md/.test(siteReadme), siteReadme.slice(0, 500));
     const idx = zipRead(siteZip, 'index.html');
+    // The panel renames handler attributes while it reads the page; the copy has to get them back as they were.
+    check('index.html in the ZIP keeps the inline handler as the page had it', idx.includes(`onclick="buy('autumn')"`) && !/df-muted/.test(idx), (idx.match(/<button[^>]*>/g) || []).join(' '));
     check('index.html in the ZIP points at the local copy of the stylesheet', /href="[^"]*site\.css/.test(idx) && !/href="http:\/\/127\.0\.0\.1:\d+\/demo\/site\.css"/.test(idx), (idx.match(/<link[^>]*>/g) || []).join(' '));
 
     console.log('\nSite ZIP when the page agent returns nothing for the page');

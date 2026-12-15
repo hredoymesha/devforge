@@ -2851,6 +2851,9 @@ async function main() {
       const docsSets = zread('site/' + host + '/docs/index.html').match(/srcset="[^"]*"/g) || [];
       // A srcset may leave out the space after a comma, and a picture address may hold commas (image CDNs).
       check('a srcset with no space after a comma, or with commas in an address, points at the copies', docsSets.includes('srcset="../img/logo.png 1x, ../img/big.png 2x"') && /^srcset="\.\.\/img\/w_9(,|%2C)h_9\/cdn\.png 2x"$/.test(docsSets[1]), docsSets.join(' '));
+      // The panel renames handler attributes while it reads each page; the copy has them as the page did.
+      const aboutCopy = zread('site/' + host + '/about.html');
+      check('a copied page keeps its inline handler as the page had it', aboutCopy.includes('onclick="return true"') && !/df-muted/.test(aboutCopy), (aboutCopy.match(/<a[^>]*missing[^>]*>/) || [aboutCopy.slice(0, 300)])[0]);
       const intro = zread('site/' + host + '/docs/intro.html');
       check('a page in a folder links back with a relative path', intro.includes('href="../about.html"') && intro.includes('href="index.html"'), intro);
       const css = zread('site/' + host + '/css/site.css');
@@ -4220,6 +4223,9 @@ async function main() {
       check('on a local file without file access, the message names "Allow access to file URLs"', /Allow access to file URLs/.test(fmsg), fmsg);
       await file.close();
       await fpanel.close();
+      // The reload above started a new service worker; the blocks after this one talk to that one.
+      const workers = env.ctx.serviceWorkers().filter((w) => w.url().includes(env.id));
+      env.sw = workers.length ? workers[workers.length - 1] : await env.ctx.waitForEvent('serviceworker', { timeout: 10000 });
     }
 
     /* ---------- page moved into the back/forward cache while a mode is on ---------- */
@@ -4266,6 +4272,185 @@ async function main() {
       } finally {
         await bfEnv.ctx.close();
       }
+    }
+
+    /* ---------- Every control on every tab ---------- */
+    // Clicks each button and summary, ticks each box twice, tries each option of each list and types into
+    // each field, on every tab with an element selected, and fails on any error in the panel or the page.
+    // The other blocks test what the controls do; this one makes sure none of them is left out.
+    console.log('\nControls');
+    if (run('Controls')) {
+      const page = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const { panel, target, errors } = await openPanel(env, page);
+      const consoleErrors = [];
+      panel.on('console', (m) => {
+        if (m.type() === 'error') consoleErrors.push(m.text());
+      });
+      const pageErrors = [];
+      target.on('pageerror', (e) => pageErrors.push(e.message));
+      panel.on('dialog', (d) => d.dismiss().catch(() => {}));
+      const extra = (p) => {
+        if (p !== panel && p !== target) p.close().catch(() => {});
+      };
+      env.ctx.on('page', extra);
+      const reset = async () => {
+        await target.goto(page);
+        await panel.evaluate(async () => {
+          const d = await call('selectBySelector', '#promo');
+          DF.state.h = d.h;
+          DF.state.info = d;
+        });
+      };
+      // Each control gets a key from its tag, id, name and how many came before it with the same three.
+      // Numbers in a name are counts that change as the tab is used ("Recent readings (4)"), so they are left out.
+      const list = () => {
+        const seen = {};
+        return [...document.querySelectorAll('#view button, #view select, #view input, #view textarea, #view summary')].map((el) => {
+          const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || el.placeholder || '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .replace(/\d+/g, '#')
+            .slice(0, 50);
+          const base = el.tagName + '|' + el.id + '|' + name;
+          seen[base] = (seen[base] || 0) + 1;
+          return { el, key: base + '|' + seen[base], name };
+        });
+      };
+      await panel.evaluate(`window.__e2eControls = ${list}`);
+      const tabs = await panel.evaluate(() => [...ORDER]);
+      for (const t of tabs) {
+        await reset();
+        // "Create" on the Workspace tab opens the new, empty project, so starting a tab again also opens
+        // the project that was open before.
+        const project = await panel.evaluate(() => DF.state.project || null);
+        await panel.evaluate((x) => show(x), t);
+        await panel.waitForTimeout(400);
+        const keys = await panel.evaluate(() => window.__e2eControls().filter((x) => x.el.getClientRects().length && !x.el.disabled).map((x) => x.key));
+        const problems = [];
+        const gone = [];
+        let used = 0;
+        for (const key of keys) {
+          let info = null;
+          for (let attempt = 0; attempt < 3 && !info; attempt++) {
+            // A control can go away because an earlier one changed the view: draw the tab again first,
+            // and if that is not enough, start the tab again on a fresh page.
+            if (attempt === 1) {
+              await panel.evaluate((x) => show(x), t);
+              await panel.waitForTimeout(300);
+            }
+            if (attempt === 2) {
+              await reset();
+              await panel.evaluate((p) => (DF.state.project = p), project);
+              await panel.evaluate((x) => show(x), t);
+              await panel.waitForTimeout(300);
+              const visual = panel.locator('#proto-mode-visual');
+              if (await visual.isVisible().catch(() => false)) await visual.click();
+            }
+            await panel.evaluate((x) => DF.state.tab !== x && show(x), t);
+            info = await panel.evaluate(
+              (k) => {
+                const hit = window.__e2eControls().find((x) => x.key === k);
+                if (!hit) return null;
+                const el = hit.el;
+                for (let d = el.closest('details:not([open])'); d; d = d.parentElement && d.parentElement.closest('details:not([open])')) d.open = true;
+                if (el.disabled || !el.getClientRects().length) return null;
+                document.querySelectorAll('[data-e2e-now]').forEach((x) => x.removeAttribute('data-e2e-now'));
+                el.setAttribute('data-e2e-now', '');
+                return { tag: el.tagName, type: el.type || '', readOnly: !!el.readOnly, options: el.tagName === 'SELECT' ? [...el.options].map((o) => o.value) : null };
+              },
+              key
+            );
+          }
+          // Some controls only exist after an earlier one was used (a result's own buttons). Those are
+          // listed below, and most of the tab has to be used for the check to pass.
+          if (!info) {
+            gone.push(key);
+            continue;
+          }
+          const before = [errors.length, consoleErrors.length, pageErrors.length];
+          const el = panel.locator('[data-e2e-now]');
+          // A view can be drawn again a moment after it opens, which swaps each control for a new copy.
+          // So the control is found again before each try, and a try that misses it is made again.
+          const mark = () =>
+            panel.evaluate((k) => {
+              const hit = window.__e2eControls().find((x) => x.key === k);
+              document.querySelectorAll('[data-e2e-now]').forEach((x) => x.removeAttribute('data-e2e-now'));
+              if (!hit) return null;
+              hit.el.setAttribute('data-e2e-now', '');
+              return [...(hit.el.options || [])].map((o) => o.value);
+            }, key);
+          const act = async (fn) => {
+            for (let i = 0; ; i++) {
+              const now = await mark();
+              try {
+                return await fn(now);
+              } catch (e) {
+                if (i === 2) throw e;
+                // A menu or tip opened by the control before can also lie over this one for a moment.
+                await panel.keyboard.press('Escape');
+                await panel.waitForTimeout(400);
+              }
+            }
+          };
+          try {
+            if (info.tag === 'SELECT') {
+              // Choosing an option can draw the view again, and can take other options away; those are skipped.
+              for (const v of [...info.options, info.options[0]]) {
+                await act(async (now) => {
+                  if (now && now.includes(v)) await el.selectOption(v, { timeout: 3000 });
+                });
+                await panel.waitForTimeout(200);
+              }
+            } else if (info.readOnly) {
+              await act(() => el.click({ timeout: 3000 }));
+              await panel.keyboard.press('Escape');
+            } else if (info.tag === 'TEXTAREA' || (info.tag === 'INPUT' && !['checkbox', 'radio', 'color', 'file', 'range', 'button'].includes(info.type))) {
+              await act(async () => {
+                await el.fill('12', { timeout: 3000 });
+                await el.press('Enter');
+              });
+            } else if (info.type === 'checkbox') {
+              await act(() => el.click({ timeout: 3000 }));
+              await panel.waitForTimeout(200);
+              await act(async (now) => {
+                if (now) await el.click({ timeout: 3000 });
+              });
+            } else await act(() => el.click({ timeout: 3000 }));
+          } catch (e) {
+            problems.push(key + ': could not be used: ' + e.message.split('\n')[0]);
+          }
+          used++;
+          await panel.waitForTimeout(500);
+          for (const sel of ['#guard-keep', 'dialog[open] button:has-text("Cancel")', 'dialog[open] button:has-text("Close")']) {
+            const b = panel.locator(sel).first();
+            if (await b.isVisible().catch(() => false)) await b.click({ timeout: 1000 }).catch(() => {});
+          }
+          await panel.keyboard.press('Escape');
+          await target.keyboard.press('Escape').catch(() => {});
+          // The Playground runs the user's own code, so an error in that code is the user's, and the
+          // Playground shows it in its console (checked below). Everything else counts.
+          const own = (m) => t === 'play' && /Cannot set properties of null/.test(m);
+          const fresh = [...errors.slice(before[0]), ...consoleErrors.slice(before[1]), ...pageErrors.slice(before[2])].filter((m) => !own(m));
+          if (fresh.length) problems.push(key + ': ' + fresh.join(' | '));
+        }
+        // A row that went away (a deleted saved item, say) is covered when the same control on another row was used.
+        const kind = (k) => k.replace(/\|\d+$/, '');
+        const usedKinds = new Set(keys.filter((k) => !gone.includes(k)).map(kind));
+        const missed = gone.filter((k) => !usedKinds.has(kind(k)));
+        if (gone.length) console.log(`         ${t}: only there after another control was used: ${gone.join(', ')}`);
+        check(`every control on the ${t} tab works without an error (${used} of ${keys.length} used)`, used > 0 && missed.length <= 1 && problems.length === 0, [...problems.slice(0, 6), ...(missed.length > 1 ? ['not used: ' + missed.join(', ')] : [])].join(' || '));
+      }
+      // The error from the Playground's own code is shown to the user, not lost.
+      await panel.evaluate(() => show('play'));
+      await panel.waitForTimeout(300);
+      await panel.locator('textarea[aria-label="HTML"]').fill('<p>no button here</p>');
+      await panel.locator('textarea[aria-label="JavaScript"]').fill("document.querySelector('button').textContent = 'x';");
+      // The controls above may have paused live runs, so this runs the code itself.
+      await panel.getByRole('button', { name: 'Run', exact: true }).click();
+      await panel.waitForTimeout(1500);
+      check('an error in the Playground code shows in the Playground console', /Cannot set properties of null/.test(await panel.locator('#view').innerText()));
+      env.ctx.off('page', extra);
+      await panel.close();
     }
   } finally {
     await env.ctx.close();

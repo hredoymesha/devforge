@@ -272,7 +272,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
           '<link rel="stylesheet" href="/css/site.css"><link rel="stylesheet" href="/style.php?v=1"><style>.tag{mask-image:url(/img/icon.svg)}</style><script src="/js/app.js"></script>'
         )
       );
-    if (p === '/about') return html(res, mpage('About us', '<h1>About us</h1><a href="/">Home</a> <a href="/missing">Gone</a>'));
+    if (p === '/about') return html(res, mpage('About us', '<h1>About us</h1><a href="/">Home</a> <a href="/missing" onclick="return true">Gone</a>'));
     if (p === '/docs/') return html(res, mpage('Docs', '<h1>Docs</h1><a href="intro.html">Intro</a> <img src="../img/logo.png" srcset="../img/logo.png 1x,/img/big.png 2x" alt=""> <img src="../img/logo.png" srcset="/img/w_9,h_9/cdn.png 2x" alt="">', '<link rel="stylesheet" href="../css/site.css">'));
     if (p === '/docs/intro.html') return html(res, mpage('Intro', '<h1 id="top">Intro</h1><a href="../about">About</a> <a href="/docs/">Back</a>'));
     if (p === '/private/plans') return html(res, mpage('Plans', '<h1>Secret plans</h1>'));

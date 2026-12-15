@@ -296,6 +296,22 @@ test('typed HTML has its on... attributes renamed before parsing, and named agai
   assert.ok(removed.includes('event handler onerror'), removed.join());
 });
 
+test('the Site copy can take its own handler prefix out again and get the page back as it was', () => {
+  const p = 'df-muted-k3x9-';
+  assert.strictEqual(T.muteHandlers('<a onclick="go()">x</a>', p), '<a df-muted-k3x9-onclick="go()">x</a>');
+  const pages = [
+    '<!doctype html><body onload="init()"><button ONCLICK=buy(1) class=b>Buy</button></body>',
+    '<script>if (a<b && onReady) x = "<div onclick=\'y\'>"</script><style>a{b:c}</style>',
+    '<textarea><i onfocus=1></textarea><!-- <img onerror=x> --><p title="a>b onclick=x" onmouseover = f>t',
+    '<svg><a xlink:href="#" onbegin=1/></svg><input value=x onchange=y',
+  ];
+  for (const html of pages) {
+    const muted = T.muteHandlers(html, p);
+    assert.ok(!/\son[a-z]+\s*=/i.test(muted.replace(/<script>[\s\S]*?<\/script>|<!--[\s\S]*?-->|"[^"]*"/g, '')), muted);
+    assert.strictEqual(muted.split(p).join(''), html);
+  }
+});
+
 test('a placed Tailwind section is read back with its utility classes as they are', () => {
   const live = E('section', { class: 'px-6 py-12 md:py-20', 'data-df-build': 'b2' }, E('h2', { class: 'text-3xl font-bold' }, 'Plans'), E('p', {}, 'x'));
   const tree = T.fromDom(live, { kind: 'pricing', scoped: true, tw: true }, fakeRead);
