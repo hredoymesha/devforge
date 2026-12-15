@@ -4347,6 +4347,8 @@ async function main() {
               if (await visual.isVisible().catch(() => false)) await visual.click();
             }
             await panel.evaluate((x) => DF.state.tab !== x && show(x), t);
+            // A view filled from the page (Performance results) can take a moment on a slow machine.
+            if (attempt) await panel.waitForFunction((k) => window.__e2eControls().some((x) => x.key === k), key, { timeout: 3000 }).catch(() => {});
             info = await panel.evaluate(
               (k) => {
                 const hit = window.__e2eControls().find((x) => x.key === k);
@@ -4356,7 +4358,7 @@ async function main() {
                 if (el.disabled || !el.getClientRects().length) return null;
                 document.querySelectorAll('[data-e2e-now]').forEach((x) => x.removeAttribute('data-e2e-now'));
                 el.setAttribute('data-e2e-now', '');
-                return { tag: el.tagName, type: el.type || '', readOnly: !!el.readOnly, options: el.tagName === 'SELECT' ? [...el.options].map((o) => o.value) : null };
+                return { tag: el.tagName, type: el.type || '', readOnly: !!el.readOnly, options: el.tagName === 'SELECT' ? [...el.options].filter((o) => !o.disabled).map((o) => o.value) : null };
               },
               key
             );
@@ -4377,7 +4379,8 @@ async function main() {
               document.querySelectorAll('[data-e2e-now]').forEach((x) => x.removeAttribute('data-e2e-now'));
               if (!hit) return null;
               hit.el.setAttribute('data-e2e-now', '');
-              return [...(hit.el.options || [])].map((o) => o.value);
+              // Only options a person could choose: a disabled one stays out.
+              return [...(hit.el.options || [])].filter((o) => !o.disabled).map((o) => o.value);
             }, key);
           const act = async (fn) => {
             for (let i = 0; ; i++) {
