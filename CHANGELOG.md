@@ -2,7 +2,7 @@
 
 ## 5.0.0
 
-Not released yet. Work in progress on the `next` branch.
+Released on 15 December 2026.
 
 ### New
 - Builder tab: add ready-made sections (navbar, hero, features, cards, pricing, testimonial, FAQ, contact
@@ -96,7 +96,7 @@ Not released yet. Work in progress on the `next` branch.
   pictures.
 - Screenshot → Full page: a sticky side box (Wikipedia's Appearance menu, for example) that reached below
   the first screen was cut off. It now comes out whole; fixed header bars still show once, at the top.
-- CSS tab: on pages with large stylesheets it showed "Analyzing CSS" for up to 10 seconds per element
+- CSS tab: on pages with large stylesheets it showed "Analysing CSS" for up to 10 seconds per element
   (github.com about 7, youtube.com about 10). It read every stylesheet again for each inherited text
   property and each parent element. Now a rule whose selectors cannot match is skipped in one step, and
   the parents are tested only against the few rules that set an inherited text property. On github.com a
@@ -205,6 +205,8 @@ Not released yet. Work in progress on the `next` branch.
   "Not possible in an extension", and each result label is explained on its own line.
 - Development only: an end-to-end check uses every button, list, tick box and field on every tab, with a
   part of the page selected, and fails on any error in the panel or the page.
+- Development only: CI installs Playwright 1.66.0, so a new Playwright release cannot change a test
+  result without a commit.
 - Development only: npm overrides move `cross-spawn` to 7.1.2 and `minimatch` to 11.0.10 (advisories in the
   copies ESLint pulls in).
 

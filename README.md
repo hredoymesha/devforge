@@ -1,7 +1,7 @@
 # DevForge
 
-A web development workbench that lives in Chrome's side panel and works entirely in your browser. DevForge sits next to
-the page you are working on and gives you an inspector, a network layer you can intercept and
+A web development workbench that lives in Chrome's side panel. DevForge sits next to the page you
+are working on and gives you an inspector, a page builder, a network layer you can intercept and
 rewrite, Core Web Vitals profiling, a DOM mutation timeline, storage editing and design-token
 extraction. Everything runs in your browser. There are no accounts, servers or analytics.
 
@@ -84,7 +84,7 @@ The panels are grouped the way you would move through a debugging session.
 | Playground | An HTML/CSS/JS scratchpad that runs in a sandboxed page with no access to extension APIs. |
 | Automate | Records and replays step-by-step workflows, stored as JSON. Saves them as Playwright or Cypress tests. |
 | AI | Builds a prompt from the selected element or task. You use it in the AI chat you already use. No API keys are needed, and DevForge sends nothing. **Copy only** stays on your computer. **Copy & open** also opens the AI site's start page; the site gets the prompt only when you paste it there and send it. The prompt is checked for credential-like values before it is copied. |
-| Workspace | Projects that collect what you save from other panels (elements, components, screenshots, data, workflows, playgrounds, AI tasks), stored in IndexedDB. |
+| Workspace | Projects that collect what you save from other panels (elements, components, screenshots, data, network captures, workflows, playgrounds, prototype variants, page recreations, Builder sections, AI tasks, Security reports), stored in IndexedDB. |
 
 A command palette (`Ctrl+K`) that also finds and jumps to parts of the tabs, in-panel shortcuts you
 can rebind, light, dark and system themes, and a Comfortable or Compact density work in every panel. The panel opens at Home, or at the

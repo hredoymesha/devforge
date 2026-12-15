@@ -3,7 +3,7 @@
   "name": "DevForge: Web Dev Workbench",
   "version": "5.0.0",
   "version_name": "5.0.0",
-  "description": "Local-first web dev workbench: inspector, network interception, Web Vitals, design tokens, exports and security checks.",
+  "description": "Local-first web dev workbench: inspector, page builder, network, Web Vitals, design tokens, exports, security checks.",
   "minimum_chrome_version": "116",
   "permissions": [
     "scripting",

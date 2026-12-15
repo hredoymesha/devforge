@@ -4303,10 +4303,13 @@ async function main() {
       };
       // Each control gets a key from its tag, id, name and how many came before it with the same three.
       // Numbers in a name are counts that change as the tab is used ("Recent readings (4)"), so they are left out.
+      // A button that names a part of the page (Perf's LCP element and layout shift rows) goes by its tooltip:
+      // while the page loads, the browser can name a larger element as the LCP when the readings are taken again.
       const list = () => {
         const seen = {};
         return [...document.querySelectorAll('#view button, #view select, #view input, #view textarea, #view summary')].map((el) => {
-          const name = (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || el.placeholder || '')
+          const pagePart = el.title === 'Select and highlight on the page' ? el.title : '';
+          const name = (el.getAttribute('aria-label') || pagePart || (el.labels && el.labels[0] && el.labels[0].textContent) || el.textContent || el.placeholder || '')
             .trim()
             .replace(/\s+/g, ' ')
             .replace(/\d+/g, '#')
