@@ -346,7 +346,23 @@
       if (p.headers || (term && term.action === 'redirect')) {
         const base = new Request(input, init);
         const url = term && term.action === 'redirect' ? resolve(term.redirect, rec.url) : base.url;
-        const next = new Request(url, base);
+        // new Request(url, base) does not carry the body over, so a POST failed. The request is
+        // rebuilt from its parts with the body read out first.
+        const body = base.method === 'GET' || base.method === 'HEAD' ? undefined : await base.arrayBuffer();
+        const next = new Request(url, {
+          method: base.method,
+          headers: base.headers,
+          body,
+          mode: base.mode,
+          credentials: base.credentials,
+          cache: base.cache,
+          redirect: base.redirect,
+          referrer: base.referrer,
+          referrerPolicy: base.referrerPolicy,
+          integrity: base.integrity,
+          keepalive: base.keepalive,
+          signal: base.signal,
+        });
         for (const [k, v] of Object.entries(p.headers || {})) {
           try {
             next.headers.set(k, v);

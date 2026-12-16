@@ -219,3 +219,39 @@ test('the bounded generic rule still finds ordinary assignments', () => {
   const hits = P.scanSecrets('const clientSecret = "Zk3pQ8vLx2NwR7sT9uYb"; var api_key: "Qw8Er7Ty6Ui5Op4As3Df"', 'a');
   assert.deepEqual(hits.map((h) => h.name).sort(), ['api_key', 'clientSecret']);
 });
+
+test('credentials with symbols, spaces or no quotes are found (.env, YAML, INI)', () => {
+  const found = (text) => P.scanSecrets(text, 'a').map((h) => h.name);
+  assert.deepEqual(found('const password = "Xk9!pQ2@mZ7#vL4$tR8w";'), ['password']);
+  assert.deepEqual(found('DB_PASSWORD="correct horse battery staple x"'), ['DB_PASSWORD']);
+  assert.deepEqual(found('const password = "Sunsh1ne-Rocks";'), ['password']);
+  assert.deepEqual(found('DB_PASSWORD=Xk9pQ2mZ7vL4tR8wYb3n'), ['DB_PASSWORD']);
+  assert.deepEqual(found('api_key: Xk9pQ2mZ7vL4tR8wYb3n'), ['api_key']);
+  assert.deepEqual(found('export SECRET_KEY=r4!nB0w-Tr0ut # rotate monthly\r\n'), ['SECRET_KEY']);
+  assert.deepEqual(found('[db]\npassword = Hunter2-Is-Back\n'), ['password']);
+  // The value is never returned, only a masked form.
+  for (const h of P.scanSecrets('DB_PASSWORD=Xk9pQ2mZ7vL4tR8wYb3n', 'a')) assert.ok(!JSON.stringify(h).includes('Xk9pQ2mZ7vL4tR8wYb3n'));
+});
+
+test('code, labels and placeholders next to a credential name are not flagged', () => {
+  const lines = [
+    '  password: hashedPassword,',
+    '  token: user.token',
+    'passwordHint: "Use 8 or more characters"',
+    'password: "Enter your password"',
+    'apiKey: process.env.API_KEY',
+    'DB_PASSWORD=${DB_PASSWORD}',
+    "secret = config.get('secret')",
+    'token = undefined',
+    'API_TOKEN=<your token here>',
+    'password = changeme',
+    // Messages a form shows, not values.
+    'password: "Too short"',
+    'token: "Invalid code"',
+    'apiKey: "Required"',
+    'password: "loading..."',
+    '{ password: "Please try again." }',
+    '# password: see the vault',
+  ];
+  for (const line of lines) assert.deepEqual(P.scanSecrets(line, 'a'), [], line);
+});

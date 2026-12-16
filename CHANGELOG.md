@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.0.1
+
+Not released yet.
+
+### Fixed
+- Network: with a redirect rule or a header rule, every request with a body that a page sent through
+  fetch (POST, PUT, PATCH) failed with "Failed to fetch". It is now sent with its body. XMLHttpRequest
+  was not affected.
+- Site: a source map that the server sends as JSON was saved in the Site ZIP as `.map.json`, so the
+  script's `sourceMappingURL` pointed at nothing and Bundle analysis found no map. It keeps `.map` now.
+- Site, Bundle analysis: two lines read "null" when there were 50 files or fewer and no notes.
+- Prototype: a page was called Bootstrap (or Tailwind) when many elements used common class names such as
+  `card`, `row`, `btn` or `flex`, and real Bootstrap CSS was missed when its class names were rare. The
+  framework is now named from its own CSS (`--bs-` and `--tw-` variables, selectors only it uses) or a file
+  named after it. Class names count only when that finds nothing and some CSS cannot be read, and then
+  only names unique to the framework.
+- Exports, AI prompts and the Security script scan missed credentials whose value has symbols or spaces
+  (`password = "p@ss w0rd!"`) and unquoted ones in .env, YAML and INI files (`DB_PASSWORD=...`,
+  `api_key: ...`). They are found and masked now. Code and labels next to such names (`user.token`,
+  `"Enter your password"`) are still left alone.
+
 ## 5.0.0
 
 Released on 15 December 2026.

@@ -1103,6 +1103,38 @@ async function main() {
       await panel.click('#proto-analyse');
       await panel.waitForSelector('#proto-analysis');
       check('analysis reads the page\'s theme and the element\'s layout', /theme variable/.test(await panel.locator('#proto-analysis').innerText()));
+      // The framework is named from the page's own CSS or file names. Class names that many hand-made
+      // sites use (card, row, btn, flex) are not enough.
+      const frameworksWith = async (html) => {
+        await target.evaluate((x) => document.body.insertAdjacentHTML('beforeend', x), html);
+        // Wait until each added stylesheet has loaded (or failed), so it is in document.styleSheets.
+        await target.waitForFunction(() => [...document.querySelectorAll('link.df-fw')].every((l) => l.sheet), null, { timeout: 5000 }).catch(() => {});
+        const r = await panel.evaluate(() => call('protoAnalyze', null));
+        await target.evaluate(() => document.querySelectorAll('.df-fw').forEach((n) => n.remove()));
+        return r.theme.frameworks.join(',');
+      };
+      const many = (cls) => ('<div class="df-fw ' + cls + '">x</div>').repeat(12);
+      const crossSheet = '<link class="df-fw" rel="stylesheet" href="' + vuln.replace('127.0.0.1', 'example.com') + 'static/site.css">';
+      const fw = {
+        common: await frameworksWith(many('card') + many('row') + many('btn') + many('container')),
+        twLike: await frameworksWith(many('flex p-4 rounded')),
+        bs5: await frameworksWith('<style class="df-fw">:root { --bs-blue: #0d6efd; }</style>'),
+        bs4: await frameworksWith('<style class="df-fw">.navbar-expand-lg { display: flex } .col-md-6 { width: 50% }</style>'),
+        bsFile: await frameworksWith('<link class="df-fw" rel="stylesheet" href="/static/bootstrap.min.css">'),
+        tw: await frameworksWith('<style class="df-fw">*, ::before { --tw-ring-offset-width: 0px; }</style>'),
+        crossCommon: await frameworksWith(crossSheet + many('card') + many('row btn')),
+        crossBs: await frameworksWith(crossSheet + many('col-md-6') + many('btn btn-primary')),
+        // Bootstrap 6 has class names such as md:flex too. With Bootstrap found in the CSS, a font
+        // stylesheet that cannot be read does not turn on the class-name guess.
+        crossFound: await frameworksWith(crossSheet + '<style class="df-fw">:root { --bs-blue: #0d6efd; }</style>' + many('md:flex hover:underline text-lg')),
+      };
+      check('common class names (card, row, btn, container) are not taken for Bootstrap', fw.common === '', JSON.stringify(fw));
+      check('Tailwind-like class names with no Tailwind CSS are not taken for Tailwind', fw.twLike === '', JSON.stringify(fw));
+      check("Bootstrap is named from its CSS: the --bs- variables, or selectors only it uses", fw.bs5 === 'Bootstrap' && fw.bs4 === 'Bootstrap', JSON.stringify(fw));
+      check('Bootstrap is named from a stylesheet called bootstrap.min.css', fw.bsFile === 'Bootstrap', JSON.stringify(fw));
+      check('Tailwind is named from its CSS (--tw- variables)', fw.tw === 'Tailwind CSS', JSON.stringify(fw));
+      check('with a stylesheet that cannot be read, only class names unique to Bootstrap count', fw.crossCommon === '' && fw.crossBs === 'Bootstrap', JSON.stringify(fw));
+      check('class names are not guessed from when the CSS already names the framework', fw.crossFound === 'Bootstrap', JSON.stringify(fw));
       const analysed = await stateText();
       check('after Analyse, the state line says the page was analysed, not that something failed', /^Page analysed\. Nothing is applied yet/.test(analysed), analysed);
       await panel.fill('#proto-color', '#ff0000');
@@ -3189,7 +3221,7 @@ async function main() {
       const prev = await panel.locator('#set-import').innerText();
       check(
         'loading shows what is in the file and changes nothing yet; the rules box starts unticked',
-        /settings and 2 interception rules, saved by DevForge 5\.0\.0/.test(prev) && /Nothing has changed yet/.test(prev) && !(await panel.isChecked('#set-import-rules')) && (await panel.evaluate(() => DF.state.settings.theme)) === 'light',
+        /settings and 2 interception rules, saved by DevForge 5\.0\.1/.test(prev) && /Nothing has changed yet/.test(prev) && !(await panel.isChecked('#set-import-rules')) && (await panel.evaluate(() => DF.state.settings.theme)) === 'light',
         prev
       );
       await panel.click('#set-import-apply');

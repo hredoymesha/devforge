@@ -150,3 +150,11 @@ test('checkText works on a prompt and masks it', () => {
   assert.equal(G.checkText(prompt, 'prompt').findings.length, 1);
   assert.ok(!G.maskText(prompt).text.includes(stripe));
 });
+
+test('credentials with symbols, spaces or no quotes are masked in an export', () => {
+  const values = ['Xk9!pQ2@mZ7#vL4$tR8w', 'correct horse battery staple x', 'Xk9pQ2mZ7vL4tR8wYb3n', 'Qw8Er7Ty6Ui5Op4As3Df', 'p@ss w0rd!42'];
+  const text = ['const password = "' + values[0] + '";', 'DB_PASSWORD="' + values[1] + '"', 'DB_PASSWORD=' + values[2], 'api_key: ' + values[3], '{"password": "' + values[4] + '"}'].join('\n');
+  const masked = G.maskText(text).text;
+  for (const v of values) assert.ok(!masked.includes(v), v + ' was not masked');
+  assert.match(masked, /DB_PASSWORD=/);
+});

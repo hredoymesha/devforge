@@ -273,6 +273,9 @@ async function main() {
     await panel.waitForFunction(() => /None of these source maps/.test((document.querySelector('#site-bundle-out') || {}).textContent || ''));
     const noTextOut = await panel.textContent('#site-bundle-out');
     check('a map without embedded source text is said so, and the file names still come from the map', /None of these source maps includes the original source text/.test(noTextOut) && /node_modules\/lodash\/a\.js/.test(noTextOut), noTextOut.slice(0, 300));
+    // A part that does not apply (fewer than 50 files, no notes) is left out, not written as "null".
+    const strayText = await panel.evaluate(() => [...document.querySelector('#site-bundle-out').childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue));
+    check('bundle analysis shows no stray "null" text', strayText.length === 0 && !/\bnull\b/.test(bundleText) && !/\bnull\b/.test(noTextOut), JSON.stringify(strayText));
     await panel.evaluate(() => show('export'));
     console.log('\nExport: encrypted ZIP and the offline decrypt page');
     const PASS = 'correct horse battery';

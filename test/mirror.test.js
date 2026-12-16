@@ -92,6 +92,17 @@ test('fileUrlFor: a file whose ending does not match its type gets the right one
   assert.equal(M.fileUrlFor(O + '/x', ''), O + '/x');
 });
 
+test('fileUrlFor: JSON files with their own ending keep it (source maps, web app manifests)', () => {
+  // Servers often send source maps as application/json. Renaming app.js.map to app.js.map.json
+  // breaks the sourceMappingURL comment in the saved script.
+  assert.equal(M.fileUrlFor(O + '/dist/app.js.map', 'application/json'), O + '/dist/app.js.map');
+  assert.equal(M.fileUrlFor(O + '/dist/app.css.MAP?v=1', 'application/json; charset=utf-8'), O + '/dist/app.css.MAP?v=1');
+  assert.equal(M.fileUrlFor(O + '/site.webmanifest', 'application/json'), O + '/site.webmanifest');
+  // A JSON answer with no JSON-like ending still gets one.
+  assert.equal(M.fileUrlFor(O + '/api/items', 'application/json'), O + '/api/items.json');
+  assert.equal(M.fileUrlFor(O + '/map', 'application/json'), O + '/map.json');
+});
+
 test('inlineType: small SVG images and fonts are written into the stylesheet, nothing else', () => {
   assert.equal(M.inlineType('image/svg+xml; charset=utf-8', 900), 'image/svg+xml');
   assert.equal(M.inlineType('font/woff2', 40000), 'font/woff2');

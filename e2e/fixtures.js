@@ -82,6 +82,8 @@ async function startFixtures() {
     if (p === '/app.js') return text(res, `var apiKey="${FAKE.aws}";var s="${FAKE.stripe}";console.log("app");\n//# sourceMappingURL=app.js.map`, 'application/javascript');
     if (p === '/app.js.map') return text(res, '{"version":3,"sources":["src/app.js"],"names":[],"mappings":"AAAA"}', 'application/json');
     if (p === '/static/third-party.js') return text(res, 'void 0', 'application/javascript');
+    if (p === '/static/site.css') return text(res, '.site { margin: 0 }', 'text/css');
+    if (p === '/static/bootstrap.min.css') return text(res, '/* a file named like Bootstrap, holding none of it */ .site { margin: 0 }', 'text/css');
     if (p === '/static/jquery-1.12.4.min.js') return text(res, '/*! jQuery v1.12.4 */window.jQuery=function(){};', 'application/javascript');
     if (p === '/.git/HEAD' && !vulnFixed.git) return text(res, 'ref: refs/heads/main\n');
     if (p === '/.env') return text(res, `APP_NAME=demo\nDB_PASSWORD=${FAKE.dbPassword}\nAPI_TOKEN=abcdef0123456789\n`);
@@ -94,6 +96,12 @@ async function startFixtures() {
       return res.end();
     }
     if (p === '/slow') return text(res, 'slow ok');
+    if (p === '/echo-body') {
+      // Says what arrived: method, body and the X-DF-Check header ("-" when it is missing).
+      let body = '';
+      req.on('data', (c) => (body += c));
+      return req.on('end', () => text(res, req.method + ' ' + body + ' ' + (req.headers['x-df-check'] || '-')));
+    }
     if (p === '/hostile')
       // A page that tries to catch a key handshake from its very first script, then spoofs later.
       return html(

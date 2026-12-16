@@ -873,7 +873,8 @@ async function analyseSiteBundles(input, out) {
     }
     const share = (b) => (total ? ((b / total) * 100).toFixed(1) + '%' : '0%');
     const stampNow = stamp();
-    out.append(
+    // A part that does not apply is null and is left out: append() would write it as the text "null".
+    const parts = [
       h('div', { class: 'card' },
         h('b', null, res.results.length + ' script' + (res.results.length === 1 ? '' : 's') + ' with a source map. '),
         h('span', { class: 'sev-info' }, files + ' original files, ' + total + ' bytes of script.'),
@@ -893,8 +894,9 @@ async function analyseSiteBundles(input, out) {
           )
         : h('div', { class: 'sev-info' }, 'No package appears in more than one folder.'),
       res.notes.length ? h('div', { class: 'sev-info' }, res.notes.map((n) => n.script + ': ' + n.note).join('. ')) : null,
-      h('div', { class: 'row' }, h('button', { on: { click: () => saveGuarded('bundles-' + stampNow + '.json', JSON.stringify(summary, null, 2) + '\n', 'application/json') } }, icon('download', 13), ' Save JSON'))
-    );
+      h('div', { class: 'row' }, h('button', { on: { click: () => saveGuarded('bundles-' + stampNow + '.json', JSON.stringify(summary, null, 2) + '\n', 'application/json') } }, icon('download', 13), ' Save JSON')),
+    ];
+    out.append(...parts.filter(Boolean));
   } catch (e) {
     out.append(h('div', { class: 'card sev-error' }, e.message));
     status(e.message, 'err');

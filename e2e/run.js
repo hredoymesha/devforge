@@ -371,6 +371,26 @@ async function main() {
       await target.waitForTimeout(250);
       check('starting capture again does not double-record requests', (await panel.evaluate(async () => (await netCall('changes', 0)).entries.length)) === 1);
 
+      // A rule that changes a request must keep its body: a POST sent on to another address, or given
+      // an extra header, still carries what the page sent.
+      await panel.evaluate(() =>
+        netCall('setRules', [
+          { id: 'rd', enabled: true, action: 'redirect', match: '/post-old', redirect: '/echo-body' },
+          { id: 'hd', enabled: true, action: 'headers', match: '/echo-body?h', headers: { 'X-DF-Check': 'yes' } },
+        ])
+      );
+      const sent = await target.evaluate(async () => [
+        await fetch('/post-old', { method: 'POST', body: 'name=Ada&n=1' }).then((r) => r.text(), (e) => 'error ' + e.message),
+        await fetch('/echo-body?h', { method: 'POST', body: 'name=Bo' }).then((r) => r.text(), (e) => 'error ' + e.message),
+        await fetch(new Request('/post-old', { method: 'PUT', body: 'k=v' })).then((r) => r.text(), (e) => 'error ' + e.message),
+        await fetch('/post-old').then((r) => r.text(), (e) => 'error ' + e.message),
+      ]);
+      await panel.evaluate(() => netCall('setRules', []));
+      check('a redirect rule keeps the body of a POST request', sent[0] === 'POST name=Ada&n=1 -', sent[0]);
+      check('a header rule keeps the body of a POST request and adds the header', sent[1] === 'POST name=Bo yes', sent[1]);
+      check('a redirect rule keeps the body when the page passes a Request object', sent[2] === 'PUT k=v -', sent[2]);
+      check('a redirect rule still works for a GET request', sent[3] === 'GET  -', sent[3]);
+
       // a reload discards capture and the old key is not mistaken for a live one
       await target.reload();
       check('after a reload the old key is reported as not connected', (await panel.evaluate(() => netCall('ping'))) === null);
