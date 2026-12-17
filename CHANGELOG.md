@@ -2,7 +2,7 @@
 
 ## 5.0.1
 
-Not released yet.
+Released on 17 December 2026.
 
 ### Fixed
 - Network: with a redirect rule or a header rule, every request with a body that a page sent through
