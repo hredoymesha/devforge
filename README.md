@@ -16,7 +16,7 @@ page when you use a tool on that page.
 
 ## Install
 
-Install DevForge from the [Chrome Web Store](https://chromewebstore.google.com/detail/devforge-%E2%80%94-web-dev-workbe/ofeflmhckkgemcpfkmieekiojoopdgae)
+Install DevForge from the [Chrome Web Store](https://chromewebstore.google.com/detail/devforge-web-dev-workbenc/ofeflmhckkgemcpfkmieekiojoopdgae)
 and click **Add to Chrome**. Pin it, then open it with the toolbar icon or `Ctrl+Shift+Y`
 (`Cmd+Shift+Y` on macOS). Press `Ctrl+Shift+U` to pick an element.
 
@@ -48,6 +48,7 @@ The panels are grouped the way you would move through a debugging session.
 | Inspect | Element picker, DOM tree, selectors, box model and accessibility info. Includes a component inspector for React, Vue 2/3, Svelte and Angular (dev mode), quick edits with undo/redo, and a layout X-ray. |
 | CSS | Matched rules, computed styles and live edits that are checked before they are applied. Emulates `:hover`/`:focus` without the debugger permission. |
 | Tokens | Pulls colours, type scale, spacing, radii and shadows from computed styles. Exports CSS variables, SCSS, W3C design-token JSON or a Tailwind theme. |
+| Prototype | Tries a design change on the live page without editing the site. Change colours, type, spacing and layout with a visual dashboard whose controls fit the element's layout and the site's theme, or write CSS (and, if you allow it, JavaScript) in a code editor. Keep several variants and switch back to the original to compare. Copy or download the CSS, copy a console snippet, save a userscript or save the variant to the Workspace. The change exists only in your open tab and is gone on reload or Reset page. |
 
 ### Network
 
@@ -299,8 +300,8 @@ Bundled third-party code, both MIT-licensed by their own authors:
 
 Both files are copies of the published npm packages (`dist/acorn.js` and `js/lib/beautifier.min.js`),
 byte for byte, and `npm run check` fails if either one changes. js-beautify 1.15.3 and 1.15.4 ship the
-same file, so the exact release cannot be told apart. When this was checked (2026-11-05) the newest
-releases were Acorn 8.19.0 and js-beautify 2.0.3. DevForge has not moved to them yet. To update one,
+same file, so the exact release cannot be told apart. When this was checked (2026-12-17) the newest
+releases were Acorn 8.19.2 and js-beautify 2.0.3. DevForge has not moved to them yet. To update one,
 replace the file with the new release, compare it with the package, then change the SHA-256 in
 `scripts/check.js` and the version here.
 

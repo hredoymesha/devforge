@@ -441,7 +441,7 @@ bring the settings back later or on another computer:
 {
   "format": "devforge-settings",
   "version": 1,
-  "savedBy": "5.0.0",
+  "savedBy": "5.0.1",
   "savedAt": "2026-12-11T10:00:00.000Z",
   "settings": { "theme": "dark", "density": "compact", "shortcuts": { … }, "siteAllowlist": [ … ], … },
   "rules": [ … ]

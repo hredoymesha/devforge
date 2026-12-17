@@ -1,12 +1,22 @@
 # Browser support: what is verified and what is not
 
-Tested: Chrome for Testing 158 (the CI build), 116 (the lowest version the manifest allows) and 130. The
-browser suites (`npm run e2e`, `e2e:features`, `e2e:exports`, `a11y`, `e2e:layout`) load the real
+Tested automatically, on Linux:
+
+- Chrome for Testing 160 (the CI build that Playwright 1.66.0 installs), on every push to `main` and `next`
+  and on every pull request.
+- Chrome for Testing 116 (the lowest version the manifest allows), 130, 158 and 159, and Microsoft Edge 159,
+  before the 5.0.1 release.
+
+The browser suites (`npm run e2e`, `e2e:features`, `e2e:exports`, `a11y`, `e2e:layout`) load the real
 extension, drive the panel page and local test sites, and check what goes over the wire. The side
 panel itself has also been opened with a real Ctrl+Shift+Y key press in Chrome for Testing and checked on screen.
 
-Not tested: Google Chrome stable, Microsoft Edge, Brave, Opera, Vivaldi, Firefox and Safari. Loading an
-extension in them is not automated, so do not read anything below as "supported".
+Checked by hand: Google Chrome stable on Windows, for 5.0.1. The unpacked folder was loaded and the network
+rule and Prototype fixes were tried on real sites. Branded Chrome 137 and newer does not load an unpacked extension from the
+command line, so the suites cannot run in it.
+
+Not tested: the suites on Windows or macOS, Brave, Opera, Vivaldi, Firefox and Safari. Loading an extension
+in them is not automated, so do not read anything below as "supported".
 
 ## Why Firefox does not work today
 
@@ -29,10 +39,10 @@ Chromium build is not put at risk.
 
 ## Other Chromium browsers
 
-Edge, Brave and Opera share Chromium's extension platform and may run DevForge, but `chrome.sidePanel` and
-the permission prompts differ by vendor and version. To test one, load the unpacked folder and run
-`npm run e2e` with `CHROME_PATH` set to that browser, if it still accepts `--load-extension`. Branded Chrome
-137 and newer ignores that flag, so use Chrome for Testing or Chromium there.
+Edge 159 passed the suites on Linux (see above). Brave and Opera share Chromium's extension platform and may
+run DevForge, but `chrome.sidePanel` and the permission prompts differ by vendor and version. To test one,
+load the unpacked folder and run `npm run e2e` with `CHROME_PATH` set to that browser, if it still accepts
+`--load-extension`. Branded Chrome 137 and newer ignores that flag, so use Chrome for Testing or Chromium there.
 
 ## Adding a browser to this page
 
