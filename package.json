@@ -1,6 +1,6 @@
 {
   "name": "devforge",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "private": true,
   "description": "DevForge Chrome extension. No build step; this file only holds the dev scripts.",
   "license": "MIT",

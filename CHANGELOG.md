@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.1.0
+
+Not released yet.
+
+### Fixed
+- Inspect: an element with Bootstrap utility classes such as `fw-semibold lh-1 text-balance` was
+  labelled "Tailwind-style utility classes", because any class starting with `text-` or `bg-` counted
+  as Tailwind. Only class names one framework has now count for it. Names both have (`flex`, `mb-3`,
+  `text-center`) are labelled "Tailwind- or Bootstrap-style classes", and a breakpoint prefix such as
+  Bootstrap 6's `lg:col-10` no longer makes a class look like Tailwind.
+- Prototype: pressing "Analyse page and selection" a second time showed no sign that anything
+  happened, since the result is usually the same. The button now says "Analysing…" while it runs, the
+  result shows the time it was made, and a failed analysis is shown instead of being dropped.
+
 ## 5.0.1
 
 Released on 17 December 2026.

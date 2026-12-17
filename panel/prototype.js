@@ -247,18 +247,34 @@ registerTab('proto', 'Prototype', async (v) => {
   }
 
   /* ---------- analysis ---------- */
-  async function analyse() {
-    PR.analysis = await call('protoAnalyze', DF.state.h || null);
+  // The result often looks the same the second time, so the button and the time show that it ran.
+  async function analyse(byClick) {
+    analyseBtn.disabled = true;
+    analyseBtn.textContent = 'Analysing…';
+    try {
+      PR.analysis = await call('protoAnalyze', DF.state.h || null);
+      PR.analysedAt = new Date();
+      PR.analysisError = '';
+      if (byClick) toast('Page analysed.');
+    } catch (e) {
+      PR.analysisError = e.message || String(e);
+    } finally {
+      analyseBtn.disabled = false;
+      analyseBtn.textContent = 'Analyse page and selection';
+    }
     draw();
     refreshState();
   }
   function analysisCard() {
     const a = PR.analysis;
-    if (!a) return h('div', { class: 'sev-info' }, 'Press “Analyse page and selection” to read the site\'s theme and the layout around the selected element, so the controls fit.');
+    const failed = PR.analysisError ? h('div', { class: 'sev-error', id: 'proto-analysis-error' }, 'Could not analyse the page: ' + PR.analysisError) : '';
+    if (!a) return h('div', null, failed, h('div', { class: 'sev-info' }, 'Press “Analyse page and selection” to read the site\'s theme and the layout around the selected element, so the controls fit.'));
     const t = a.theme;
     return h(
       'div',
       { class: 'card', id: 'proto-analysis' },
+      failed,
+      PR.analysedAt ? h('div', { class: 'sev-info', id: 'proto-analysed-at' }, 'Analysed at ' + PR.analysedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (failed ? ' (the earlier result)' : '')) : '',
       h('div', null, h('b', null, 'This page: '), (t.frameworks.length ? t.frameworks.join(', ') + ' · ' : '') + plural(t.vars.length, 'theme variable') + ' · ' + (t.prefersDark ? 'dark scheme preferred' : 'light scheme') + ' · body ' + t.body.fontSize + ' ' + t.body.fontFamily.split(',')[0]),
       h('div', { class: 'sev-info' }, 'Your changes are written as rules for the selected element only, so the rest of the layout, theme and structure stay as they are.')
     );
@@ -293,6 +309,7 @@ registerTab('proto', 'Prototype', async (v) => {
 
   // A pending auto-apply (started by a field losing focus as this button was pressed) must not
   // switch the prototype back on right after the person asked for the original.
+  const analyseBtn = h('button', { class: 'primary', id: 'proto-analyse', on: { click: () => analyse(true) } }, 'Analyse page and selection');
   const toggleBtn = h('button', { id: 'proto-toggle', on: { click: async () => { clearTimeout(timer); await call('protoToggle'); refreshState(); } } }, 'Show original');
 
   function draw() {
@@ -312,7 +329,7 @@ registerTab('proto', 'Prototype', async (v) => {
     h(
       'div',
       { class: 'row' },
-      h('button', { class: 'primary', id: 'proto-analyse', on: { click: analyse } }, 'Analyse page and selection'),
+      analyseBtn,
       h('button', { on: { click: startPick } }, '⌖ Pick an element'),
       toggleBtn,
       h('button', { id: 'proto-reset', class: 'danger', on: { click: async () => { await call('protoClear'); try { await call('resetAll'); } catch (_) { /* nothing was edited in the Inspect tab */ } variant().vars = {}; variant().css = ''; clear(resultBox); draw(); refreshState(); toast('Page restored.'); } } }, 'Reset page')
@@ -320,7 +337,7 @@ registerTab('proto', 'Prototype', async (v) => {
     stateLine,
     body
   );
-  if (!PR.analysis && DF.state.h) await analyse().catch(() => draw());
+  if (!PR.analysis && DF.state.h) await analyse();
   else draw();
   refreshState();
 });

@@ -1103,6 +1103,36 @@ async function main() {
       await panel.click('#proto-analyse');
       await panel.waitForSelector('#proto-analysis');
       check('analysis reads the page\'s theme and the element\'s layout', /theme variable/.test(await panel.locator('#proto-analysis').innerText()));
+      // Pressing Analyse again must show that something happened, even when the result is the same.
+      const analysedAt = () => panel.locator('#proto-analysed-at').innerText().catch(() => '');
+      const firstAt = await analysedAt();
+      check('the analysis says when it was made', /^Analysed at \d/.test(firstAt), firstAt);
+      await panel.waitForTimeout(1100);
+      const during = await panel.evaluate(() => {
+        const b = document.querySelector('#proto-analyse');
+        b.click();
+        return { disabled: b.disabled, text: b.textContent };
+      });
+      check('while it runs, the button is disabled and says Analysing…', during.disabled && /^Analysing/.test(during.text), JSON.stringify(during));
+      await panel.waitForFunction(() => !document.querySelector('#proto-analyse').disabled, null, { timeout: 15000 });
+      const secondAt = await analysedAt();
+      check('a second Analyse shows a new time', /^Analysed at \d/.test(secondAt) && secondAt !== firstAt, firstAt + ' -> ' + secondAt);
+      // A failed analysis is shown, not swallowed.
+      const failed = await panel.evaluate(async () => {
+        const real = window.call;
+        window.call = (name, ...a) => (name === 'protoAnalyze' ? Promise.reject(new Error('test failure')) : real(name, ...a));
+        try {
+          document.querySelector('#proto-analyse').click();
+          for (let i = 0; i < 50 && !document.querySelector('#proto-analysis-error'); i++) await new Promise((r) => setTimeout(r, 100));
+        } finally {
+          window.call = real;
+        }
+        const e = document.querySelector('#proto-analysis-error');
+        return { error: e ? e.textContent : '', enabled: !document.querySelector('#proto-analyse').disabled, kept: !!document.querySelector('#proto-analysis') };
+      });
+      check('a failed analysis says so, keeps the earlier result and frees the button', /Could not analyse.*test failure/.test(failed.error) && failed.enabled && failed.kept, JSON.stringify(failed));
+      await panel.click('#proto-analyse');
+      await panel.waitForFunction(() => !document.querySelector('#proto-analyse').disabled && !document.querySelector('#proto-analysis-error'), null, { timeout: 15000 });
       // The framework is named from the page's own CSS or file names. Class names that many hand-made
       // sites use (card, row, btn, flex) are not enough.
       const frameworksWith = async (html) => {
@@ -3221,7 +3251,7 @@ async function main() {
       const prev = await panel.locator('#set-import').innerText();
       check(
         'loading shows what is in the file and changes nothing yet; the rules box starts unticked',
-        /settings and 2 interception rules, saved by DevForge 5\.0\.1/.test(prev) && /Nothing has changed yet/.test(prev) && !(await panel.isChecked('#set-import-rules')) && (await panel.evaluate(() => DF.state.settings.theme)) === 'light',
+        /settings and 2 interception rules, saved by DevForge 5\.1\.0/.test(prev) && /Nothing has changed yet/.test(prev) && !(await panel.isChecked('#set-import-rules')) && (await panel.evaluate(() => DF.state.settings.theme)) === 'light',
         prev
       );
       await panel.click('#set-import-apply');
@@ -3551,6 +3581,45 @@ async function main() {
       });
       check('the whole font stack is shown, not cut off mid-name', fontRow.includes('Georgia, serif'), fontRow);
       check('a missing role or name is not shown as "null"', !/\bnull\b/.test(text), (text.match(/.{0,40}\bnull\b.{0,40}/) || [''])[0]);
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- Inspect: the class-name framework guess ---------- */
+    console.log('\nInspect: framework from class names');
+    if (run('InspectFramework')) {
+      const { panel, target } = await openPanel(env, vuln);
+      // Class names that Bootstrap and Tailwind share (text-balance, mb-3, p-3) say nothing about
+      // which one a page uses. The first case is the heading on getbootstrap.com.
+      const cases = {
+        bsHeading: 'fw-semibold lh-1 text-balance mb-3',
+        bs6Prefix: 'lg:col-10 mx-auto',
+        tw: 'text-lg font-semibold bg-slate-800 hover:bg-slate-700',
+        twArbitrary: 'w-[37px] bg-black/50',
+        twVariant: '[&>*]:p-2',
+        bsButton: 'btn btn-primary',
+        shared: 'p-3 mb-3 text-center',
+        plain: 'title intro',
+      };
+      await target.evaluate((c) => {
+        for (const [id, cls] of Object.entries(c)) {
+          const d = document.createElement('div');
+          d.id = 'fw-' + id;
+          d.className = cls;
+          d.textContent = id;
+          document.body.prepend(d);
+        }
+      }, cases);
+      const fw = {};
+      for (const id of Object.keys(cases))
+        fw[id] = (await panel.evaluate((s) => call('selectBySelector', s), '#fw-' + id)).framework.value.join(' | ');
+      const seen = JSON.stringify(fw);
+      check('Bootstrap utilities (fw-, lh-) are named Bootstrap, not Tailwind', fw.bsHeading === 'Bootstrap-style classes', seen);
+      check('a Bootstrap 6 class with a breakpoint prefix (lg:col-10) is not taken for Tailwind', fw.bs6Prefix === 'Bootstrap-style classes', seen);
+      check('Tailwind-only classes are named Tailwind', fw.tw === 'Tailwind-style utility classes' && fw.twArbitrary === 'Tailwind-style utility classes' && fw.twVariant === 'Tailwind-style utility classes', seen);
+      check('btn btn-primary is still named Bootstrap', fw.bsButton === 'Bootstrap-style classes', seen);
+      check('classes both frameworks have are not credited to either one', fw.shared === 'Tailwind- or Bootstrap-style classes', seen);
+      check('ordinary class names name no framework', fw.plain === '', seen);
       await target.close();
       await panel.close();
     }

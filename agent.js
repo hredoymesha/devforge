@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 39; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 40; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -827,6 +827,29 @@
       if (/^on/i.test(a.name)) out.push({ attr: a.name, code: clip(a.value, 200) });
     return out;
   }
+  // Class names only one of the two frameworks has, compared without any md:/hover: prefix. Bootstrap
+  // spacing stops at 5, so p-6 or mt-2.5 is Tailwind. Names both have (container, flex, mb-3,
+  // text-balance, bg-primary) go to SHARED_CLASSES.
+  const COLOURS =
+    'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
+  const TAILWIND_ONLY = new RegExp(
+    '^(tw-.+' +
+      '|(bg|text|border|ring|divide|outline|decoration|fill|stroke|from|via|to|shadow|accent|caret|placeholder)-(' +
+      COLOURS +
+      ')-\\d{2,3}' +
+      '|text-(xs|sm|base|lg|xl|[2-9]xl)|font-(thin|extralight|light|normal|medium|semibold|bold|extrabold|black)' +
+      '|leading-.+|tracking-.+|space-[xy]-.+|rounded-(md|xl|[23]xl|full)|shadow-(md|xl|2xl|inner)' +
+      '|[pm][xytblr]?-(\\d+\\.5|[6-9]|\\d{2,})|-m[xytblr]?-.+|[wh]-(full|screen|px|fit|min|max|[sdl]vh)' +
+      '|(min|max)-[wh]-.+|items-(start|end|center|baseline|stretch)|justify-(start|end|center|between|around|evenly)' +
+      '|grid-cols-.+|col-span-.+|row-span-.+|inset-.+|z-[1-5]0)$'
+  );
+  const BOOTSTRAP_ONLY = new RegExp(
+    '^(btn(-.+)?|row|row-cols-.+|col(-(sm|md|lg|xl|xxl))?(-(\\d+|auto))?|offset-((sm|md|lg|xl|xxl)-)?\\d+|g[xy]?-\\d' +
+      '|fw-.+|fs-\\d|lh-(1|sm|base|lg)|d-((sm|md|lg|xl|xxl)-)?(none|inline|inline-block|block|flex|inline-flex|grid|table)' +
+      '|align-items-.+|justify-content-.+|text-body(-.+)?|text-bg-.+|bg-body(-.+)?|navbar-expand(-.+)?|nav-link' +
+      '|form-(select|check|label|floating|range|switch).*|visually-hidden(-focusable)?|rounded-(pill|circle))$'
+  );
+  const SHARED_CLASSES = /^(container|flex|grid|bg-.+|text-.+|[pm][xytblrse]?-(\d+|auto))$/;
   // Only DOM-visible hints here. Framework internals (React fibers, Vue instances) live in JS
   // expandos owned by the page's main world, which this isolated world cannot see; the panel
   // reads those through a separate main-world probe (see probeDispatch).
@@ -848,14 +871,17 @@
       found.push(
         'Custom element <' + lc(dom.tagName(el)) + '>' + (dom.shadowRoot(el) ? ' (open shadow root)' : '')
       );
-    if (
-      [...dom.classList(el)].some((c) =>
-        /^(tw-|bg-|text-|flex$|grid$|p[xytblr]?-\d|m[xytblr]?-\d)/.test(c)
-      )
-    )
-      found.push('Tailwind-style utility classes');
-    if ([...dom.classList(el)].some((c) => /^(btn|container|row|col-)/.test(c)))
-      found.push('Bootstrap-style classes');
+    // Both frameworks write breakpoint and state prefixes (md:flex in Tailwind, lg:col-10 in
+    // Bootstrap 6), so the prefix is dropped and only the class itself is compared.
+    // Square brackets (w-[37px], [&>*]:p-2) and slashes (bg-black/50, w-1/2) are Tailwind's own.
+    const classes = [...dom.classList(el)];
+    const bare = classes.map((c) => c.slice(c.lastIndexOf(':') + 1));
+    const tailwind = classes.some((c) => /[[/]/.test(c)) || bare.some((c) => TAILWIND_ONLY.test(c));
+    const bootstrap = bare.some((c) => BOOTSTRAP_ONLY.test(c));
+    if (tailwind) found.push('Tailwind-style utility classes');
+    if (bootstrap) found.push('Bootstrap-style classes');
+    if (!tailwind && !bootstrap && bare.some((c) => SHARED_CLASSES.test(c)))
+      found.push('Tailwind- or Bootstrap-style classes');
     return found;
   }
   function absUrl(u) {
