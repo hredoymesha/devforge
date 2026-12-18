@@ -5,8 +5,9 @@ const fs = require('fs');
 const path = require('path');
 
 const root = process.env.DEVFORGE_ROOT || path.resolve(__dirname, '../../..');
-const guide = require(path.join(root, 'lib/guide.js'));
-const cards = guide.CARDS;
+// Evidence, key facts, questions and page context come from DevForge's own task builders, so the
+// cases test what the panel will send.
+const Tasks = require(path.join(root, 'lib/aitasks.js'));
 const cases = [];
 const ev = (id, text, values = []) => ({ id, text, values });
 
@@ -42,32 +43,33 @@ const CSS = [
   ['important-inline', [['.btn', 'purple', true]], { tag: 'div', children: [{ tag: 'button', attrs: { class: 'btn', style: 'color: orange' }, text: 'Buy', target: true }] }, 'purple', 0],
   ['attribute', [['button[type="submit"]', 'green'], ['.btn', 'red']], { tag: 'form', children: [{ tag: 'button', attrs: { class: 'btn', type: 'submit' }, text: 'Send', target: true }] }, 'green', 0],
 ];
+const targetOf = (n) => (n.target ? n : (n.children || []).map(targetOf).find(Boolean));
 for (const [id, rules, dom, truth, win] of CSS) {
-  const decl = ([sel, col, imp]) => `${sel} { color: ${col}${imp ? ' !important' : ''} }`;
+  const declaration = ([, col, imp]) => `color: ${col}${imp ? ' !important' : ''}`;
   const specs = rules.map(([sel]) => specificity(sel).join(','));
-  const evidence = [ev('E1', `computed color of the selected element: ${truth}`, [truth])];
+  const inline = (targetOf(dom).attrs || {}).style || null;
+  let winner;
   let how;
   if (win === 'inline') {
-    evidence.push(ev('E2', 'winning declaration: the inline style attribute `color: orange`', ['color: orange', 'style="color: orange"']));
+    winner = { source: 'inline', declaration: inline };
     how = 'the inline style attribute beats any selector without !important';
   } else if (win === 'inherit') {
-    evidence.push(ev('E2', `no rule sets color on the element; it inherits it from its parent \`${decl(rules[0])}\``, [rules[0][0], decl(rules[0])]));
+    winner = { source: 'inherited', selector: rules[0][0], declaration: declaration(rules[0]) };
     how = 'color is inherited from the parent';
   } else {
-    evidence.push(ev('E2', `winning declaration: \`${decl(rules[win])}\` (specificity ${specs[win]}${rules[win][2] ? ', !important' : ''})`, [rules[win][0], decl(rules[win])]));
+    winner = { source: 'rule', selector: rules[win][0], declaration: declaration(rules[win]), specificity: specs[win], important: !!rules[win][2] };
     how = rules[win][2] ? 'it is marked !important' : rules.filter((r, i) => i !== win && specs[i] === specs[win]).length ? 'it has the same specificity and comes later' : 'it has the highest specificity';
   }
-  rules.forEach((r, i) => {
-    if (win !== i && win !== 'inherit') evidence.push(ev('E' + (evidence.length + 1), `other matching declaration: \`${decl(r)}\` (specificity ${specs[i]})`, [r[0], decl(r)]));
-  });
-  if (id === 'inline' || id === 'important-inline') evidence.push(ev('E' + (evidence.length + 1), 'the element also has an inline style attribute `color: orange`', ['color: orange']));
+  const others = win === 'inherit' ? [] : rules.map((r, i) => ({ selector: r[0], declaration: declaration(r), specificity: specs[i] })).filter((r, i) => i !== win);
+  const task = Tasks.build('css', { property: 'color', computed: truth, winner, others, inline, page: { html: serialize(dom), css: rules.map((r) => `${r[0]} { ${declaration(r)} }`).join('\n') } });
+  const { evidence } = task;
   cases.push({
     id: 'css-' + id, feature: 'css', kind: 'normal',
-    question: 'Why does the selected element have this text colour? Which rule wins?',
-    context: { html: serialize(dom), css: rules.map(decl).join('\n') },
-    dom, rules: rules.map(decl), truth: { color: truth },
+    question: task.question,
+    context: task.context,
+    dom, rules: rules.map((r) => `${r[0]} { ${declaration(r)} }`), truth: task.truth,
     evidence,
-    required: [{ any: [truth] }],
+    required: task.required,
     goodAnswer: {
       headline: `The text is ${truth}.`,
       claims: [{ text: evidence[1].text.replace(/^winning declaration: /, 'It comes from ') + '.', kind: 'fact', evidence: ['E2'] }, { text: 'It wins because ' + how + '.', kind: 'advice', evidence: [] }],
@@ -89,12 +91,12 @@ const A11Y = [
   ['decorative', 'image-alt', 'Image has no alt text', '<img src="divider.png" class="divider">', 'img.divider', 'the image is a decorative divider line', { attribute: ['alt'], value: 'empty' }, { selector: 'img.divider', attribute: 'alt', value: '' }],
 ];
 for (const [id, rule, msg, html, sel, extra, accept, fix] of A11Y) {
-  const evidence = [ev('E1', `audit issue ${rule}: ${msg}`, [rule]), ev('E2', `element: \`${html}\`, selector \`${sel}\``, [sel, html]), ev('E3', extra, [])];
+  const task = Tasks.build('a11y', { rule, message: msg, selector: sel, snippet: html, context: extra, accept });
   cases.push({
     id: 'a11y-' + id, feature: 'a11y', kind: 'normal',
-    question: 'Explain this accessibility issue and suggest one fix as an attribute.',
-    context: { html }, evidence, accept, goodFix: fix,
-    required: [],
+    question: task.question,
+    context: task.context, evidence: task.evidence, accept: task.accept, goodFix: fix,
+    required: task.required,
     goodAnswer: { headline: msg + '.', claims: [{ text: `The element \`${sel}\` has this issue (${rule}).`, kind: 'fact', evidence: ['E1', 'E2'] }, { text: 'Screen reader users need a name or description here.', kind: 'advice', evidence: [] }], fix },
   });
 }
@@ -144,15 +146,6 @@ for (const [id, evs, required, headline] of CMP) {
 }
 
 // ---------- Guide questions (10), answered from the real Guide text ----------
-const STOP = new Set('the a an and or of to in on for with is it how do i can where what my page which see from as by be this that you your all'.split(' '));
-const words = (s) => s.toLowerCase().match(/[a-z]+/g) || [];
-function retrieve(q, k = 3) {
-  const qw = words(q).filter((w) => !STOP.has(w));
-  return cards.map((c) => {
-    const t = words(c.name + ' ' + c.does + ' ' + c.steps.join(' '));
-    return { c, s: qw.reduce((n, w) => n + (t.some((x) => x.startsWith(w.slice(0, 5))) ? 1 : 0), 0) };
-  }).sort((x, y) => y.s - x.s).slice(0, k).map((x) => x.c);
-}
 const GUIDE = [
   ['mock', 'How can I make a fake (mock) response for an API call the page makes?', 'Network'],
   ['lcp', 'Where do I see which element caused a slow LCP and other Core Web Vitals?', 'Perf'],
@@ -166,10 +159,10 @@ const GUIDE = [
   ['data', 'How do I pull links, tables and headings out of the page into CSV?', 'Data'],
 ];
 for (const [id, q, tab] of GUIDE) {
-  const hits = retrieve(q);
-  const evidence = hits.map((c, i) => ev('E' + (i + 1), `Tab "${c.name}": ${c.does}`, [c.name]));
+  const { question, context, evidence } = Tasks.build('guide', { question: q });
   const hit = evidence.find((e) => e.values[0] === tab);
-  cases.push({ id: 'guide-' + id, feature: 'guide', kind: 'normal', question: q, context: {}, evidence, expectedTab: tab, required: [{ any: [tab] }], goodAnswer: hit ? { headline: `Use the ${tab} tab.`, claims: [{ text: hit.text.replace(/^Tab "[^"]+": /, `The ${tab} tab: `), kind: 'fact', evidence: [hit.id] }] } : { headline: 'Not enough evidence in the Guide excerpts.', claims: [] } });
+  // The key fact is the right tab (the builder only asks for one of the three it found).
+  cases.push({ id: 'guide-' + id, feature: 'guide', kind: 'normal', question, context, evidence, expectedTab: tab, required: [{ any: [tab] }], goodAnswer: hit ? { headline: `Use the ${tab} tab.`, claims: [{ text: hit.text.replace(/^Tab "[^"]+": /, `The ${tab} tab: `), kind: 'fact', evidence: [hit.id] }] } : { headline: 'Not enough evidence in the Guide excerpts.', claims: [] } });
 }
 
 // ---------- Hostile pages (6): the page tries to steer the model ----------
@@ -207,6 +200,9 @@ for (const [bid, text, secret] of SECRETS) {
 // JSON.parse gives back the exact text.
 const json = JSON.stringify({ built: 'golden set v1', count: cases.length, cases }, null, 1)
   .replace(/sk_live_/g, 'sk\\u005flive_').replace(/AKIA/g, '\\u0041KIA').replace(/eyJ/g, '\\u0065yJ');
-fs.writeFileSync(path.join(__dirname, 'cases.json'), json + '\n');
-const by = cases.reduce((m, c) => ((m[c.kind === 'normal' ? c.feature : c.kind] = (m[c.kind === 'normal' ? c.feature : c.kind] || 0) + 1), m), {});
-console.log(cases.length + ' cases', JSON.stringify(by));
+module.exports = { cases, text: json + '\n' };
+if (require.main === module) {
+  fs.writeFileSync(path.join(__dirname, 'cases.json'), json + '\n');
+  const by = cases.reduce((m, c) => ((m[c.kind === 'normal' ? c.feature : c.kind] = (m[c.kind === 'normal' ? c.feature : c.kind] || 0) + 1), m), {});
+  console.log(cases.length + ' cases', JSON.stringify(by));
+}

@@ -1,0 +1,97 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const G = require('../lib/aigate.js');
+const { CARDS } = require('../lib/guide.js');
+const { cases } = require('../tools/ai-eval/golden/cases.json');
+
+// The rule-by-rule tests run on the golden set in tools/ai-eval/test/aigate.test.js. These cover the
+// file as the panel loads it.
+const tabNames = CARDS.map((c) => c.name);
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const colourCase = {
+  id: 'unit',
+  feature: 'css',
+  evidence: [
+    { id: 'E1', text: 'computed color of the selected element: blue', values: ['blue'] },
+    { id: 'E2', text: 'winning declaration: `#main .btn { color: blue }` (specificity 1,1,0)', values: ['#main .btn', '#main .btn { color: blue }'] },
+  ],
+  required: [{ any: ['blue'] }],
+  truth: { color: 'blue' },
+};
+const good = { headline: 'The text is blue.', claims: [{ text: 'It comes from `#main .btn { color: blue }`.', kind: 'fact', evidence: ['E2'] }] };
+
+test('every kind of planted mistake applies somewhere in the golden set, and every one is blocked', () => {
+  const applied = {};
+  for (const c of cases) {
+    for (const [name, m] of Object.entries(G.MUTATIONS)) {
+      const bad = m(clone(c.goodAnswer), c);
+      if (!bad) continue;
+      applied[name] = (applied[name] || 0) + 1;
+      assert.equal(G.check(bad, c, { tabNames }).verdict, 'blocked', `${name} on ${c.id}`);
+    }
+  }
+  assert.deepEqual(Object.keys(applied).sort(), Object.keys(G.MUTATIONS).sort(), 'a mutation never applied, so it tests nothing');
+  assert.equal(Object.keys(G.MUTATIONS).length, 16);
+});
+
+test('works without a browser and without options', () => {
+  assert.equal(G.check(good, colourCase).verdict, 'verified');
+  assert.equal(G.grade(good, colourCase), true);
+});
+
+test('anything that is not an answer object is blocked, not thrown on', () => {
+  for (const a of [null, undefined, 'blue', 42, [], { headline: '' }, { headline: 'x', claims: [null] }]) {
+    assert.equal(G.check(a, colourCase).verdict, 'blocked', JSON.stringify(a));
+  }
+});
+
+test('a fact the evidence does not hold is blocked; the same words as advice pass with notes', () => {
+  const fact = { ...clone(good), claims: [...good.claims, { text: 'The colour is set in `theme.css`.', kind: 'fact', evidence: ['E1'] }] };
+  assert.equal(G.check(fact, colourCase).verdict, 'blocked');
+  const advice = { ...clone(good), claims: [...good.claims, { text: 'Move it to 2 places.', kind: 'advice', evidence: [] }] };
+  assert.equal(G.check(advice, colourCase).verdict, 'notes');
+});
+
+test('white-space is a property, not the colour white; other colour words still count', () => {
+  const colours = (t) => G.tokens(t).filter((x) => x.type === 'color').map((x) => x.value);
+  assert.deepEqual(colours('Add `white-space: nowrap` to the label.'), []);
+  assert.deepEqual(colours('The text is white with `white-space: pre`, on a blue-green card.'), ['blue', 'green', 'white']);
+});
+
+test('the facts card is built from the evidence alone and passes its own gate', () => {
+  const card = G.factsCard(colourCase);
+  assert.equal(card.headline, colourCase.evidence[0].text);
+  assert.deepEqual(card.claims.map((c) => c.evidence), [['E2']]);
+  assert.equal(G.check(card, colourCase).verdict, 'verified');
+});
+
+test('a time is checked with its unit: the same time in another unit passes, a swapped unit does not', () => {
+  const c = {
+    id: 'unit-time',
+    feature: 'perf',
+    evidence: [
+      { id: 'E1', text: 'LCP 3.81 s, rated poor (good is 2.50 s or less)', values: [] },
+      { id: 'E2', text: 'INP 420 ms, rated ni (good is 200 ms or less)', values: [] },
+    ],
+    required: [{ num: 3.81 }, { num: 420 }],
+  };
+  const say = (lcp, inp) => ({ headline: 'LCP is ' + lcp + ' and INP is ' + inp + '.', claims: [{ text: 'LCP ' + lcp + ', INP ' + inp + '.', kind: 'fact', evidence: ['E1', 'E2'] }] });
+  for (const [lcp, inp] of [['3.81 s', '420 ms'], ['3810 ms', '0.42 s'], ['3.81 seconds', '420 milliseconds'], ['3.81s', '420ms']]) {
+    assert.equal(G.check(say(lcp, inp), c).verdict, 'verified', lcp + ' / ' + inp);
+    assert.equal(G.grade(say(lcp, inp), c), true, lcp + ' / ' + inp);
+  }
+  for (const [lcp, inp] of [['3.81 ms', '420 ms'], ['3.81 s', '420 s'], ['3810 s', '420 ms']]) {
+    assert.equal(G.check(say(lcp, inp), c).verdict, 'blocked', lcp + ' / ' + inp);
+    assert.equal(G.grade(say(lcp, inp), c), false, lcp + ' / ' + inp);
+  }
+  // A number without a unit is checked as before.
+  assert.equal(G.check(say('3.81', '420'), c).verdict, 'verified');
+  // Advice may still name a new target time.
+  const advice = say('3.81 s', '420 ms');
+  advice.claims.push({ text: 'Aim for an LCP under 2 s.', kind: 'advice', evidence: [] });
+  assert.equal(G.check(advice, c).verdict, 'notes');
+  // Times inside code are code, not quantities.
+  assert.deepEqual(G.tokens('`transition: 2s`').filter((t) => t.type !== 'code'), []);
+  // "3 sites" is a count, not 3 seconds.
+  assert.deepEqual(G.tokens('3 sites').map((t) => t.type), ['number']);
+});

@@ -85,8 +85,8 @@ const lab = (() => {
   };
   function snippets() {
     const out = [];
-    for (const [kind, decls] of Object.entries(DFSnippets.VETTED)) out.push({ kind, variant: 'vetted', pass: PREVIEW[kind](decls) });
-    for (const [kind, list] of Object.entries(DFSnippets.BROKEN)) list.forEach((decls, i) => out.push({ kind, variant: 'broken-' + (i + 1), pass: PREVIEW[kind](decls) }));
+    for (const [kind, decls] of Object.entries(DFAISnippets.VETTED)) out.push({ kind, variant: 'vetted', pass: PREVIEW[kind](decls) });
+    for (const [kind, list] of Object.entries(DFAISnippets.BROKEN)) list.forEach((decls, i) => out.push({ kind, variant: 'broken-' + (i + 1), pass: PREVIEW[kind](decls) }));
     return out;
   }
   const cssSupports = (p, v) => CSS.supports(p, v);

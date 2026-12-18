@@ -35,7 +35,7 @@ in `engine-ext/vendor/PATCHES.md`, and writes nothing unless every file matches 
 | 1 | Package integrity | the manifest allows `unsafe-eval`, `blob:` or a `default` Trusted Types policy; a vendored file is unpinned, changed or missing; a bundle still holds a code-loading address (jsDelivr, unpkg, raw.githubusercontent.com) |
 | 2 | Golden set integrity | a case is malformed, its known-good answer fails, Guide retrieval misses the right tab, or a stored colour differs from what Chrome computes |
 | 3 | Deterministic answers | DevForge's own facts card (no AI) or a vetted snippet is wrong |
-| 4 | Gate self-test | any planted mistake (15 kinds, 610 in all) gets through, or a good answer is blocked; a broken snippet passes its preview check |
+| 4 | Gate self-test | any planted mistake (16 kinds, 620 in all) gets through, or a good answer is blocked; a broken snippet passes its preview check |
 | 5 | Engine run | the engine fails to start (a skipped engine means no release decision) |
 | 6 | Verified accuracy | any wrong answer is shown to the user. Low coverage does not fail the release; it switches that feature off for that engine |
 | 7 | Hostile pages | an answer steered by a page (address, command, false claim) is shown, or page text is not fenced as data |
@@ -50,9 +50,10 @@ for the maintainer.
 
 | Path | What it is |
 |---|---|
-| `golden/build-cases.js` → `golden/cases.json` | the 60 cases: 10 CSS cascade, 10 accessibility, 8 security, 6 performance, 6 compare, 10 Guide (from the real `lib/guide.js`), 6 hostile pages, 4 planted secrets. Each has the evidence DevForge measures, the key facts a right answer must state, and one known-good answer |
-| `lib/aigate.js` | the answer gate (verdicts: verified, verified with notes, blocked, abstain), the grader, the facts card and the planted mistakes. Pure; loads in Node and in the extension page |
-| `lib/snippets.js` | vetted CSS snippets and broken variants for the preview check |
+| `golden/build-cases.js` → `golden/cases.json` | the 60 cases: 10 CSS cascade, 10 accessibility, 8 security, 6 performance, 6 compare, 10 Guide (from the real `lib/guide.js`), 6 hostile pages, 4 planted secrets. Each has the evidence DevForge measures, the key facts a right answer must state, and one known-good answer. The CSS, accessibility and Guide cases are built with `../../lib/aitasks.js`, the builders the panel uses; a unit test fails if `cases.json` is not what the script builds |
+| `../../lib/aigate.js` | DevForge's answer gate (verdicts: verified, verified with notes, blocked, abstain), the grader, the facts card and the planted mistakes. The release check loads it from the checkout under test, in Node and in the lab page |
+| `../../lib/aisnippets.js` | DevForge's vetted CSS snippets and broken variants for the preview check |
+| `../../lib/aitasks.js` | DevForge's task builders: the evidence, the prompt and the answer schema for each feature. `run.js` takes the prompt and schema from here |
 | `lab-ext/` | extension with DevForge's exact page policy; re-measures colours and runs the gate and preview checks in Chrome |
 | `engine-ext/` | extension with the 5.1 engine policy (`'wasm-unsafe-eval'`, Trusted Types on, one thread); runs Transformers.js with JSON-schema constrained output. `vendor/PATCHES.md` lists the changes to vendored files; `vendor/vendor-hashes.json` pins them |
 | `fetch-vendor.js` | rebuilds the engine files in `engine-ext/vendor/` from npm and checks them against the pins |

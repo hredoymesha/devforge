@@ -126,7 +126,7 @@ module.exports = [
     // The AI release gate: Node code whose callbacks run in its two test extensions, and the gate
     // and snippets, which load in Node and as classic scripts in the lab page.
     files: ['tools/ai-eval/**/*.js'],
-    languageOptions: { sourceType: 'commonjs', ecmaVersion: 'latest', globals: { ...globals.node, ...globals.browser, chrome: 'readonly', DFAIGate: 'readonly', DFSnippets: 'readonly' } },
+    languageOptions: { sourceType: 'commonjs', ecmaVersion: 'latest', globals: { ...globals.node, ...globals.browser, chrome: 'readonly', DFAIGate: 'readonly', DFAISnippets: 'readonly' } },
     rules: { ...security, 'preserve-caught-error': 'off', 'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none' }] },
   },
   {

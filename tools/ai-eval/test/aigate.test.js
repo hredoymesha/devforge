@@ -1,10 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const G = require('../lib/aigate.js');
 
-const { cases } = require('../golden/cases.json');
 const root = process.env.DEVFORGE_ROOT || path.resolve(__dirname, '../../..');
+const G = require(path.join(root, 'lib/aigate.js'));
+const { cases } = require('../golden/cases.json');
 const tabNames = require(path.join(root, 'lib/guide.js')).CARDS.map((c) => c.name);
 const byId = (id) => cases.find((c) => c.id === id);
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -117,4 +117,20 @@ test('the golden set holds no key-shaped text for secret scanners, yet parses ba
   const planted = cases.filter((c) => c.kind === 'secret').flatMap((c) => c.secrets);
   assert.equal(planted.length, 4);
   for (const re of [/^sk_live_/, /^AKIA/, /^eyJ/]) assert.ok(planted.some((s) => re.test(s) && keyShaped.test(s)), String(re));
+});
+
+test('cases.json is exactly what golden/build-cases.js builds with DevForge\'s task builders', () => {
+  const fs = require('node:fs');
+  const built = require('../golden/build-cases.js');
+  assert.equal(fs.readFileSync(path.join(__dirname, '../golden/cases.json'), 'utf8'), built.text, 'run: node golden/build-cases.js');
+});
+
+test('a time stated in the wrong unit is not verified, and the same time in another unit is', () => {
+  const c = cases.find((x) => x.id === 'perf-lcp');
+  assert.equal(G.check(c.goodAnswer, c).verdict, 'verified');
+  const ms = JSON.parse(JSON.stringify(c.goodAnswer).replace(/3\.8 s/g, '3800 ms'));
+  assert.equal(G.check(ms, c).verdict, 'verified', '3800 ms is 3.8 s');
+  const wrong = G.MUTATIONS.swapUnit(c.goodAnswer, c);
+  assert.ok(wrong && JSON.stringify(wrong) !== JSON.stringify(c.goodAnswer));
+  assert.equal(G.check(wrong, c).verdict, 'blocked');
 });
