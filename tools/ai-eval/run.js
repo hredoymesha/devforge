@@ -40,7 +40,8 @@ const playwright = (() => {
 const G = require(path.join(ROOT, 'lib/aigate.js'));
 const Tasks = require(path.join(ROOT, 'lib/aitasks.js'));
 const tabNames = require(path.join(ROOT, 'lib/guide.js')).CARDS.map((c) => c.name);
-let { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden/cases.json'), 'utf8'));
+const Baseline = require('./baseline.js');
+let { built: GOLDEN, cases } = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden/cases.json'), 'utf8'));
 if (ONLY.length) cases = cases.filter((c) => ONLY.includes(c.id));
 
 const PASS_MARK = { coverage: { css: 0.8, a11y: 0.7, security: 0.7, perf: 0.8, compare: 0.8, guide: 0.8 } };
@@ -200,6 +201,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   let answers = [];
   let loadMs = 0;
   const prompts = Object.fromEntries(cases.map((c) => [c.id, Tasks.prompt(c).text]));
+  const inputs = Baseline.inputsOf(cases, Tasks);
   const REPLAY = opt('answers', '');
   if (REPLAY) {
     // Re-check a saved run with the current gate and cases, without running the model again.
@@ -346,13 +348,14 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
     for (const d of disagree.slice(0, 5)) details.push(`WARN ${d.id}: browser ${d.verdict}, Node ${d.node} (Node has no CSS.supports)`);
     let regressions = 0;
     if (fs.existsSync(BASELINE) && answers.length) {
-      const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'));
-      const before = Object.fromEntries((base.results || []).map((r) => [r.id, r]));
-      for (const r of gated.results) {
-        const b = before[r.id];
-        if (b && (b.verdict === 'verified' || b.verdict === 'notes') && b.correct && !((r.verdict === 'verified' || r.verdict === 'notes') && r.correct)) { regressions++; details.push(`WARN regression: ${r.id} was right and shown in the baseline, now ${r.verdict}`); }
+      const cmp = Baseline.compare(JSON.parse(fs.readFileSync(BASELINE, 'utf8')), { golden: GOLDEN, inputs, results: gated.results });
+      if (!cmp.comparable) details.push(`WARN not compared with ${path.basename(BASELINE)}: ${cmp.reason}`);
+      else {
+        regressions = cmp.regressions.length;
+        for (const id of cmp.regressions) details.push(`WARN regression: ${id} was right and shown in the baseline, now ${gated.results.find((r) => r.id === id).verdict}`);
+        if (cmp.changed.length) details.push(`not compared, the case changed since the baseline: ${cmp.changed.join(', ')}`);
+        details.push(`regressions against ${path.basename(BASELINE)}: ${regressions}`);
       }
-      details.push(`regressions against ${path.basename(BASELINE)}: ${regressions}`);
     } else details.push('no baseline yet: this run can be saved as the baseline with --save-baseline');
     const failed = details.filter((d) => d.startsWith('FAIL'));
     stage(10, 'Challenger round', failed.length ? 'FAIL' : 'PASS', `${comboLeaks.length} double mistakes shown; ${regressions} regressions`, details);
@@ -379,7 +382,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
       return git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain') ? ' + uncommitted changes' : '');
     } catch { return 'unknown (not a git checkout)'; }
   })();
-  const report = { verdict, engine: ENGINE, devforge: { root: ROOT, commit: checkout }, started: started.toISOString(), finished: new Date().toISOString(), seed: SEED, cases: cases.length, plantedMistakes: mutantCount, modelLoadMs: loadMs, stages, objections, matrix, results: gated.results };
+  const report = { verdict, engine: ENGINE, devforge: { root: ROOT, commit: checkout }, golden: GOLDEN, inputs, started: started.toISOString(), finished: new Date().toISOString(), seed: SEED, cases: cases.length, plantedMistakes: mutantCount, modelLoadMs: loadMs, stages, objections, matrix, results: gated.results };
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 1));
   fs.writeFileSync(path.join(outDir, 'answers.json'), JSON.stringify(answers, null, 1));
   const md = [

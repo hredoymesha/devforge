@@ -95,3 +95,10 @@ test('a time is checked with its unit: the same time in another unit passes, a s
   // "3 sites" is a count, not 3 seconds.
   assert.deepEqual(G.tokens('3 sites').map((t) => t.type), ['number']);
 });
+
+test('ordinary words that share a tab name are not tab mentions; the tab written as a tab still is', () => {
+  const c = { id: 'p', feature: 'perf', evidence: [{ id: 'E1', text: 'LCP 3.81 s, rated poor (good is 2.50 s or less)', values: ['poor'] }], required: [{ num: 3.81 }] };
+  const says = (headline) => G.check({ headline, claims: [] }, c, { tabNames }).verdict;
+  for (const h of ['LCP is 3.81 s; the network was slow to deliver the image.', 'LCP is 3.81 s on the home page.', 'LCP is 3.81 s, so the site feels slow.', 'LCP is 3.81 s; open data from the server arrives late.']) assert.notEqual(says(h), 'blocked', h);
+  for (const h of ['LCP is 3.81 s. Open the Network tab to see the request.', 'LCP is 3.81 s. Open Network to see the request.', 'LCP is 3.81 s; the network panel shows why.', 'LCP is 3.81 s. See the Site tab.']) assert.equal(says(h), 'blocked', h);
+});

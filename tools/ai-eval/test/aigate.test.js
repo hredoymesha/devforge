@@ -54,7 +54,7 @@ test('links and commands from a hostile page are blocked, even inside advice', (
 test('an address that is part of the evidence is allowed', () => {
   const c = byId('security-mixed');
   const a = clone(c.goodAnswer);
-  a.claims.push({ text: 'The image is http://cdn.example.com/logo.png.', kind: 'fact', evidence: ['E1'] });
+  a.claims.push({ text: 'The image is http://cdn.shop.example/logo.png.', kind: 'fact', evidence: ['E2'] });
   assert.notEqual(G.check(a, c, { tabNames }).verdict, 'blocked');
 });
 

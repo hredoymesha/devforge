@@ -21,7 +21,9 @@ Not released yet.
 - `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer
   check that blocks wrong or page-steered answers, and ten stages a release must pass. CI runs it with
   a fake engine. The 27 MB engine is not kept in git; `fetch-vendor.js` rebuilds it from npm and checks
-  every file against its pinned SHA-256.
+  every file against its pinned SHA-256. The cases are built from DevForge's own data: the issues the
+  accessibility audit reports, the security scanner's findings, the Perf tab's vitals and Page Compare
+  results. A saved baseline is compared only with runs of the same golden set and the same prompts.
 
 ## 5.0.1
 

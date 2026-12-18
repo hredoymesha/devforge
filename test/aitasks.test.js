@@ -160,3 +160,70 @@ test('the schema lets a claim cite only this task\'s evidence', () => {
   assert.deepEqual(T.schema(t).properties.claims.items.properties.evidence.items.enum, ['E1']);
   assert.throws(() => T.build('nope', {}), /Unknown AI task/);
 });
+
+test('a11y: the audit\'s own fix goes in as evidence, and a positive tabindex has a one-attribute fix', () => {
+  // As accessibilityAudit() in agent.js returns it.
+  const issue = { severity: 'warn', rule: 'tabindex-positive', selector: 'a[href="/help"]', message: 'Positive tabindex disrupts natural tab order.', fix: 'Use tabindex="0" or restructure DOM order.', snippet: '<a href="/help" tabindex="3">Help</a>' };
+  const t = T.build('a11y', issue);
+  assert.equal(t.evidence.at(-1).text, 'DevForge\'s suggested fix: Use tabindex="0" or restructure DOM order.');
+  assert.deepEqual(t.accept, { attribute: ['tabindex'], value: '^(0|-1)$' });
+  assert.ok(T.schema(t).properties.fix.properties.attribute.enum.includes('tabindex'));
+  const good = { headline: 'A positive tabindex changes the tab order.', claims: [{ text: 'The link `a[href="/help"]` has a positive tabindex.', kind: 'fact', evidence: ['E2'] }], fix: { selector: 'a[href="/help"]', attribute: 'tabindex', value: '0' } };
+  assert.equal(ok(good, t).verdict, 'verified');
+  assert.equal(ok({ ...good, fix: { ...good.fix, value: '5' } }, t).verdict, 'blocked');
+  factsCardPasses(t);
+});
+
+// The shape vitals() in agent/vitals.js returns (only the parts the adapter reads).
+const vitals = () => ({
+  lcp: { value: 3812, size: 1200000, url: 'https://img.shop.example/hero.jpg?w=1600', el: { label: 'img.hero', h: 7 }, renderTime: 3812, loadTime: 3600, rating: 'poor' },
+  cls: { value: 0.27, rating: 'poor', sources: [{ t: 900, value: 0.2, el: { label: 'div.ad-banner', h: 9 }, from: [0, 0, 300, 90], to: [0, 90, 300, 90] }, { t: 950, value: 0.07, el: { label: 'footer', h: 3 } }] },
+  inp: { type: 'click', duration: 420, start: 5000, inputDelay: 40, processing: 310, presentation: 70, el: { label: 'button.add-to-cart', h: 4 }, value: 420, rating: 'ni' },
+  fcp: { value: 900, rating: 'good' },
+  ttfb: { value: 1600, rating: 'ni' },
+  loaf: { count: 3, blocking: 400, worst: [{ start: 100, ms: 380, blocking: 330, scripts: [{ ms: 40, invoker: 'x', source: 'https://shop.example/app.js', fn: 'init' }, { ms: 290, invoker: 'y', source: 'https://shop.example/js/analytics.js', fn: 'track' }] }], scripts: [] },
+});
+
+test('perf: fromVitals reads what vitals() returns', () => {
+  const v = vitals();
+  assert.deepEqual(T.fromVitals(v, 'lcp'), { metric: 'lcp', value: 3812, rating: 'poor', element: 'img.hero', url: 'https://img.shop.example/hero.jpg?w=1600' });
+  assert.deepEqual(T.fromVitals(v, 'inp'), { metric: 'inp', value: 420, rating: 'ni', element: 'button.add-to-cart', phases: { inputDelay: 40, processing: 310, presentation: 70 } });
+  assert.deepEqual(T.fromVitals(v, 'cls'), { metric: 'cls', value: 0.27, rating: 'poor', element: 'div.ad-banner' });
+  assert.deepEqual(T.fromVitals(v, 'ttfb'), { metric: 'ttfb', value: 1600, rating: 'ni' });
+  assert.deepEqual(T.fromVitals(v, 'loaf'), { metric: 'loaf', value: 380, script: { source: 'https://shop.example/js/analytics.js', ms: 290 } });
+  assert.equal(T.fromVitals({ ...v, lcp: null }, 'lcp'), null);
+  assert.equal(T.fromVitals({ ...v, loaf: { count: 0, blocking: 0, worst: [], scripts: [] } }, 'loaf'), null);
+  const lcp = T.build('perf', T.fromVitals(v, 'lcp'));
+  assert.equal(lcp.evidence[2].text, 'LCP resource: `https://img.shop.example/hero.jpg?w=1600`');
+  assert.deepEqual(lcp.required, [{ num: 3.81 }, { any: ['img.hero'] }]);
+  for (const m of ['lcp', 'inp', 'cls', 'ttfb', 'loaf']) factsCardPasses(T.build('perf', T.fromVitals(v, m)));
+});
+
+test('the prompt masks a token inside a measured address, not only in page text', () => {
+  const jwt = 'eyJ' + 'hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U';
+  const v = vitals();
+  v.lcp.url = 'https://img.shop.example/hero.jpg?token=' + jwt;
+  const p = T.prompt(T.build('perf', T.fromVitals(v, 'lcp')));
+  assert.ok(!p.text.includes(jwt));
+  assert.equal(p.masked, 1);
+  assert.match(p.text, /LCP resource: `https:\/\/img\.shop\.example\/hero\.jpg\?token=\[REDACTED:jwt\]`/);
+});
+
+test('a11y: every golden issue is one the audit in agent.js reports, with its own words', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../agent.js'), 'utf8');
+  const audit = src.slice(src.indexOf('function accessibilityAudit('), src.indexOf('function', src.indexOf('truncated: all.length > MAX_NODES')));
+  // Every string in the audit, with ${…} parts as wildcards, and '…' + id + '…' joined the same way.
+  const strings = [...audit.matchAll(/'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)].map((m) => (m[1] !== undefined ? m[1].replace(/\\'/g, "'") : m[2]));
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const said = (text) => strings.some((s) => new RegExp('^' + s.split(/\$\{[^}]*\}/).map(esc).join('.+') + '$').test(text));
+  const { cases } = require('../tools/ai-eval/golden/cases.json');
+  const a11y = cases.filter((c) => c.feature === 'a11y' && c.kind === 'normal');
+  assert.equal(a11y.length, 10);
+  for (const c of a11y) {
+    const [, rule, message] = /^audit issue ([\w-]+): (.+)$/.exec(c.evidence[0].text);
+    assert.ok(strings.includes(rule), c.id + ': rule ' + rule);
+    assert.ok(said(message), c.id + ': message ' + message);
+    const fix = c.evidence.find((e) => e.text.startsWith("DevForge's suggested fix: "));
+    assert.ok(fix && said(fix.text.slice(26)), c.id + ': fix text');
+  }
+});
