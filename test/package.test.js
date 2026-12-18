@@ -75,6 +75,39 @@ test('the source ZIP leaves out installs, builds, archives and secrets', { skip:
   }
 });
 
+test('the AI release gate keeps its downloaded engine, run data and reports out of git and the source ZIP', { skip: !hasUnzip }, () => {
+  const gate = path.join(root, 'tools/ai-eval');
+  const probes = ['report/probe/report.md', 'lab-ext/_data/probe.json', 'engine-ext/_data/probe.json', 'engine-ext/vendor/ort/probe.wasm', 'engine-ext/vendor/transformers.min.js', 'engine-ext/vendor/tjsso.js'];
+  const made = [];
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-pkg-'));
+  try {
+    for (const p of probes) {
+      const f = path.join(gate, p);
+      if (fs.existsSync(f)) continue;
+      // Remember the first folder this creates, so cleaning up leaves nothing behind.
+      made.push(fs.mkdirSync(path.dirname(f), { recursive: true }) || f);
+      fs.writeFileSync(f, 'probe\n');
+    }
+    run(out);
+    const list = names(path.join(out, `DevForge-${version}-source.zip`));
+    const generated = /^devforge\/tools\/ai-eval\/(report\/|lab-ext\/_data\/|engine-ext\/_data\/|engine-ext\/vendor\/(ort\/|transformers\.min\.js$|tjsso\.js$))/;
+    assert.deepEqual(list.filter((n) => generated.test(n)), []);
+    for (const keep of ['run.js', 'fetch-vendor.js', 'engine-ext/vendor/PATCHES.md', 'engine-ext/vendor/vendor-hashes.json', 'golden/cases.json']) assert.ok(list.includes('devforge/tools/ai-eval/' + keep), keep);
+    if (fs.existsSync(path.join(root, '.git'))) {
+      for (const p of probes) assert.equal(spawnSync('git', ['check-ignore', '-q', path.join(gate, p)], { cwd: root }).status, 0, p + ' is not git-ignored');
+    }
+  } finally {
+    for (const f of made) fs.rmSync(f, { recursive: true, force: true });
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('what the AI release gate ignores in git is what the source ZIP leaves out', () => {
+  const { SKIP_PATHS } = require('../scripts/package.js');
+  const ignored = fs.readFileSync(path.join(root, 'tools/ai-eval/.gitignore'), 'utf8').split('\n').filter((l) => l.trim() && !l.startsWith('#')).map((l) => 'tools/ai-eval/' + l.trim().replace(/\/$/, ''));
+  assert.deepEqual([...SKIP_PATHS].sort(), ignored.sort());
+});
+
 test('the local "0 Info" folder stays out of git and out of the source ZIP', { skip: !hasUnzip }, () => {
   const dir = path.join(root, '0 Info');
   const made = !fs.existsSync(dir);

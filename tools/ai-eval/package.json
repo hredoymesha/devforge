@@ -1,0 +1,13 @@
+{
+  "name": "devforge-ai-release-gate",
+  "private": true,
+  "description": "Ten-stage release check for DevForge AI. No dependencies; Playwright comes from the e2e setup.",
+  "scripts": {
+    "vendor": "node fetch-vendor.js",
+    "test": "node --test test/aigate.test.js test/fetch-vendor.test.js",
+    "gate:fake": "node run.js --engine fake",
+    "gate:lite": "node run.js --engine lite --save-baseline",
+    "gate:chrome": "node run.js --engine chrome",
+    "cases": "node golden/build-cases.js"
+  }
+}

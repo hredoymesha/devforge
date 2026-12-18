@@ -14,6 +14,12 @@ Not released yet.
   happened, since the result is usually the same. The button now says "Analysing…" while it runs, the
   result shows the time it was made, and a failed analysis is shown instead of being dropped.
 
+### Development
+- `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer
+  check that blocks wrong or page-steered answers, and ten stages a release must pass. CI runs it with
+  a fake engine. The 27 MB engine is not kept in git; `fetch-vendor.js` rebuilds it from npm and checks
+  every file against its pinned SHA-256.
+
 ## 5.0.1
 
 Released on 17 December 2026.

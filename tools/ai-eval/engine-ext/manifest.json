@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "DevForge AI release engine",
+  "version": "1.0.0",
+  "description": "Runs the packaged DevForge Engine (Transformers.js) on the golden set, single-threaded as planned for 5.1.",
+  "background": { "service_worker": "sw.js" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; require-trusted-types-for 'script'; trusted-types devforge-html devforge-url devforge-worker"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "DevForge AI release lab",
+  "version": "1.0.0",
+  "description": "Runs the browser-side checks of the AI release gate under DevForge's own extension-page policy.",
+  "background": { "service_worker": "sw.js" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; require-trusted-types-for 'script'; trusted-types devforge-html devforge-url"
+  }
+}

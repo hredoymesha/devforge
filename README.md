@@ -288,6 +288,11 @@ characters or fewer.
 permissions against their written reasons, and a run through every panel in Chromium with a report. It has
 its own `package.json`; see [tools/livecheck/README.md](tools/livecheck/README.md).
 
+`tools/ai-eval/` is the release gate for DevForge's AI features: 60 questions with known answers, a
+check that blocks wrong or page-steered answers, and ten stages a release must pass. CI runs it with a
+fake engine on pushes to main and next and on pull requests; see
+[tools/ai-eval/README.md](tools/ai-eval/README.md).
+
 What DevForge keeps and sends is described in [PRIVACY.md](PRIVACY.md).
 
 ## License

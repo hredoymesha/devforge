@@ -37,7 +37,7 @@ jobs:
   e2e:
     name: Chromium end-to-end (extension loaded for real)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,3 +55,25 @@ jobs:
       - run: npm run e2e:exports
       - run: npm run a11y
       - run: npm run e2e:layout
+
+  ai-gate:
+    name: AI release gate (fake engine)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save playwright@1.66.0
+      - run: npx playwright install --with-deps chromium
+      # The engine files are rebuilt from npm and checked against vendor/vendor-hashes.json; the fake
+      # engine proves the harness and the gate work. A release decision needs a real engine run.
+      - run: node fetch-vendor.js
+        working-directory: tools/ai-eval
+      - run: node run.js --engine fake
+        working-directory: tools/ai-eval
