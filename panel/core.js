@@ -57,7 +57,7 @@ const AGENT_FILES = [
   'agent/pagesnap.js',
 ];
 // Bump whenever the agent API changes so pages holding an older copy get a fresh one.
-const AGENT_VERSION = 40;
+const AGENT_VERSION = 41;
 
 // Records what lib/stored.js left out of the saved data and tells the user once per new note.
 function noteIgnored(list) {
@@ -410,6 +410,10 @@ function show(id) {
       /* a failed cleanup must not block switching tabs */
     }
   }
+  // A box a tab drew on the page (a tree row under the mouse, a "Select" button) goes with that tab.
+  // Only an agent that is already in the page is asked.
+  if (DF.state.tab && DF.state.tab !== id)
+    exec(() => window.__DF && window.__DF.unhighlight && window.__DF.unhighlight()).catch(() => {});
   // A notice (such as "page navigated") is about the moment it was shown, so moving to another tab
   // clears it. Redrawing the same tab keeps it, and errors stay until dismissed.
   if (DF.state.tab !== id && $('#status').className === 'note') status('');

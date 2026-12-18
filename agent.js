@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 40; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 41; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -4275,6 +4275,16 @@
       if (state.hoverBox) state.hoverBox.box.style.display = 'none';
       // Forget the element too, or the next scroll or resize draws the box again (into a picture).
       state.boxed = null;
+      return { ok: true };
+    },
+    // Takes back only a box that highlight() drew: the selected element gets its box again, or there is none.
+    unhighlight: () => {
+      if (!state.boxed || state.boxed.label !== 'highlight') return { ok: true };
+      if (state.selected && state.selected.isConnected) drawBox(state.selected, 'selected');
+      else {
+        state.hoverBox.box.style.display = 'none';
+        state.boxed = null;
+      }
       return { ok: true };
     },
     selectedHandle: () =>

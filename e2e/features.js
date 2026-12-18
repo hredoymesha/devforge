@@ -3831,6 +3831,70 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- the box a tree row draws on the page goes away with the mouse ---------- */
+    console.log('\nInspect: tree hover box');
+    if (run('TreeHover')) {
+      const { panel, target, errors } = await openPanel(env, vuln);
+      await target.bringToFront();
+      const blueShare = async (sel) => {
+        const r = await target.evaluate((s) => {
+          const b = document.querySelector(s).getBoundingClientRect();
+          return { x: Math.max(0, b.left), y: Math.max(0, b.top), width: Math.min(b.width, innerWidth), height: Math.min(b.height, innerHeight) };
+        }, sel);
+        const png = await target.screenshot({ clip: r });
+        return panel.evaluate(async (b64) => {
+          const img = new Image();
+          img.src = 'data:image/png;base64,' + b64;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let blue = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i + 2] - d[i] > 20) blue++;
+          return blue / (d.length / 4);
+        }, png.toString('base64'));
+      };
+      await panel.evaluate(() => show('inspect'));
+      const bodyRow = panel.locator('#insp-tree .n', { hasText: '<body' }).first();
+      await bodyRow.waitFor({ timeout: 10000 });
+      const base = await blueShare('body');
+      const hoverBody = async () => {
+        await bodyRow.hover();
+        await panel.waitForTimeout(400);
+      };
+      await hoverBody();
+      const shown = await blueShare('body');
+      await panel.mouse.move(2, 2);
+      await panel.waitForTimeout(400);
+      const left = await blueShare('body');
+      check('a tree row draws its box on the page, and the box goes when the mouse leaves the tree', shown > base + 0.5 && left < base + 0.05, JSON.stringify({ base, shown, left }));
+
+      await hoverBody();
+      await panel.evaluate(() => show('tokens'));
+      await panel.waitForTimeout(400);
+      const away = await blueShare('body');
+      check('the box also goes when the panel moves to another tab', away < base + 0.05, JSON.stringify({ base, away }));
+
+      // With an element selected, leaving the tree puts the box back on that element, not on the row last hovered.
+      await panel.evaluate(() => call('selectBySelector', 'form[action="/login"]'));
+      await panel.evaluate(() => show('inspect'));
+      await bodyRow.waitFor({ timeout: 10000 });
+      const linkBase = await blueShare('a[href^="/go"]');
+      await hoverBody();
+      const onLink = await blueShare('a[href^="/go"]');
+      await panel.mouse.move(2, 2);
+      await panel.waitForTimeout(400);
+      const formBack = await blueShare('form[action="/login"]');
+      const linkAfter = await blueShare('a[href^="/go"]');
+      check('leaving the tree puts the box back on the selected element', onLink > linkBase + 0.5 && formBack > 0.5 && linkAfter < linkBase + 0.05, JSON.stringify({ linkBase, onLink, formBack, linkAfter }));
+      check('no panel errors while hovering the tree', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

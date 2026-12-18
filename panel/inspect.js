@@ -1,6 +1,11 @@
 let treeSel = null;
 // Sweeping the mouse over the tree would otherwise fire one page call per row it crosses.
-const hoverHighlight = debounce((hnd) => call('highlight', hnd).catch(() => {}), 90);
+// No handle takes the box away again: the mouse left the tree.
+let hoverT;
+function hoverHighlight(hnd) {
+  clearTimeout(hoverT);
+  hoverT = setTimeout(() => call(hnd ? 'highlight' : 'unhighlight', hnd).catch(() => {}), 90);
+}
 
 /*
  * Framework component probe, run in the page's MAIN world (framework internals such as React fibers
@@ -715,7 +720,13 @@ registerTab('inspect', 'Inspect', async (v) => {
     ),
     h('div', { id: 'insp-results' })
   );
-  const tree = h('div', { id: 'insp-tree', class: 'tree', role: 'tree' }, loading('Loading DOM'));
+  const tree = h(
+    'div',
+    { id: 'insp-tree', class: 'tree', role: 'tree', on: { mouseleave: () => hoverHighlight(null) } },
+    loading('Loading DOM')
+  );
+  // A hover still waiting to be drawn must not land after the panel has left the tab.
+  onLeave(() => clearTimeout(hoverT));
   v.append(
     section('DOM tree', tree),
     section('Selected element', h('div', { id: 'insp-details' }))

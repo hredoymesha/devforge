@@ -13,6 +13,9 @@ Not released yet.
 - Prototype: pressing "Analyse page and selection" a second time showed no sign that anything
   happened, since the result is usually the same. The button now says "Analysing…" while it runs, the
   result shows the time it was made, and a failed analysis is shown instead of being dropped.
+- Inspect: the box a DOM tree row draws on the page stayed there after the mouse left the tree, and
+  after the panel moved to another tab. Hovering `<head>` left a "highlight" label in the top-left
+  corner of the page. The box now goes in both cases, and a selected element gets its own box back.
 
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer
