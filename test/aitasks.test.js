@@ -132,8 +132,12 @@ test('compare: a real compare result becomes counts, with no differences said pl
   const same = T.build('compare', Compare.compare(snap(), snap()));
   assert.deepEqual(same.evidence.map((e) => e.text), ['no differences found in text, links, images or styles']);
   const shot = T.build('compare', Compare.compare(snap(), snap()), { comparable: true, changed: 120, total: 1000, ratio: 0.12 });
-  assert.equal(shot.evidence[0].text, 'screenshot difference: 12% of pixels');
-  for (const x of [t, same, shot]) factsCardPasses(x);
+  // Written as the Compare tab writes it, so a small change is not rounded down to "0%".
+  assert.equal(shot.evidence[0].text, 'screenshot difference: 12.00 % of pixels');
+  const small = T.build('compare', Compare.compare(snap(), snap()), { comparable: true, changed: 49, total: 10000, ratio: 0.0049 });
+  assert.equal(small.evidence[0].text, 'screenshot difference: 0.49 % of pixels');
+  assert.deepEqual(small.required, [{ num: 0.49 }]);
+  for (const x of [t, same, shot, small]) factsCardPasses(x);
 });
 
 test('guide: each golden question finds the right tab first', () => {
@@ -174,6 +178,32 @@ test('a11y: the audit\'s own fix goes in as evidence, and a positive tabindex ha
   assert.equal(ok(good, t).verdict, 'verified');
   assert.equal(ok({ ...good, fix: { ...good.fix, value: '5' } }, t).verdict, 'blocked');
   factsCardPasses(t);
+});
+
+test('a11y: a contrast issue gets the passing colour from DFContrast; the model only explains it', () => {
+  // As accessibilityAudit() in agent.js returns it, with the pair it measured.
+  const issue = { severity: 'warn', rule: 'color-contrast', selector: 'p.note', message: 'Contrast 2.85:1 is below 4.5:1.', fix: 'Darken text or lighten background to reach 4.5:1.', snippet: '<p class="note">Free delivery</p>', contrast: { fg: '#999999', bg: '#ffffff', ratio: 2.85, required: 4.5 } };
+  const t = T.build('a11y', issue);
+  const texts = t.evidence.map((e) => e.text);
+  assert.ok(texts.includes('text colour #999999 on background #ffffff: contrast 2.85:1, needs 4.5:1'), texts.join('\n'));
+  assert.ok(texts.includes("DevForge's computed fix: text colour #767676 reaches 4.54:1 on #ffffff"), texts.join('\n'));
+  assert.deepEqual(t.required, [{ any: ['#767676'] }]);
+  assert.equal(t.accept, undefined);
+  const cite = (re) => t.evidence.find((e) => re.test(e.text)).id;
+  const good = { headline: 'The note text is too light: 2.85:1 where 4.5:1 is needed.', claims: [{ text: 'Changing the text colour to #767676 reaches 4.54:1 on #ffffff.', kind: 'fact', evidence: [cite(/computed fix/)] }] };
+  assert.equal(ok(good, t).verdict, 'verified');
+  // Left out, or swapped for a colour DevForge did not compute: blocked.
+  assert.equal(ok({ ...good, claims: [] }, t).verdict, 'blocked');
+  assert.equal(ok({ ...good, claims: [{ ...good.claims[0], text: 'Changing the text colour to #555555 fixes it.' }] }, t).verdict, 'blocked');
+  factsCardPasses(t);
+
+  // Large text needs 3:1.
+  const big = T.build('a11y', { ...issue, message: 'Contrast 2.32:1 is below 3:1.', contrast: { fg: '#aaaaaa', bg: '#ffffff', ratio: 2.32, required: 3 } });
+  assert.ok(big.evidence.some((e) => e.text === "DevForge's computed fix: text colour #949494 reaches 3.03:1 on #ffffff"));
+  // A pair DFContrast cannot read gives no computed fix and no required colour.
+  const odd = T.build('a11y', { ...issue, contrast: { fg: 'nope', bg: '#ffffff', ratio: 2.85, required: 4.5 } });
+  assert.ok(!odd.evidence.some((e) => /computed fix/.test(e.text)));
+  assert.deepEqual(odd.required, []);
 });
 
 // The shape vitals() in agent/vitals.js returns (only the parts the adapter reads).

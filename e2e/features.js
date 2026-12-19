@@ -4059,6 +4059,138 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- AI evidence: a task built from a tab's data says what the tab shows ---------- */
+    console.log('\nAI evidence: the tabs and the AI tasks agree');
+    if (run('AIEvidence')) {
+      const page = `http://127.0.0.1:${fx.demo.port}/ai-evidence`;
+      const { panel, target, errors } = await openPanel(env, page);
+      // Keeps what each page call returned, so a task is built from the very data the tab showed.
+      await panel.evaluate(() => {
+        const real = call;
+        window.__got = {};
+        window.call = async (name, ...a) => {
+          const r = await real(name, ...a);
+          window.__got[name] = r;
+          return r;
+        };
+      });
+
+      // Audit: every issue row and its task; the contrast fix is a colour that passes.
+      const audit = async () => {
+        await panel.evaluate(() => show('audit'));
+        await panel.click('#view button:has-text("Accessibility")');
+        await panel.waitForSelector('#view .audit-issues', { timeout: 30000 });
+        return panel.evaluate(() => {
+          const rows = [...document.querySelectorAll('#view .audit-issues tbody tr')].map((r) => r.innerText);
+          return window.__got.accessibilityAudit.issues.slice(0, 200).map((i, n) => ({ i, row: rows[n] || '', task: DFAIEvidence.a11y(i) }));
+        });
+      };
+      const issues = await audit();
+      const rules = issues.map((x) => x.i.rule);
+      check('the audit finds the low-contrast line, the image with no alt and the button with no name', ['color-contrast', 'img-alt', 'button-name'].every((r) => rules.includes(r)), rules.join(','));
+      const off = issues.filter(({ i, row, task }) => !row.includes(i.message) || !row.includes(i.rule) || task.evidence[0].text !== `audit issue ${i.rule}: ${i.message}` || (i.snippet && (!row.includes(i.snippet) || !task.evidence[1].values.includes(i.snippet))));
+      check('each audit task states the rule, message and element of its row', off.length === 0, JSON.stringify(off).slice(0, 1200));
+      const low = issues.find((x) => x.i.rule === 'color-contrast');
+      const c = low && low.i.contrast;
+      check('the contrast issue carries the pair it measured', !!c && c.fg === '#999999' && c.bg === '#ffffff' && c.ratio === 2.85 && c.required === 4.5, JSON.stringify(low && low.i));
+      const said = low ? low.task.evidence.map((e) => e.text) : [];
+      const fix = said.map((t) => /^DevForge's computed fix: text colour (#[0-9a-f]{6}) reaches ([\d.]+):1 on #ffffff$/.exec(t)).find(Boolean);
+      check('the contrast task states the row\'s numbers and a computed fix', !!low && low.row.includes('2.85:1') && low.row.includes('4.5:1') && said.includes('text colour #999999 on background #ffffff: contrast 2.85:1, needs 4.5:1') && !!fix && JSON.stringify(low.task.required) === JSON.stringify([{ any: [fix[1]] }]), said.join(' | '));
+      if (fix) {
+        // The computed colour really passes on the page: the audit no longer reports that line.
+        await target.evaluate((hex) => (document.querySelector('.note').style.color = hex), fix[1]);
+        const again = await audit();
+        check('with the computed colour the audit no longer reports the line', !again.some((x) => x.i.rule === 'color-contrast'), JSON.stringify(again.filter((x) => x.i.rule === 'color-contrast').map((x) => x.i)));
+        await target.evaluate(() => document.querySelector('.note').removeAttribute('style'));
+      }
+
+      // CSS: the task for the picked element names the rule and value the CSS tab shows.
+      const css = await panel.evaluate(async () => {
+        const s = await call('selectBySelector', '#lead');
+        const d = await call('select', s.h);
+        DF.state.h = d.h;
+        DF.state.info = d;
+        return DFAIEvidence.css(d.h, 'color');
+      });
+      await panel.evaluate(() => show('css'));
+      await panel.waitForSelector('#view input[aria-label="CSS property"]', { timeout: 15000 });
+      const cssTab = await panel.locator('#view').innerText();
+      const cssSaid = css.evidence.map((e) => e.text);
+      check('the CSS task gives the computed colour and the winning rule', cssSaid[0] === 'computed color of the selected element: rgb(10, 20, 30)' && cssSaid[1] === 'winning declaration: `#lead.card { color: rgb(10, 20, 30) }` (specificity 1,1,0)' && cssSaid.includes('other matching declaration: `.card { color: rgb(40, 40, 40) }` (specificity 0,1,0)'), cssSaid.join(' | '));
+      check('the CSS tab shows that rule and value', cssTab.includes('#lead.card') && cssTab.includes('rgb(10, 20, 30)'), cssTab.slice(0, 1500));
+      check('the CSS task carries the element\'s markup and the rules as page data', /<h1 id="lead" class="card">Our shop<\/h1>/.test(css.context.html) && css.context.css === '#lead.card { color: rgb(10, 20, 30) }\n.card { color: rgb(40, 40, 40) }', JSON.stringify(css.context));
+
+      // Security: each finding's task has the title, severity and status its card shows.
+      await runScan(panel);
+      await panel.evaluate(() => SEC.go('findings'));
+      await panel.waitForSelector('.sec-finding');
+      const sec = await panel.evaluate(() =>
+        SEC.report.findings.map((f) => {
+          const card = document.querySelector(`.sec-finding[data-fid="${CSS.escape(f.id)}"]`);
+          return { f: { id: f.id, title: f.title, severity: f.severity, status: f.status }, card: card ? card.innerText.toLowerCase() : null, sev: DFSecReport.SEV_LABEL[f.severity].toLowerCase(), st: DFSecReport.STATUS_LABEL[f.status].toLowerCase(), task: DFAIEvidence.security(f) };
+        })
+      );
+      const secOff = sec.filter(({ f, card, sev, st, task }) => !card || !card.includes(f.title.toLowerCase()) || !card.includes(sev) || !card.includes(st) || !task.evidence[0].text.startsWith('security finding: ' + f.title.slice(0, 200)) || task.evidence[2].text !== `severity ${f.severity}, status ${f.status}`);
+      check('each security task has the title, severity and status of its card', sec.length > 3 && secOff.length === 0, sec.length + ' ' + JSON.stringify(secOff).slice(0, 1200));
+
+      // Perf: each vital's task has the value its card shows.
+      await target.bringToFront();
+      await target.mouse.click(5, 5);
+      await panel.bringToFront();
+      await panel.evaluate(() => show('perf'));
+      await panel.waitForSelector('#view .stats .stat', { timeout: 15000 });
+      const perf = await panel.evaluate(() => {
+        const v = window.__got.vitals;
+        const cards = {};
+        for (const s of document.querySelectorAll('#view .stats .stat')) cards[s.querySelector('.stat-name').textContent.toLowerCase()] = { val: s.querySelector('.stat-val').textContent, cls: s.className };
+        return ['lcp', 'cls', 'inp', 'fcp', 'ttfb'].map((m) => ({ m, card: cards[m], rating: v[m] && v[m].rating, task: DFAIEvidence.perf(v, m) }));
+      });
+      const NAME = { lcp: 'LCP', cls: 'CLS', inp: 'INP', fcp: 'FCP', ttfb: 'TTFB' };
+      const perfOff = perf.filter(({ m, card, rating, task }) => {
+        if (!task) return card.val !== '–';
+        const shown = task.evidence[0].text.slice(NAME[m].length + 1).split(',')[0].split(' (')[0];
+        const same = m === 'cls' ? +shown === +card.val : shown === card.val;
+        return !same || !card.cls.includes('r-' + rating);
+      });
+      check('each vital\'s task has the value and rating of its card', ['lcp', 'fcp', 'ttfb'].every((m) => perf.find((x) => x.m === m).task) && perfOff.length === 0, JSON.stringify(perf).slice(0, 1500));
+
+      // Compare: counts and headings in the task are the ones listed in the tab.
+      await panel.evaluate(() => show('compare'));
+      await panel.waitForSelector('#pc-take-a');
+      const take = async (w) => {
+        await target.bringToFront();
+        const before = await panel.evaluate((W) => PC[W] && PC[W].takenAt, w);
+        await panel.click('#pc-take-' + w.toLowerCase());
+        await panel.waitForFunction(([W, b]) => PC[W] && PC[W].takenAt !== b && !/Taking/.test(document.querySelector('#status').textContent), [w, before], { timeout: 40000 });
+        await panel.bringToFront();
+      };
+      await take('A');
+      await target.evaluate(() => {
+        document.querySelector('a[href="/help"]').remove();
+        document.querySelector('#lead').textContent = 'Our new shop';
+      });
+      await take('B');
+      await panel.click('#pc-run');
+      await panel.waitForFunction(() => PC.result && document.querySelector('#pc-summary'), null, { timeout: 30000 });
+      const cmp = await panel.evaluate(() => {
+        const lists = {};
+        for (const b of document.querySelectorAll('#pc-out .pc-list')) lists[b.previousElementSibling.textContent] = [...b.querySelectorAll('li')].map((li) => li.textContent);
+        const shot = [...document.querySelectorAll('#pc-out summary')].map((s) => s.textContent).find((t) => t.startsWith('Screenshot'));
+        return { lists, shot: shot || '', task: DFAIEvidence.compare(PC.result.r, PC.result.sh) };
+      });
+      const cmpSaid = cmp.task.evidence.map((e) => e.text);
+      const removedLinks = (cmp.lists.Links || []).filter((x) => x.startsWith('−'));
+      check('the compare task counts the links the tab lists as removed', removedLinks.length === 1 && removedLinks[0].endsWith('/help') && cmpSaid.includes('links removed: 1'), JSON.stringify(cmp.lists) + ' | ' + cmpSaid.join(' | '));
+      check('the compare task names the headings the tab lists', (cmp.lists.Headings || []).includes('− h1 Our shop') && (cmp.lists.Headings || []).includes('+ h1 Our new shop') && cmpSaid.includes('heading removed: "h1 Our shop"') && cmpSaid.includes('heading added: "h1 Our new shop"'), JSON.stringify(cmp.lists.Headings) + ' | ' + cmpSaid.join(' | '));
+      // The screenshot share is written as the tab writes it, so a small change does not read as 0%.
+      const pct = /\(([\d.]+) % changed\)/.exec(cmp.shot);
+      const shotSaid = cmpSaid.map((t) => /^screenshot difference: ([\d.]+) % of pixels$/.exec(t)).find(Boolean);
+      check('the screenshot difference is the one the tab shows', !!pct && +pct[1] > 0 && !!shotSaid && shotSaid[1] === pct[1], cmp.shot + ' | ' + cmpSaid.join(' | '));
+      check('no errors while building the AI tasks', errors.length === 0, errors.join('\n'));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

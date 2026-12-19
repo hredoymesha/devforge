@@ -2542,7 +2542,7 @@
    "evidence": [
     {
      "id": "E1",
-     "text": "screenshot difference: 12% of pixels",
+     "text": "screenshot difference: 12.00 % of pixels",
      "values": []
     }
    ],
@@ -2555,7 +2555,7 @@
     "headline": "The screenshots differ in 12% of pixels.",
     "claims": [
      {
-      "text": "Screenshot difference: 12% of pixels.",
+      "text": "Screenshot difference: 12.00 % of pixels.",
       "kind": "fact",
       "evidence": [
        "E1"

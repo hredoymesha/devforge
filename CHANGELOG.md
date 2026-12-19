@@ -39,6 +39,11 @@ Not released yet.
 - `lib/aipreview.js` tries a suggested CSS fix on a copy of the snippet in a hidden box inside the
   side panel (never on the page) and measures whether it works. It refuses `url()`, `@import` and
   similar values before anything renders. The release gate's lab page uses the same file.
+- `panel/aievidence.js` builds an AI task from the data a tab shows: the cascade of a picked element,
+  an accessibility issue, a security finding, one vital, or a Page Compare result. An accessibility
+  contrast issue now carries the colours it measured, and its task gets a text colour that passes,
+  computed by DevForge instead of asked of the model. A compare task writes the screenshot share the
+  way the Compare tab does (12.00 %), so a small change no longer reads as 0%.
 
 ## 5.0.1
 

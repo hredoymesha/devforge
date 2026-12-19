@@ -586,6 +586,22 @@ document.getElementById('data').addEventListener('click', function () { fetch('/
     if (p === '/storage-lab/sw.js') return text(res, "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', () => self.clients.claim());", 'application/javascript');
     if (p === '/vendor/pic.png') return bin(PNG_BYTES, 'image/png');
     if (p === '/demo/menu') return html(res, '<!doctype html><title>Menu</title><h1>Menu</h1>');
+    // One page with something for every tab the AI tasks read: a cascade, a low-contrast line, an
+    // image with no alt and a button with no name.
+    if (p === '/ai-evidence')
+      return html(
+        res,
+        `<!doctype html><html><head><meta charset="utf-8"><title>AI evidence</title><style>
+body { background: #ffffff; color: #222222; font: 16px/1.5 sans-serif; margin: 20px; }
+.card { color: rgb(40, 40, 40); }
+#lead.card { color: rgb(10, 20, 30); }
+.note { color: #999999; }
+</style></head><body><main><h1 id="lead" class="card">Our shop</h1>
+<p class="note">Free delivery on every order</p>
+<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" width="40" height="40">
+<button class="close"><svg aria-hidden="true" width="10" height="10"></svg></button>
+<p>Opening hours: 9 to 5. <a href="/help">Help</a></p></main></body></html>`
+      );
     // One page per CSS case of the AI release set, built from its rules and DOM, so the agent's
     // cascade can be checked against the case. The element the case asks about has data-target.
     const cascade = /^\/cascade-lab\/(css-[\w-]+)$/.exec(p);

@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 43; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 44; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -1998,7 +1998,7 @@
   function accessibilityAudit(h) {
     const root = h ? target(h) : document.documentElement;
     const issues = [];
-    const add = (sev, rule, el, msg, fix) =>
+    const add = (sev, rule, el, msg, fix, extra) =>
       issues.push({
         severity: sev,
         rule,
@@ -2007,6 +2007,7 @@
         message: msg,
         fix,
         snippet: clip(el.outerHTML, 160),
+        ...extra,
       });
     const all = [root, ...dom.querySelectorAll(root, '*')];
     let checked = 0;
@@ -2128,7 +2129,9 @@
               'color-contrast',
               el,
               `Contrast ${c.ratio}:1 is below ${c.required}:1.`,
-              'Darken text or lighten background to reach ' + c.required + ':1.'
+              'Darken text or lighten background to reach ' + c.required + ':1.',
+              // The measured pair, so the panel can compute a colour that passes.
+              { contrast: { fg: c.fg, bg: c.bg, ratio: c.ratio, required: c.required } }
             );
         }
       }
