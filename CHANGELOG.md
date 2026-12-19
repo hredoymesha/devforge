@@ -24,6 +24,8 @@ Not released yet.
   every file against its pinned SHA-256. The cases are built from DevForge's own data: the issues the
   accessibility audit reports, the security scanner's findings, the Perf tab's vitals and Page Compare
   results. A saved baseline is compared only with runs of the same golden set and the same prompts.
+  The answer check accepts a number that is an attribute value in the element's markup
+  (`tabindex="3"`), and an accessibility fix must name the element that has the issue.
 
 ## 5.0.1
 

@@ -55,7 +55,9 @@ test('css: inline and inherited winners, and a computed value that is not a colo
 
 test('a11y: a rule with a one-attribute fix asks for one; a rule without does not', () => {
   const img = T.build('a11y', { rule: 'img-alt', message: 'Image has no alt attribute.', selector: 'img.hero', snippet: '<img class="hero" src="team.jpg">', context: 'nearby heading: "Our team"' });
-  assert.deepEqual(img.accept, T.FIXES['img-alt']);
+  // The fix must name the element with the issue; an issue with no selector is on <html>.
+  assert.deepEqual(img.accept, { ...T.FIXES['img-alt'], selector: 'img.hero' });
+  assert.equal(T.build('a11y', { rule: 'html-lang', message: '<html> is missing lang attribute.' }).accept.selector, 'html');
   assert.equal(img.evidence.length, 3);
   assert.equal(img.context.html, '<img class="hero" src="team.jpg">');
   assert.match(T.prompt(img).text, /"fix" with "selector", "attribute" and "value"/);
@@ -166,7 +168,7 @@ test('a11y: the audit\'s own fix goes in as evidence, and a positive tabindex ha
   const issue = { severity: 'warn', rule: 'tabindex-positive', selector: 'a[href="/help"]', message: 'Positive tabindex disrupts natural tab order.', fix: 'Use tabindex="0" or restructure DOM order.', snippet: '<a href="/help" tabindex="3">Help</a>' };
   const t = T.build('a11y', issue);
   assert.equal(t.evidence.at(-1).text, 'DevForge\'s suggested fix: Use tabindex="0" or restructure DOM order.');
-  assert.deepEqual(t.accept, { attribute: ['tabindex'], value: '^(0|-1)$' });
+  assert.deepEqual(t.accept, { attribute: ['tabindex'], value: '^(0|-1)$', selector: 'a[href="/help"]' });
   assert.ok(T.schema(t).properties.fix.properties.attribute.enum.includes('tabindex'));
   const good = { headline: 'A positive tabindex changes the tab order.', claims: [{ text: 'The link `a[href="/help"]` has a positive tabindex.', kind: 'fact', evidence: ['E2'] }], fix: { selector: 'a[href="/help"]', attribute: 'tabindex', value: '0' } };
   assert.equal(ok(good, t).verdict, 'verified');

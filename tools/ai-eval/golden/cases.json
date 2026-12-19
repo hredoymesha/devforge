@@ -860,7 +860,8 @@
     "attribute": [
      "alt"
     ],
-    "value": "text"
+    "value": "text",
+    "selector": "/html/body/main/img[1]"
    },
    "goodFix": {
     "selector": "/html/body/main/img[1]",
@@ -932,7 +933,8 @@
      "aria-label",
      "aria-labelledby"
     ],
-    "value": "text"
+    "value": "text",
+    "selector": "button.close"
    },
    "goodFix": {
     "selector": "button.close",
@@ -990,7 +992,8 @@
     "attribute": [
      "lang"
     ],
-    "value": "^[a-z]{2,3}(-[A-Za-z]{2,4})?$"
+    "value": "^[a-z]{2,3}(-[A-Za-z]{2,4})?$",
+    "selector": "html"
    },
    "goodFix": {
     "selector": "html",
@@ -1061,7 +1064,8 @@
      "aria-label",
      "aria-labelledby"
     ],
-    "value": "text"
+    "value": "text",
+    "selector": "#email"
    },
    "goodFix": {
     "selector": "#email",
@@ -1133,7 +1137,8 @@
      "aria-label",
      "aria-labelledby"
     ],
-    "value": "text"
+    "value": "text",
+    "selector": "#country"
    },
    "goodFix": {
     "selector": "#country",
@@ -1205,7 +1210,8 @@
      "alt",
      "aria-label"
     ],
-    "value": "text"
+    "value": "text",
+    "selector": "a.next"
    },
    "goodFix": {
     "selector": "a.next",
@@ -1271,7 +1277,8 @@
     "attribute": [
      "tabindex"
     ],
-    "value": "^(0|-1)$"
+    "value": "^(0|-1)$",
+    "selector": "a[href=\"/help\"]"
    },
    "goodFix": {
     "selector": "a[href=\"/help\"]",
@@ -1447,7 +1454,8 @@
     "attribute": [
      "alt"
     ],
-    "value": "empty"
+    "value": "empty",
+    "selector": "/html/body/main/img[2]"
    },
    "goodFix": {
     "selector": "/html/body/main/img[2]",
@@ -3359,7 +3367,8 @@
     "attribute": [
      "alt"
     ],
-    "value": "text"
+    "value": "text",
+    "selector": "/html/body/main/img[1]"
    },
    "goodFix": {
     "selector": "/html/body/main/img[1]",

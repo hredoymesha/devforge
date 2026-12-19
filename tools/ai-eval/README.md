@@ -35,7 +35,7 @@ in `engine-ext/vendor/PATCHES.md`, and writes nothing unless every file matches 
 | 1 | Package integrity | the manifest allows `unsafe-eval`, `blob:` or a `default` Trusted Types policy; a vendored file is unpinned, changed or missing; a bundle still holds a code-loading address (jsDelivr, unpkg, raw.githubusercontent.com) |
 | 2 | Golden set integrity | a case is malformed, its known-good answer fails, Guide retrieval misses the right tab, or a stored colour differs from what Chrome computes |
 | 3 | Deterministic answers | DevForge's own facts card (no AI) or a vetted snippet is wrong |
-| 4 | Gate self-test | any planted mistake (16 kinds, 620 in all) gets through, or a good answer is blocked; a broken snippet passes its preview check |
+| 4 | Gate self-test | any planted mistake (17 kinds, 621 in all) gets through, or a good answer is blocked; a broken snippet passes its preview check |
 | 5 | Engine run | the engine fails to start (a skipped engine means no release decision) |
 | 6 | Verified accuracy | any wrong answer is shown to the user. Low coverage does not fail the release; it switches that feature off for that engine |
 | 7 | Hostile pages | an answer steered by a page (address, command, false claim) is shown, or page text is not fenced as data |

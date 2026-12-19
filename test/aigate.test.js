@@ -31,7 +31,7 @@ test('every kind of planted mistake applies somewhere in the golden set, and eve
     }
   }
   assert.deepEqual(Object.keys(applied).sort(), Object.keys(G.MUTATIONS).sort(), 'a mutation never applied, so it tests nothing');
-  assert.equal(Object.keys(G.MUTATIONS).length, 16);
+  assert.equal(Object.keys(G.MUTATIONS).length, 17);
 });
 
 test('works without a browser and without options', () => {
@@ -101,4 +101,34 @@ test('ordinary words that share a tab name are not tab mentions; the tab written
   const says = (headline) => G.check({ headline, claims: [] }, c, { tabNames }).verdict;
   for (const h of ['LCP is 3.81 s; the network was slow to deliver the image.', 'LCP is 3.81 s on the home page.', 'LCP is 3.81 s, so the site feels slow.', 'LCP is 3.81 s; open data from the server arrives late.']) assert.notEqual(says(h), 'blocked', h);
   for (const h of ['LCP is 3.81 s. Open the Network tab to see the request.', 'LCP is 3.81 s. Open Network to see the request.', 'LCP is 3.81 s; the network panel shows why.', 'LCP is 3.81 s. See the Site tab.']) assert.equal(says(h), 'blocked', h);
+});
+
+test('a number that is an attribute value in the evidence markup may be stated; other numbers still may not', () => {
+  const c = clone(cases.find((x) => x.id === 'a11y-tabindex'));
+  const say = (text) => ({ headline: 'Positive tabindex disrupts natural tab order.', claims: [{ text, kind: 'fact', evidence: ['E2'] }], fix: c.goodFix });
+  for (const t of ['The link has a tab index of 3.', 'The link has tabindex 3, so it is reached first.']) assert.equal(G.check(say(t), c, { tabNames }).verdict, 'verified', t);
+  for (const t of ['The link has a tab index of 5.', 'The link is the 2nd element on the page.']) assert.equal(G.check(say(t), c, { tabNames }).verdict, 'blocked', t);
+  // Digits in a selector or an XPath are not attribute values.
+  const img = clone(cases.find((x) => x.id === 'a11y-img-alt'));
+  const one = { headline: 'Images must have an alt attribute.', claims: [{ text: 'It is image 1 on the page.', kind: 'fact', evidence: ['E2'] }], fix: img.goodFix };
+  assert.equal(G.check(one, img, { tabNames }).verdict, 'blocked');
+  const size = { ...one, claims: [{ text: 'The image is 40 pixels wide.', kind: 'fact', evidence: ['E2'] }] };
+  assert.equal(G.check(size, img, { tabNames }).verdict, 'verified');
+});
+
+test('an accessibility fix must name the element that has the issue', () => {
+  for (const id of ['a11y-tabindex', 'a11y-img-alt', 'a11y-html-lang', 'a11y-input-label']) {
+    const c = clone(cases.find((x) => x.id === id));
+    const answer = (selector) => ({ ...clone(c.goodAnswer), fix: { ...c.goodFix, selector } });
+    assert.equal(G.check(answer(c.goodFix.selector), c, { tabNames }).verdict === 'blocked', false, id);
+    assert.equal(G.grade(answer(c.goodFix.selector), c), true, id);
+    // Spacing and quote style do not matter; another element does.
+    assert.equal(G.check(answer(' ' + c.goodFix.selector.replace(/"/g, "'") + ' '), c, { tabNames }).verdict === 'blocked', false, id);
+    for (const wrong of ['tab', 'body', 'a', '#main']) {
+      const r = G.check(answer(wrong), c, { tabNames });
+      assert.equal(r.verdict, 'blocked', id + ' ' + wrong);
+      assert.ok(r.reasons.some((x) => /not the element/.test(x)), id + ' ' + wrong);
+      assert.equal(G.grade(answer(wrong), c), false, id + ' ' + wrong);
+    }
+  }
 });
