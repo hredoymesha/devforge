@@ -339,6 +339,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
   // 1x1 PNG.
   const FONT_BYTES = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'fonts', 'source-serif-4-latin.woff2'));
   const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
+  const CASCADE_CASES = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'tools', 'ai-eval', 'golden', 'cases.json'), 'utf8')).cases.filter((c) => c.feature === 'css');
   const demo = await listen((req, res, u) => {
     const p = u.pathname;
     const bin = (body, type) => {
@@ -585,6 +586,19 @@ document.getElementById('data').addEventListener('click', function () { fetch('/
     if (p === '/storage-lab/sw.js') return text(res, "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', () => self.clients.claim());", 'application/javascript');
     if (p === '/vendor/pic.png') return bin(PNG_BYTES, 'image/png');
     if (p === '/demo/menu') return html(res, '<!doctype html><title>Menu</title><h1>Menu</h1>');
+    // One page per CSS case of the AI release set, built from its rules and DOM, so the agent's
+    // cascade can be checked against the case. The element the case asks about has data-target.
+    const cascade = /^\/cascade-lab\/(css-[\w-]+)$/.exec(p);
+    if (cascade) {
+      const c = CASCADE_CASES.find((x) => x.id === cascade[1]);
+      if (!c) return text(res, 'no such case', 'text/plain', 404);
+      const node = (n) => {
+        const attrs = { ...(n.attrs || {}), ...(n.target ? { 'data-target': '' } : {}) };
+        const a = Object.entries(attrs).map(([k, v]) => ` ${k}="${String(v).replace(/"/g, '&quot;')}"`).join('');
+        return `<${n.tag}${a}>${(n.children || []).map(node).join('') || n.text || ''}</${n.tag}>`;
+      };
+      return html(res, `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${c.id}</title><style>${c.rules.join('\n')}</style></head><body>${node(c.dom)}</body></html>`);
+    }
     return text(res, 'not found', 'text/plain', 404);
   });
 

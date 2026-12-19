@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 42; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 43; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -326,6 +326,12 @@
     // Remember what the box is attached to so scrolling/resizing can keep it glued to the element.
     state.boxed = { el, label: fixedLabel };
     const r = dom.getBoundingClientRect(el);
+    // An element that is not rendered (<head>, <script>, display: none) has no box to draw, and a
+    // label alone in the page corner points at nothing.
+    if (!r.width && !r.height) {
+      box.style.display = 'none';
+      return false;
+    }
     box.style.display = 'block';
     // Moved with transform, not left/top: Chrome counts a moved box as a layout shift of the page, and
     // the Perf tab would then report DevForge's own box in the page's CLS.
@@ -342,6 +348,7 @@
         Math.round(r.height);
     // Keep the label on screen when the element touches the top edge.
     label.style.transform = r.top < 22 ? 'translateY(20px)' : '';
+    return true;
   }
   let reflowQueued = false;
   const onViewportChange = () => {
@@ -1309,6 +1316,113 @@
         'observed'
       ),
     };
+  }
+
+  // Properties that inherit when nothing sets them on the element. Custom properties inherit too.
+  const INHERITS_RE =
+    /^(--.+|color|font(-.+)?|line-height|letter-spacing|word-spacing|white-space|text-(align|align-last|indent|transform|shadow|rendering|justify)|visibility|cursor|direction|writing-mode|quotes|tab-size|word-break|overflow-wrap|hyphens|list-style(-.+)?|caption-side|border-collapse|border-spacing|empty-cells|orphans|widows)$/;
+  // Why the element has its value for one property, for the AI card's evidence: the declaration that
+  // wins (!important first, then the style attribute, then specificity, then order), the other rules
+  // that set it on the element, or the nearest ancestor it inherits the value from. Only reads.
+  function cascadeFor(el, property) {
+    const raw = String(property || '').trim();
+    const prop = raw.startsWith('--') ? raw : raw.toLowerCase();
+    if (!prop) throw new Error('No property given.');
+    const decl = (d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''}`;
+    const notes = [];
+    const inactive = (ctx) => ctx.some((c) => c.includes('(not currently active)'));
+    // A shorthand such as font or border-top can set this property without naming it.
+    const shorthandOf = (p) => p !== prop && !p.startsWith('--') && prop.startsWith(p + '-');
+    const rank = (c) => [c.important ? 1 : 0, c.source === 'inline' ? 1 : 0, ...c.specificity, c.order];
+    const byRank = (a, b) => {
+      const x = rank(a),
+        y = rank(b);
+      for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i];
+      return 0;
+    };
+    const fromInline = (e) =>
+      parseDecls(e.style)
+        .filter((d) => d.prop === prop)
+        .map((d) => ({ source: 'inline', declaration: decl(d), important: d.important, specificity: [0, 0, 0], order: 0 }));
+
+    const { matches, blocked } = matchedRules(el);
+    const found = [];
+    let shorthand = null;
+    for (const m of matches) {
+      if (inactive(m.context)) continue;
+      for (const d of m.declarations) {
+        if (shorthandOf(d.prop)) shorthand = shorthand || d.prop;
+        if (d.prop !== prop) continue;
+        if (m.context.some((c) => /^@(layer|container|scope)\b/.test(c)))
+          notes.push(`${m.selector} sits in ${m.context.join(' › ')}; layer, container and scope order are not taken into account.`);
+        found.push({ source: 'rule', selector: m.selector, declaration: decl(d), specificity: m.specificity, important: d.important, sheet: m.source, order: m.order });
+      }
+    }
+    for (const d of parseDecls(el.style)) if (shorthandOf(d.prop)) shorthand = shorthand || d.prop;
+    found.push(...fromInline(el));
+    if (blocked.length) notes.push(plural(blocked.length, 'stylesheet') + ' could not be read, so a rule that sets it may be missing.');
+    const computed = getComputedStyle(el).getPropertyValue(prop).trim();
+    const strip = ({ order, ...c }) => c;
+    const ranked = found.slice().sort(byRank);
+    const winner = ranked[0] ? strip(ranked[0]) : null;
+    const others = found
+      .filter((c) => c !== ranked[0] && c.source === 'rule')
+      .sort((a, b) => a.order - b.order)
+      .map(strip);
+    const inline = (dom.getAttribute(el, 'style') || '').trim() || null;
+    const out = { property: prop, computed, winner, others, inline, notes };
+    if (winner) return out;
+    if (shorthand) {
+      notes.push(`The shorthand ${shorthand} on this element also sets ${prop}; it is not split up here.`);
+      return out;
+    }
+    if (!INHERITS_RE.test(prop)) {
+      notes.push(`No rule on the page sets ${prop} on this element; the value is the browser's default.`);
+      return out;
+    }
+    // The nearest ancestor that sets it. Only rules that name the property are tested against the
+    // ancestors, collected once per tree: testing every rule on every ancestor is slow on big pages.
+    const setters = new Map();
+    const settersFor = (a) => {
+      const root = a.getRootNode && dom.getRootNode(a);
+      const key = root && root.styleSheets ? root : document;
+      if (!setters.has(key)) {
+        const list = [];
+        eachStyleRule(a, (rule, ctx, sheet, si, order) => {
+          if (inactive(ctx) || !(rule.style.cssText || '').includes(prop)) return;
+          const ds = parseDecls(rule.style).filter((d) => d.prop === prop);
+          if (ds.length) list.push({ rule, ds, order });
+        });
+        setters.set(key, list);
+      }
+      return setters.get(key);
+    };
+    for (let a = parentOf(el); a && isEl(a); a = parentOf(a)) {
+      const cands = fromInline(a);
+      for (const { rule, ds, order } of settersFor(a)) {
+        const hit = ruleHit(a, rule);
+        if (hit) for (const d of ds) cands.push({ source: 'rule', selector: hit.s, declaration: decl(d), specificity: hit.spec, important: d.important, order });
+      }
+      if (!cands.length) continue;
+      const top = cands.sort(byRank)[0];
+      const name = lc(dom.tagName(a)) + (a.id ? '#' + a.id : '');
+      // A browser default on the element (a link's colour, a button's font) stops inheritance.
+      if (getComputedStyle(a).getPropertyValue(prop).trim() !== computed) {
+        notes.push(`${name} sets ${prop}, but this element has another value, most likely from the browser's default style.`);
+        return out;
+      }
+      out.winner = {
+        source: 'inherited',
+        selector: top.source === 'inline' ? name + '[style]' : top.selector,
+        declaration: top.declaration,
+        specificity: top.specificity,
+        important: top.important,
+        from: name,
+      };
+      return out;
+    }
+    notes.push(`No rule on the page sets ${prop} here or on an ancestor; the value is the browser's default.`);
+    return out;
   }
 
   function fontsOf(el) {
@@ -4238,6 +4352,7 @@
     children,
     search,
     css: (h) => cssFor(target(h)),
+    cascadeFor: (h, property) => cascadeFor(target(h), property),
     computedAll,
     edit,
     undo,
@@ -4266,11 +4381,9 @@
     runWorkflow,
     highlight: (h) => {
       const el = byHandle(h);
-      if (el) {
-        drawBox(el, 'highlight');
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
-      return { ok: !!el };
+      const shown = !!el && drawBox(el, 'highlight');
+      if (shown) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return { ok: !!el, shown };
     },
     clearHighlight: () => {
       if (state.hoverBox) state.hoverBox.box.style.display = 'none';

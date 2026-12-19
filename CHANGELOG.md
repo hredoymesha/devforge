@@ -19,6 +19,9 @@ Not released yet.
 - Perf: moving DevForge's highlight box from one element to another counted as a layout shift of the
   page, so hovering DOM tree rows or picking elements raised the page's CLS (0.073 on example.com in
   one hand check). The box now moves with a CSS transform, which Chrome does not count.
+- Inspect: hovering a DOM tree row for an element that is not rendered (`<head>`, `<script>`, anything
+  with `display: none`) put a lone "highlight" label in the top-left corner of the page. There is no
+  box to draw, so the page now shows nothing and the row says "not shown on the page".
 
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer
@@ -29,6 +32,10 @@ Not released yet.
   results. A saved baseline is compared only with runs of the same golden set and the same prompts.
   The answer check accepts a number that is an attribute value in the element's markup
   (`tabindex="3"`), and an accessibility fix must name the element that has the issue.
+- The page agent has `cascadeFor(element, property)`: the declaration that sets one property on the
+  element, the other rules that set it, the style attribute, or the ancestor the value is inherited
+  from, with a note when a stylesheet could not be read, a shorthand sets it, or the value is the
+  browser's default. A browser test checks it against Chrome and the 10 CSS cases of the release set.
 
 ## 5.0.1
 

@@ -2,9 +2,20 @@ let treeSel = null;
 // Sweeping the mouse over the tree would otherwise fire one page call per row it crosses.
 // No handle takes the box away again: the mouse left the tree.
 let hoverT;
-function hoverHighlight(hnd) {
+// One note, moved to the row of a hovered element that has no box on the page (<head>, <script>).
+const noBoxNote = h('span', { class: 't-txt' }, ' · not shown on the page');
+function hoverHighlight(hnd, row) {
   clearTimeout(hoverT);
-  hoverT = setTimeout(() => call(hnd ? 'highlight' : 'unhighlight', hnd).catch(() => {}), 90);
+  noBoxNote.remove();
+  hoverT = setTimeout(
+    () =>
+      call(hnd ? 'highlight' : 'unhighlight', hnd)
+        .then((r) => {
+          if (hnd && row && r && r.shown === false) row.append(noBoxNote);
+        })
+        .catch(() => {}),
+    90
+  );
 }
 
 /*
@@ -363,7 +374,7 @@ function nodeRow(n, depth) {
       status(e.message, 'err');
     }
   });
-  row.addEventListener('mouseenter', () => hoverHighlight(n.h));
+  row.addEventListener('mouseenter', () => hoverHighlight(n.h, row));
   row.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') row.click();
     if (e.key === 'ArrowRight') {
@@ -726,7 +737,10 @@ registerTab('inspect', 'Inspect', async (v) => {
     loading('Loading DOM')
   );
   // A hover still waiting to be drawn must not land after the panel has left the tab.
-  onLeave(() => clearTimeout(hoverT));
+  onLeave(() => {
+    clearTimeout(hoverT);
+    noBoxNote.remove();
+  });
   v.append(
     section('DOM tree', tree),
     section('Selected element', h('div', { id: 'insp-details' }))

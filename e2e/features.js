@@ -3928,6 +3928,112 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- Inspect: an element with no box gets no label on the page ---------- */
+    console.log('\nInspect: hovering an element that is not shown');
+    if (run('NoBox')) {
+      const { panel, target, errors } = await openPanel(env, vuln);
+      await target.bringToFront();
+      // The label is blue on the page's top-left corner, where a box-less element used to get it.
+      const cornerBlue = async () => {
+        const png = await target.screenshot({ clip: { x: 0, y: 0, width: 120, height: 24 } });
+        return panel.evaluate(async (b64) => {
+          const img = new Image();
+          img.src = 'data:image/png;base64,' + b64;
+          await img.decode();
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const g = c.getContext('2d');
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, c.width, c.height).data;
+          let blue = 0;
+          for (let i = 0; i < d.length; i += 4) if (d[i + 2] - d[i] > 60) blue++;
+          return blue / (d.length / 4);
+        }, png.toString('base64'));
+      };
+      await panel.evaluate(() => show('inspect'));
+      const headRow = panel.locator('#insp-tree .n', { hasText: '<head' }).first();
+      await headRow.waitFor({ timeout: 10000 });
+      const base = await cornerBlue();
+      await headRow.hover();
+      await panel.waitForTimeout(400);
+      const onHead = await cornerBlue();
+      const note = await headRow.innerText();
+      check('hovering <head> puts no label in the page corner (it has no box)', onHead < base + 0.02, JSON.stringify({ base, onHead }));
+      check('the <head> row says it is not shown on the page', /not shown on the page/.test(note), note);
+      const bodyRow = panel.locator('#insp-tree .n', { hasText: '<body' }).first();
+      await bodyRow.hover();
+      await panel.waitForTimeout(400);
+      check('the note goes when the mouse moves to an element that is shown', !/not shown on the page/.test(await headRow.innerText()) && !/not shown on the page/.test(await bodyRow.innerText()));
+      check('no panel errors while hovering', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- CSS cascade for the AI card: agrees with Chrome and the release set ---------- */
+    console.log('\nAI evidence: the cascade of the CSS release cases');
+    if (run('Cascade')) {
+      const Tasks = require('../lib/aitasks.js');
+      const golden = require('../tools/ai-eval/golden/cases.json').cases.filter((c) => c.feature === 'css' && c.kind === 'normal');
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/cascade-lab/${golden[0].id}`);
+      const bad = [];
+      for (const c of golden) {
+        await target.goto(`http://127.0.0.1:${fx.demo.port}/cascade-lab/${c.id}`);
+        const r = await panel.evaluate(async () => {
+          const d = await call('selectBySelector', '[data-target]');
+          return call('cascadeFor', d.h, 'color');
+        });
+        // Chrome's own computed colour for the case's colour name.
+        const chrome = await target.evaluate((name) => {
+          const p = document.createElement('i');
+          p.style.color = name;
+          document.body.append(p);
+          const v = getComputedStyle(p).color;
+          p.remove();
+          return v;
+        }, c.truth.color);
+        const task = Tasks.build('css', { property: 'color', ...r });
+        const mine = task.evidence.slice(1).map((e) => e.text);
+        const want = c.evidence.slice(1).map((e) => e.text);
+        if (r.computed !== chrome || JSON.stringify(mine) !== JSON.stringify(want)) bad.push({ id: c.id, computed: r.computed, chrome, mine, want });
+      }
+      check(`cascadeFor agrees with Chrome's colour and gives the release set's evidence for all ${golden.length} cases`, golden.length === 10 && bad.length === 0, JSON.stringify(bad).slice(0, 1500));
+      // The page is only read: no attribute, style or node of the target changes.
+      const before = await target.evaluate(() => document.documentElement.outerHTML);
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '[data-target]');
+        return call('cascadeFor', d.h, 'color');
+      });
+      check('cascadeFor leaves the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
+      const fontSize = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '[data-target]');
+        return call('cascadeFor', d.h, 'font-size');
+      });
+      check('a property no rule sets says so, with the value Chrome computes', fontSize.winner === null && fontSize.computed === (await target.evaluate(() => getComputedStyle(document.querySelector('[data-target]')).fontSize)), JSON.stringify(fontSize));
+      // A link inside .card { color: teal } keeps the browser's link colour: not inherited from .card.
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/cascade-lab/css-inherit`);
+      await target.evaluate(() => {
+        const a = document.createElement('a');
+        a.href = '#x';
+        a.id = 'ua-link';
+        a.textContent = 'link';
+        document.querySelector('.card').append(a);
+      });
+      const link = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#ua-link');
+        return call('cascadeFor', d.h, 'color');
+      });
+      check('a link keeps the browser default colour and is not reported as inheriting the card\'s', link.winner === null && link.notes.some((n) => /browser's default/.test(n)), JSON.stringify(link));
+      const span = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '[data-target]');
+        return call('cascadeFor', d.h, 'color');
+      });
+      check('the span next to it still inherits from .card', span.winner && span.winner.source === 'inherited' && span.winner.from === 'div', JSON.stringify(span.winner));
+      check('no panel errors while reading the cascade', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {
