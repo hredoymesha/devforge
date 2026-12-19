@@ -16,6 +16,9 @@ Not released yet.
 - Inspect: the box a DOM tree row draws on the page stayed there after the mouse left the tree, and
   after the panel moved to another tab. Hovering `<head>` left a "highlight" label in the top-left
   corner of the page. The box now goes in both cases, and a selected element gets its own box back.
+- Perf: moving DevForge's highlight box from one element to another counted as a layout shift of the
+  page, so hovering DOM tree rows or picking elements raised the page's CLS (0.073 on example.com in
+  one hand check). The box now moves with a CSS transform, which Chrome does not count.
 
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer

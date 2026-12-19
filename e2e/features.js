@@ -3895,6 +3895,39 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- DevForge's own box is not a layout shift of the page ---------- */
+    console.log('\nPerf: the highlight box does not add to CLS');
+    if (run('BoxShift')) {
+      const { panel, target, errors } = await openPanel(env, vuln);
+      await target.bringToFront();
+      // Counted the way Chrome counts CLS: every shift without recent input.
+      await target.evaluate(() => {
+        window.__shift = 0;
+        new PerformanceObserver((l) => {
+          for (const e of l.getEntries()) if (!e.hadRecentInput) window.__shift += e.value;
+        }).observe({ type: 'layout-shift' });
+      });
+      await panel.evaluate(() => show('inspect'));
+      const rows = panel.locator('#insp-tree .n');
+      await rows.first().waitFor({ timeout: 10000 });
+      const before = await target.evaluate(() => window.__shift);
+      for (const name of ['<head', '<body', '<head', '<body', '<head']) {
+        await rows.filter({ hasText: name }).first().hover();
+        await panel.waitForTimeout(300);
+      }
+      for (const sel of ['form[action="/login"]', 'a[href^="/go"]', 'body', 'form[action="/login"]']) {
+        await panel.evaluate((s) => call('selectBySelector', s), sel);
+        await panel.waitForTimeout(300);
+      }
+      await panel.mouse.move(2, 2);
+      await panel.waitForTimeout(500);
+      const after = await target.evaluate(() => window.__shift);
+      check('moving the highlight box between elements adds nothing to the page\'s layout shift score', after - before < 0.0001, JSON.stringify({ before, after }));
+      check('no panel errors while the box moves', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

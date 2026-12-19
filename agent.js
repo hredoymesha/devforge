@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 41; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 42; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -305,7 +305,7 @@
     const sh = host.attachShadow({ mode: 'closed' });
     const box = document.createElement('div');
     box.style.cssText =
-      'position:fixed;border:2px solid #4f8cff;background:rgba(79,140,255,.18);display:none;pointer-events:none;box-sizing:border-box;font:11px monospace';
+      'position:fixed;left:0;top:0;border:2px solid #4f8cff;background:rgba(79,140,255,.18);display:none;pointer-events:none;box-sizing:border-box;font:11px monospace';
     const label = document.createElement('div');
     label.style.cssText =
       'position:absolute;top:-20px;left:-2px;background:#4f8cff;color:#fff;padding:1px 5px;border-radius:2px;white-space:nowrap';
@@ -327,8 +327,9 @@
     state.boxed = { el, label: fixedLabel };
     const r = dom.getBoundingClientRect(el);
     box.style.display = 'block';
-    box.style.left = r.left + 'px';
-    box.style.top = r.top + 'px';
+    // Moved with transform, not left/top: Chrome counts a moved box as a layout shift of the page, and
+    // the Perf tab would then report DevForge's own box in the page's CLS.
+    box.style.transform = `translate(${r.left}px, ${r.top}px)`;
     box.style.width = r.width + 'px';
     box.style.height = r.height + 'px';
     label.textContent =
@@ -340,7 +341,7 @@
         '×' +
         Math.round(r.height);
     // Keep the label on screen when the element touches the top edge.
-    label.style.top = r.top < 22 ? '0' : '-20px';
+    label.style.transform = r.top < 22 ? 'translateY(20px)' : '';
   }
   let reflowQueued = false;
   const onViewportChange = () => {
