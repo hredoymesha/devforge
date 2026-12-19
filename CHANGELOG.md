@@ -23,6 +23,12 @@ Not released yet.
   with `display: none`) put a lone "highlight" label in the top-left corner of the page. There is no
   box to draw, so the page now shows nothing and the row says "not shown on the page".
 
+### Changed
+- Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now
+  names the element and its size the way pick mode does (`p 330×48`, `div#menu 240×600`). The boxes
+  from Audit's "Show" and the Perf LCP element get the same label. A selected element is still
+  labelled "selected".
+
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer
   check that blocks wrong or page-steered answers, and ten stages a release must pass. CI runs it with

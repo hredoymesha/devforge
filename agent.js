@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 44; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 45; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -14,7 +14,7 @@
     pickPort: null, // open while picking; the panel closing drops it
     overlay: null,
     hoverBox: null,
-    boxed: null, // {el, label} currently outlined by the overlay box
+    boxed: null, // {el, label, kind} currently outlined by the overlay box
     lastContext: null, // last right-clicked element, for the context menu entry
     undo: [],
     redo: [],
@@ -315,7 +315,8 @@
     state.overlay = host;
     state.hoverBox = { box, label };
   }
-  function drawBox(el, fixedLabel) {
+  // kind marks a box drawn for a hovered tree row, so unhighlight() takes back only that one.
+  function drawBox(el, fixedLabel, kind) {
     ensureOverlay();
     const { box, label } = state.hoverBox;
     if (!el || !el.getBoundingClientRect || !el.isConnected) {
@@ -324,7 +325,7 @@
       return;
     }
     // Remember what the box is attached to so scrolling/resizing can keep it glued to the element.
-    state.boxed = { el, label: fixedLabel };
+    state.boxed = { el, label: fixedLabel, kind };
     const r = dom.getBoundingClientRect(el);
     // An element that is not rendered (<head>, <script>, display: none) has no box to draw, and a
     // label alone in the page corner points at nothing.
@@ -356,7 +357,7 @@
     reflowQueued = true;
     requestAnimationFrame(() => {
       reflowQueued = false;
-      if (state.boxed) drawBox(state.boxed.el, state.boxed.label);
+      if (state.boxed) drawBox(state.boxed.el, state.boxed.label, state.boxed.kind);
     });
   };
   window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
@@ -4384,7 +4385,8 @@
     runWorkflow,
     highlight: (h) => {
       const el = byHandle(h);
-      const shown = !!el && drawBox(el, 'highlight');
+      // Labelled like pick mode (tag, #id, size), so the box says which element the row is.
+      const shown = !!el && drawBox(el, null, 'highlight');
       if (shown) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       return { ok: !!el, shown };
     },
@@ -4396,7 +4398,7 @@
     },
     // Takes back only a box that highlight() drew: the selected element gets its box again, or there is none.
     unhighlight: () => {
-      if (!state.boxed || state.boxed.label !== 'highlight') return { ok: true };
+      if (!state.boxed || state.boxed.kind !== 'highlight') return { ok: true };
       if (state.selected && state.selected.isConnected) drawBox(state.selected, 'selected');
       else {
         state.hoverBox.box.style.display = 'none';

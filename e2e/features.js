@@ -3970,6 +3970,61 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- Inspect: the box of a hovered tree row names the element and its size ---------- */
+    console.log('\nInspect: the label of a hovered tree row');
+    if (run('HoverLabel')) {
+      const { panel, target, tabId, errors } = await openPanel(env, vuln);
+      await target.bringToFront();
+      const overlay = () =>
+        env.sw.evaluate(async (id) => {
+          const r = await chrome.scripting.executeScript({
+            target: { tabId: id },
+            world: 'ISOLATED',
+            func: () => {
+              const { box, label } = window.__DF.kit.state.hoverBox;
+              return { text: label.textContent, shown: box.style.display === 'block' };
+            },
+          });
+          return r[0].result;
+        }, tabId);
+      // What pick mode writes for the same element: tag, #id when it has one, width × height.
+      const pickLabel = (sel) =>
+        target.evaluate((s) => {
+          const el = document.querySelector(s);
+          const r = el.getBoundingClientRect();
+          return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + ' ' + Math.round(r.width) + '×' + Math.round(r.height);
+        }, sel);
+      await panel.evaluate(() => show('inspect'));
+      const bodyRow = panel.locator('#insp-tree .n', { hasText: '<body' }).first();
+      await bodyRow.waitFor({ timeout: 10000 });
+      await bodyRow.hover();
+      await panel.waitForTimeout(400);
+      const onBody = await overlay();
+      const wantBody = await pickLabel('body');
+      check('a hovered tree row labels its box like pick mode does (tag and size)', onBody.shown && onBody.text === wantBody, JSON.stringify({ onBody, wantBody }));
+
+      // A selected element keeps its "selected" label, and gets it back when the mouse leaves the tree,
+      // also after the page scrolled while the row was hovered.
+      await panel.evaluate(() => call('selectBySelector', 'form[action="/login"]'));
+      await panel.evaluate(() => show('inspect'));
+      await bodyRow.waitFor({ timeout: 10000 });
+      check('the selected element is still labelled "selected"', (await overlay()).text === 'selected', JSON.stringify(await overlay()));
+      await bodyRow.hover();
+      await panel.waitForTimeout(400);
+      const hovered = await overlay();
+      await target.evaluate(() => window.dispatchEvent(new Event('scroll')));
+      await panel.waitForTimeout(300);
+      const scrolled = await overlay();
+      await panel.mouse.move(2, 2);
+      await panel.waitForTimeout(400);
+      const back = await overlay();
+      check('hovering a row over a selection shows the row element, and a scroll keeps that label', hovered.text === wantBody && scrolled.text === wantBody, JSON.stringify({ hovered, scrolled }));
+      check('leaving the tree gives the box back to the selected element', back.shown && back.text === 'selected', JSON.stringify(back));
+      check('no panel errors while hovering', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- CSS cascade for the AI card: agrees with Chrome and the release set ---------- */
     console.log('\nAI evidence: the cascade of the CSS release cases');
     if (run('Cascade')) {
