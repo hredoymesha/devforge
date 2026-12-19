@@ -81,7 +81,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   const started = new Date();
   const labDir = path.join(__dirname, 'lab-ext');
   fs.mkdirSync(path.join(labDir, '_data'), { recursive: true });
-  for (const f of ['aigate.js', 'aisnippets.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
+  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
 
   // ---------- Stage 1: package integrity ----------
   {

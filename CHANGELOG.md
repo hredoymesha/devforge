@@ -36,6 +36,9 @@ Not released yet.
   element, the other rules that set it, the style attribute, or the ancestor the value is inherited
   from, with a note when a stylesheet could not be read, a shorthand sets it, or the value is the
   browser's default. A browser test checks it against Chrome and the 10 CSS cases of the release set.
+- `lib/aipreview.js` tries a suggested CSS fix on a copy of the snippet in a hidden box inside the
+  side panel (never on the page) and measures whether it works. It refuses `url()`, `@import` and
+  similar values before anything renders. The release gate's lab page uses the same file.
 
 ## 5.0.1
 

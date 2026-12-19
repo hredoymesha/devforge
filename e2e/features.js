@@ -4034,6 +4034,31 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- AI preview checks run in the panel, not in the page ---------- */
+    console.log('\nAI evidence: preview checks for CSS snippets');
+    if (run('Preview')) {
+      const { panel, target, errors } = await openPanel(env, vuln);
+      const pageBefore = await target.evaluate(() => document.documentElement.outerHTML);
+      const requests = [];
+      panel.on('request', (r) => requests.push(r.url()));
+      const r = await panel.evaluate(() => {
+        const out = { vetted: [], broken: [] };
+        for (const [kind, decls] of Object.entries(DFAISnippets.VETTED)) out.vetted.push(DFAIPreview.check(kind, decls));
+        for (const [kind, list] of Object.entries(DFAISnippets.BROKEN)) for (const decls of list) out.broken.push({ ...DFAIPreview.check(kind, decls), decls });
+        out.url = DFAIPreview.check('center', [['display', 'flex'], ['justify-content', 'center'], ['align-items', 'center'], ['background', 'url(http://127.0.0.1:9/beacon.png)']]);
+        out.leftover = document.querySelectorAll('[aria-hidden="true"][style*="-10000px"]').length;
+        return out;
+      });
+      check(`every vetted snippet passes its preview (${r.vetted.length})`, r.vetted.length === 5 && r.vetted.every((x) => x.pass === true && x.measured), JSON.stringify(r.vetted));
+      check(`every broken variant fails its preview (${r.broken.length})`, r.broken.length >= 10 && r.broken.every((x) => x.pass === false), JSON.stringify(r.broken.filter((x) => x.pass !== false)));
+      check('CSS that would load an address is refused, and nothing is requested', r.url.pass === false && /not allowed/.test(r.url.reason) && !requests.some((u) => u.includes('beacon')), JSON.stringify({ url: r.url, requests }));
+      check('the test elements are gone from the panel afterwards', r.leftover === 0);
+      check('the page is not touched by a preview', (await target.evaluate(() => document.documentElement.outerHTML)) === pageBefore);
+      check('no panel errors during the previews', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

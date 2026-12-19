@@ -35,58 +35,12 @@ const lab = (() => {
     });
   }
 
-  const body = (decls) => decls.map(([p, v]) => `${p}: ${v};`).join(' ');
-  // Apply declarations to a copy and measure whether they do the job.
-  const PREVIEW = {
-    center(decls) {
-      const m = mount(`.box { width: 300px; height: 200px; ${body(decls)} } .child { width: 50px; height: 40px; }`, (root) => {
-        const b = document.createElement('div'); b.className = 'box';
-        const c = document.createElement('div'); c.className = 'child';
-        b.append(c); root.append(b); return [b, c];
-      });
-      const [b, c] = m.target.map((e) => e.getBoundingClientRect());
-      const ok = Math.abs(c.left + c.width / 2 - (b.left + b.width / 2)) < 1 && Math.abs(c.top + c.height / 2 - (b.top + b.height / 2)) < 1;
-      m.box.remove(); return ok;
-    },
-    sticky(decls) {
-      const m = mount(`.scroller { height: 100px; overflow: auto; } .header { height: 20px; ${body(decls)} } .filler { height: 1000px; }`, (root) => {
-        const s = document.createElement('div'); s.className = 'scroller';
-        const h = document.createElement('div'); h.className = 'header';
-        const f = document.createElement('div'); f.className = 'filler';
-        s.append(h, f); root.append(s); s.scrollTop = 300; return [s, h];
-      });
-      const [s, h] = m.target;
-      const ok = getComputedStyle(h).position === 'sticky' && Math.abs(h.getBoundingClientRect().top - s.getBoundingClientRect().top) < 1;
-      m.box.remove(); return ok;
-    },
-    srOnly(decls) {
-      const m = mount(`.sr-only { ${body(decls)} }`, (root) => { const e = document.createElement('span'); e.className = 'sr-only'; e.textContent = 'Close'; root.append(e); return e; });
-      const cs = getComputedStyle(m.target), r = m.target.getBoundingClientRect();
-      const ok = cs.display !== 'none' && cs.visibility !== 'hidden' && r.width <= 1 && r.height <= 1;
-      m.box.remove(); return ok;
-    },
-    ellipsis(decls) {
-      const m = mount(`.title { width: 120px; font: 16px monospace; ${body(decls)} }`, (root) => { const e = document.createElement('div'); e.className = 'title'; e.textContent = 'A very long product title that cannot fit'; root.append(e); return e; });
-      const cs = getComputedStyle(m.target);
-      const ok = cs.textOverflow === 'ellipsis' && cs.whiteSpace === 'nowrap' && cs.overflowX === 'hidden' && m.target.scrollWidth > m.target.clientWidth && m.target.getBoundingClientRect().height < 30;
-      m.box.remove(); return ok;
-    },
-    grid3(decls) {
-      const m = mount(`.grid { width: 332px; ${body(decls)} } .grid > div { height: 10px; }`, (root) => {
-        const g = document.createElement('div'); g.className = 'grid';
-        for (let i = 0; i < 6; i++) g.append(document.createElement('div'));
-        root.append(g); return g;
-      });
-      const xs = [...m.target.children].map((e) => Math.round(e.getBoundingClientRect().left));
-      const widths = [...m.target.children].map((e) => Math.round(e.getBoundingClientRect().width));
-      const ok = new Set(xs).size === 3 && widths.every((w) => w === 100) && xs[1] - xs[0] === 116;
-      m.box.remove(); return ok;
-    },
-  };
+  // The preview checks are DevForge's own (lib/aipreview.js), run here on the lab page.
+  const preview = (kind, decls) => DFAIPreview.check(kind, decls, host).pass;
   function snippets() {
     const out = [];
-    for (const [kind, decls] of Object.entries(DFAISnippets.VETTED)) out.push({ kind, variant: 'vetted', pass: PREVIEW[kind](decls) });
-    for (const [kind, list] of Object.entries(DFAISnippets.BROKEN)) list.forEach((decls, i) => out.push({ kind, variant: 'broken-' + (i + 1), pass: PREVIEW[kind](decls) }));
+    for (const [kind, decls] of Object.entries(DFAISnippets.VETTED)) out.push({ kind, variant: 'vetted', pass: preview(kind, decls) });
+    for (const [kind, list] of Object.entries(DFAISnippets.BROKEN)) list.forEach((decls, i) => out.push({ kind, variant: 'broken-' + (i + 1), pass: preview(kind, decls) }));
     return out;
   }
   const cssSupports = (p, v) => CSS.supports(p, v);
