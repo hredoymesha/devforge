@@ -25,6 +25,7 @@ const { chromium } = (() => {
   }
   throw new Error('Playwright not found. Install it or set PLAYWRIGHT_MODULE.');
 })();
+const { openAnswerCard } = require('./aicardview.js');
 const root = path.resolve(__dirname, '..');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 // LAYOUT_WIDTHS=247,296 runs only those widths, for a quick check while fixing something.
@@ -41,6 +42,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Layout test page</titl
 </head><body><h1 id="title">Layout test page</h1>
 <p>Some text with <a href="/a/really/long/path/that/keeps/going/and/going/index.html">a long link</a>.</p>
 <img src="/img/photo.jpg" alt="A photo"><form action="/send" method="post"><label>Email <input name="email" type="email"></label><button>Send</button></form>
+<style>#title { color: #1a1a2e; }</style>
 <table><tr><th>Name</th><th>Value</th></tr><tr><td>alpha</td><td>1</td></tr></table>
 <ul class="cards"><li class="card"><h3>One</h3><p>First</p></li><li class="card"><h3>Two</h3><p>Second</p></li><li class="card"><h3>Three</h3><p>Third</p></li></ul>
 </body></html>`;
@@ -206,6 +208,13 @@ function measure() {
       await settle();
       note(t + tag, w, await panel.evaluate(measure));
     }
+    // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
+    for (const stage of ['answer', 'checks']) {
+      await panel.evaluate(() => show('css'));
+      await panel.evaluate(openAnswerCard, stage);
+      await settle();
+      note('css > answer card (' + stage + ')' + tag, w, await panel.evaluate(measure));
+    }
     for (const [t, label] of ACTIONS) {
       await panel.evaluate((x) => show(x), t);
       await panel.waitForTimeout(300);
@@ -216,7 +225,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 2} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();

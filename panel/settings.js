@@ -155,6 +155,7 @@ function housekeepingSection(s) {
           'Automatically saved scans': String(u.autoSavedScans),
           'Performance history': plural(u.perfPoints, 'measurement') + ' on ' + plural(u.perfPages, 'page'),
           'Acknowledged findings': String(u.acknowledgements),
+          'AI answer votes (👍/👎)': String(u.aiVotes),
         })
       );
     } catch (e) {
@@ -180,7 +181,8 @@ function housekeepingSection(s) {
       act('Clear temporary data now', async () => { const r = await DFKeep.cleanTemporary(); return 'Cleared ' + plural(r.sessionKeys, 'session item') + (r.captureCleared ? ' and the capture log' : ''); }),
       act('Clear performance history', async () => 'Removed ' + plural(await DFKeep.clearPerfHistory(), 'measurement')),
       act('Delete automatically saved scans', async () => { if (!confirm('Delete every automatically saved scan report? Reports you saved yourself stay.')) return 'Cancelled'; return 'Deleted ' + plural(await DFKeep.deleteAutoSaved(), 'report'); }, true),
-      act('Forget acknowledged findings', async () => { if (!confirm('Forget every acknowledgement you recorded in the Security tab?')) return 'Cancelled'; await DFKeep.clearAcknowledgements(); return 'Acknowledgements cleared'; }, true)
+      act('Forget acknowledged findings', async () => { if (!confirm('Forget every acknowledgement you recorded in the Security tab?')) return 'Cancelled'; await DFKeep.clearAcknowledgements(); return 'Acknowledgements cleared'; }, true),
+      act('Forget answer votes', async () => { await DFKeep.clearAiFeedback(); return 'Answer votes cleared'; })
     ),
     h('div', { class: 'sev-info' }, 'Temporary data means the session state, the in-page capture log and old automatic history. Your Workspace items, Owner vault and settings are never touched by the automatic clean-up.')
   );

@@ -16,11 +16,12 @@ const { chromium } = (() => {
   }
   throw new Error('Playwright not found. Install it or set PLAYWRIGHT_MODULE.');
 })();
+const { openAnswerCard } = require('./aicardview.js');
 const root = path.resolve(__dirname, '..');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 (async () => {
-  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><h1>Test page</h1><p id=p>hello</p><a href="/x">link</a><button>b</button>'); });
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><h1>Test page</h1><style>#p{color:#333}</style><p id=p>hello</p><a href="/x">link</a><button>b</button>'); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port + '/';
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'axe-'));
@@ -49,9 +50,23 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
       }
     }
   }
+  // The AI answer card on the CSS tab, with a checked answer, then with its Checks list open. It needs a
+  // selected element, so it runs after the panels above, which are checked without one.
+  for (const theme of ['dark', 'light']) {
+    await panel.evaluate((t) => { document.documentElement.setAttribute('data-theme', t); }, theme);
+    for (const w of [1280, 360]) {
+      await panel.setViewportSize({ width: w, height: 800 });
+      for (const stage of ['answer', 'checks']) {
+        await panel.evaluate(async () => { const d = await call('selectBySelector', '#p'); DF.state.h = d.h; DF.state.info = d; show('css'); });
+        await panel.evaluate(openAnswerCard, stage);
+        const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.target.join(' ') + ' :: ' + (n.any[0] || n.all[0] || n.none[0] || {}).message) })); });
+        for (const v of res) rows.push({ theme, w, tab: 'css > answer card (' + stage + ')', ...v });
+      }
+    }
+  }
   const bad = rows.filter((r) => r.impact === 'serious' || r.impact === 'critical' || process.argv.includes('--strict'));
   for (const r of rows) console.log(`${r.impact || '?'}\t${r.id}\t${r.tab}/${r.theme}/${r.w}px\t${plural(r.n, 'node')}\t${r.sample[0] || ''}`);
-  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels x 2 themes x 2 widths`);
+  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels and the answer card x 2 themes x 2 widths`);
   process.exitCode = bad.length ? 1 : 0;
   await ctx.close(); srv.close(); fs.rmSync(dest, { recursive: true, force: true });
 })().catch((e) => { console.error('ERR', e); process.exit(1); });

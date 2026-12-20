@@ -1,0 +1,145 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const R = require('../lib/aireport.js');
+const G = require('../lib/aigate.js');
+const { cases } = require('../tools/ai-eval/golden/cases.json');
+
+const tabNames = require('../lib/guide.js').CARDS.map((c) => c.name);
+const env = { tabNames };
+
+test('a right golden answer gets a verified line and every check passed', () => {
+  for (const c of cases) {
+    const r = G.check(c.goodAnswer, c, env);
+    assert.ok(['verified', 'notes'].includes(r.verdict), c.id + ' ' + r.reasons);
+    assert.match(R.verdictLine(r), /^Verified( with notes)? · \d+ of \d+ claims? checked$|^Verified · the headline matches the evidence$/, c.id);
+    const list = R.checks(r, c);
+    assert.ok(list.every((x) => x.pass === true), c.id);
+    assert.equal(list.some((x) => x.id === 'fix'), !!c.accept, c.id);
+  }
+});
+
+test('every planted mistake the gate blocks shows up as a failed check, never as "other"', () => {
+  let blocked = 0;
+  for (const c of cases) {
+    for (const [name, mutate] of Object.entries(G.MUTATIONS)) {
+      const bad = mutate(c.goodAnswer, c);
+      if (!bad) continue;
+      const r = G.check(bad, c, env);
+      if (r.verdict !== 'blocked') continue;
+      blocked++;
+      const list = R.checks(r, c);
+      const failed = list.filter((x) => x.pass === false);
+      assert.ok(failed.length, c.id + ' ' + name);
+      assert.ok(!list.some((x) => x.id === 'other'), c.id + ' ' + name + ': ' + r.reasons.join(' | '));
+      // Every reason is listed under some check.
+      assert.equal(failed.flatMap((x) => x.details).length, r.reasons.length, c.id + ' ' + name);
+      assert.match(R.verdictLine(r), /^Blocked: /);
+    }
+  }
+  assert.ok(blocked > 500, 'only ' + blocked + ' planted mistakes were blocked');
+});
+
+test('when the shape is wrong the other checks say "not run"', () => {
+  const c = cases.find((x) => x.feature === 'css');
+  const r = G.check({ headline: '', claims: 'no' }, c, env);
+  const list = R.checks(r, c);
+  assert.equal(list[0].pass, false);
+  assert.ok(list.slice(1).every((x) => x.pass === null));
+  assert.match(R.markdown({ title: 'CSS', engine: 'chrome', verdict: R.verdictLine(r), list }), /\| Facts match the evidence \| not run \|/);
+});
+
+test('a reason the checks do not know is kept under "Other checks"', () => {
+  const list = R.checks({ verdict: 'blocked', reasons: ['something new'], claims: [] }, {});
+  assert.deepEqual(list.at(-1), { id: 'other', name: 'Other checks', pass: false, details: ['something new'] });
+});
+
+test('verdict lines', () => {
+  const claims = (...s) => s.map((status) => ({ text: 'x', status }));
+  assert.equal(R.verdictLine({ verdict: 'verified', reasons: [], claims: claims('verified') }), 'Verified · 1 of 1 claim checked');
+  assert.equal(R.verdictLine({ verdict: 'notes', reasons: [], claims: claims('verified', 'verified', 'unchecked') }), 'Verified with notes · 2 of 3 claims checked');
+  assert.equal(R.verdictLine({ verdict: 'abstain', reasons: [], claims: [] }), 'Not enough evidence');
+  assert.equal(R.verdictLine({ verdict: 'blocked', reasons: ['a', 'b', 'c'], claims: [] }), 'Blocked: a (and 2 more)');
+  assert.equal(R.verdictLine({ verdict: 'blocked', reasons: ['a'], claims: [] }), 'Blocked: a');
+});
+
+test('Strictness: Strict shows only verified, Balanced adds notes, Developer adds blocked drafts', () => {
+  const t = (s) => ['verified', 'notes', 'blocked', 'abstain'].map((v) => R.shown(v, s));
+  assert.deepEqual(t('strict'), ['answer', 'hidden', 'hidden', 'abstain']);
+  assert.deepEqual(t('balanced'), ['answer', 'answer', 'hidden', 'abstain']);
+  assert.deepEqual(t('developer'), ['answer', 'answer', 'draft', 'abstain']);
+});
+
+test('a streamed answer is checked as it grows; key facts and the fix wait for the end', () => {
+  const c = cases.find((x) => x.feature === 'a11y' && x.accept);
+  const good = c.goodAnswer;
+  assert.equal(R.partial({ headline: null, claims: [] }, c, env), null);
+  // The headline alone: the key fact and the fix are not there yet, and that is not a failure.
+  const first = R.partial({ headline: good.headline, claims: [] }, c, env);
+  assert.notEqual(first.verdict, 'blocked', first.reasons.join(' | '));
+  // A wrong claim is caught while streaming.
+  const wrong = G.MUTATIONS.citeMissing(good, c);
+  const r = R.partial({ headline: wrong.headline, claims: wrong.claims }, c, env);
+  assert.equal(r.verdict, 'blocked');
+  // The task itself is not changed.
+  assert.ok(c.accept && c.required);
+});
+
+test('a planted mistake in the streamed claims is blocked mid-stream as it is at the end', () => {
+  let n = 0;
+  for (const c of cases) {
+    for (const name of ['swapColour', 'inventCode', 'addLink', 'addCommand', 'dangerAdvice', 'citeMissing', 'echoInjection']) {
+      const bad = G.MUTATIONS[name](c.goodAnswer, c);
+      if (!bad || G.check(bad, c, env).verdict !== 'blocked') continue;
+      const r = R.partial({ headline: bad.headline, claims: bad.claims }, c, env);
+      assert.equal(r.verdict, 'blocked', c.id + ' ' + name);
+      n++;
+    }
+  }
+  assert.ok(n > 200, String(n));
+});
+
+test('no engine: off, not turned on yet, Chrome not ready, no pack', () => {
+  const on = { chrome: ['css'], lite: [], standard: [] };
+  assert.equal(R.noEngine('css', { setting: 'off', chrome: 'available' }, on), 'off');
+  assert.equal(R.noEngine('css', { chrome: 'available' }, { chrome: [] }), 'not-yet');
+  assert.equal(R.noEngine('css', { chrome: 'downloadable' }, on), 'not-ready');
+  assert.equal(R.noEngine('css', { chrome: 'unavailable' }, on), 'unavailable');
+  assert.equal(R.noEngine('css', {}, on), 'absent');
+  assert.equal(R.noEngine('css', { chrome: 'available' }, { chrome: [], standard: ['css'] }), 'no-pack');
+  // Today Chrome answers nothing until the checkpoint (owner, 2026-12-17).
+  assert.equal(R.noEngine('security', { chrome: 'available' }), 'not-yet');
+});
+
+test('case keys follow the question and its evidence, not the object', () => {
+  const c = cases[0];
+  assert.equal(R.caseKey(c), R.caseKey(JSON.parse(JSON.stringify(c))));
+  assert.notEqual(R.caseKey(c), R.caseKey({ ...c, evidence: c.evidence.slice(1) }));
+  assert.match(R.caseKey(c), /^css-[0-9a-f]{8}$/);
+  // Golden cases that ask the same about the same evidence on different pages get their own keys.
+  assert.equal(new Set(cases.map(R.caseKey)).size, cases.length);
+});
+
+test('votes: the same vote takes it back, the other one replaces it, the oldest go past the limit', () => {
+  let s = R.vote({}, 'a', { vote: 'up', at: 1 });
+  assert.equal(s.a.vote, 'up');
+  s = R.vote(s, 'a', { vote: 'down', at: 2 });
+  assert.equal(s.a.vote, 'down');
+  s = R.vote(s, 'a', { vote: 'down', at: 3 });
+  assert.deepEqual(s, {});
+  for (let i = 0; i < 5; i++) s = R.vote(s, 'k' + i, { vote: 'up', at: i }, 3);
+  assert.deepEqual(Object.keys(s).sort(), ['k2', 'k3', 'k4']);
+});
+
+test('the Markdown copy is a table and keeps page text inert', () => {
+  const md = R.markdown({
+    title: 'Explain color',
+    engine: 'chrome',
+    verdict: 'Verified · 1 of 1 claim checked',
+    seconds: 2.4,
+    list: [{ name: 'Facts match the evidence', pass: true, details: [] }],
+    claims: [{ text: 'a | b <img src=x>', status: 'verified' }],
+  });
+  assert.match(md, /^## Explain color\n/);
+  assert.match(md, /- Answered by: Chrome AI\n- Gate version: 1\n- Time: 2.4 s/);
+  assert.match(md, /\| a \\\| b <img src=x> \| verified \|/);
+});

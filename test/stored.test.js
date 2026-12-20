@@ -446,3 +446,31 @@ test('settings file: random input never throws', () => {
     assert.ok(r.error || (r.value && typeof r.value.settings === 'object' && Array.isArray(r.ignored)));
   }
 });
+
+test('answer feedback: valid votes are kept, anything else is left out with a note', () => {
+  const at = 1766200000000;
+  const good = { vote: 'up', feature: 'css', engine: 'chrome', verdict: 'verified', at };
+  const r = S.aiFeedback({
+    'css-0a1b2c3d': good,
+    'css-0a1b2c3e': { ...good, vote: 'maybe' },
+    'css-0a1b2c3f': { ...good, engine: 'gpt' },
+    'css-0a1b2c40': { ...good, at: -1 },
+    '__proto__': good,
+    'css-0a1b2c41': { ...good, extra: '<img src=x>' },
+  });
+  assert.deepEqual(Object.keys(r.value).sort(), ['css-0a1b2c3d', 'css-0a1b2c41']);
+  assert.deepEqual(r.value['css-0a1b2c41'], good);
+  assert.match(r.ignored[0], /3 saved votes were not valid/);
+  assert.deepEqual(S.aiFeedback(null), { value: {}, ignored: [] });
+  assert.deepEqual(S.aiFeedback([good]).value, {});
+  assert.match(S.aiFeedback('x').ignored[0], /not readable/);
+});
+
+test('a vote the card writes is one the rule keeps', () => {
+  const R = require('../lib/aireport.js');
+  const { cases } = require('../tools/ai-eval/golden/cases.json');
+  let store = {};
+  for (const c of cases) store = R.vote(store, R.caseKey(c), { vote: 'down', feature: c.feature, engine: 'chrome', verdict: 'blocked', at: 1 + cases.indexOf(c) });
+  assert.equal(Object.keys(S.aiFeedback(store).value).length, cases.length);
+  assert.deepEqual(S.aiFeedback(store).ignored, []);
+});

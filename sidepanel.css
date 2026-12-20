@@ -2281,3 +2281,88 @@ table.pc-cols th:first-child {
   margin-top: 6px;
   border: 1px solid var(--bd);
 }
+
+/* AI answer card */
+.ai-card {
+  margin: 6px 0;
+}
+.ai-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.ai-sub {
+  color: var(--mut);
+  font-size: 0.9em;
+}
+.ai-headline {
+  margin: 4px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ai-list {
+  margin: 4px 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.ai-answer,
+.ai-draft {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bd);
+}
+.ai-mark {
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+.ai-verified {
+  color: var(--ok);
+}
+.ai-contradicted {
+  color: var(--err);
+}
+.ai-unchecked {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.ai-struck .ai-text,
+.ai-headline.ai-struck {
+  text-decoration: line-through;
+}
+.ai-cite {
+  margin-left: 4px;
+  padding: 0 5px;
+  font-size: 0.8em;
+}
+.ai-ev,
+.ai-evlist {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.ai-verdict {
+  margin-top: 6px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ai-prov {
+  font-size: 0.85em;
+}
+.ai-buttons {
+  margin-top: 6px;
+}
+.ai-chat textarea {
+  width: 100%;
+}
+.css-decl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.css-decl > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.css-explain {
+  padding: 0 6px;
+  font-size: 0.8em;
+}

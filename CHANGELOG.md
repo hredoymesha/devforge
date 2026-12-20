@@ -23,6 +23,18 @@ Not released yet.
   with `display: none`) put a lone "highlight" label in the top-left corner of the page. There is no
   box to draw, so the page now shows nothing and the row says "not shown on the page".
 
+### Added
+- CSS: each declaration in Matched rules has an Explain button. It opens a card with what DevForge
+  measured for that property (the computed value, the winning rule and the rules it beat) at once.
+  No on-device AI answers it yet: Chrome's built-in AI is turned on per feature only after it has been
+  measured against the release set. Until then "Send to chat" copies a prompt built from the same
+  evidence, and a reply pasted back is checked claim by claim before any of it is shown. The card says
+  "Verified", "Verified with notes", "Blocked" with the reason, or "Not enough evidence"; each claim is
+  marked "verified", "not machine-checked" or "removed" in words, not colour alone. Checks lists every
+  check with a Markdown copy, and Save this case keeps the question and answer in the Workspace.
+- 👍/👎 on an answer are kept in this browser only (Settings → Temporary data shows them and "Forget
+  answer votes" removes them).
+
 ### Changed
 - Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now
   names the element and its size the way pick mode does (`p 330×48`, `div#menu 240×600`). The boxes

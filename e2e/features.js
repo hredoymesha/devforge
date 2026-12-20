@@ -4452,6 +4452,211 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- AI answer card: facts first, gated answers, Strictness, feedback ---------- */
+    console.log('\nAI answer card');
+    if (run('AICard')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const golden = require('../tools/ai-eval/golden/cases.json').cases.find((c) => c.id === 'css-specificity');
+      const url = `http://127.0.0.1:${fx.demo.port}/cascade-lab/${golden.id}`;
+      const chunks = (a, n) => {
+        const t = JSON.stringify(a);
+        const out = [];
+        for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n));
+        return out;
+      };
+      // On a live page the computed colour is rgb(), so the answers state it that way.
+      const good = { headline: 'The text colour is rgb(0, 0, 255).', claims: golden.goodAnswer.claims };
+      const factOnly = { headline: good.headline, claims: good.claims.filter((c) => c.kind === 'fact') };
+      const wrong = { headline: 'The text colour is rgb(255, 0, 0).', claims: [{ text: 'The computed colour is rgb(255, 0, 0).', kind: 'fact', evidence: ['E1'] }] };
+      const { panel, target, errors } = await openPanel(env, url, { initScript: installFakeLM });
+      let before;
+      // Opens the CSS tab on the case's element and clicks Explain on its color row; returns the card.
+      // opts.chrome turns Chrome AI on for CSS (it is off until the Chrome checkpoint); opts.chunkMs paces the fake model.
+      const openCard = async (opts = {}) => {
+        await panel.evaluate(async (opts) => {
+          if (opts.chrome && !DFAIRouter.ENABLED.chrome.includes('css')) DFAIRouter.ENABLED.chrome.push('css');
+          if (opts.chunkMs) window.__lm.chunkMs = opts.chunkMs;
+          const d = await call('selectBySelector', '[data-target]');
+          DF.state.h = d.h;
+          DF.state.info = d;
+          show('css');
+        }, opts);
+        await panel.waitForFunction(() => document.querySelector('#view .css-explain[aria-label="Explain color"]'), null, { timeout: 10000 });
+        await panel.evaluate(() => document.querySelector('#view .css-explain[aria-label="Explain color"]').click());
+        await panel.waitForFunction(() => document.querySelector('.ai-card .ai-facts'), null, { timeout: 10000 });
+      };
+      const card = () =>
+        panel.evaluate(() => {
+          const c = document.querySelector('.ai-card');
+          const t = (s) => (c.querySelector(s) || {}).textContent || '';
+          return {
+            facts: t('.ai-facts'),
+            live: t('.ai-status'),
+            answer: t('.ai-answer'),
+            verdict: t('.ai-verdict'),
+            prov: t('.ai-prov'),
+            marks: [...c.querySelectorAll('.ai-answer .ai-mark')].map((m) => m.textContent),
+            buttons: [...c.querySelectorAll('.ai-buttons button')].map((b) => b.textContent),
+            draft: !!c.querySelector('details.ai-draft'),
+            struck: c.querySelectorAll('.ai-draft .ai-struck').length,
+            links: c.querySelectorAll('a').length,
+            status: document.querySelector('#status-text').textContent,
+          };
+        });
+      const paste = async (text) => {
+        await panel.evaluate((text) => {
+          const c = document.querySelector('.ai-card');
+          const send = [...c.querySelectorAll('.ai-buttons button')].find((b) => b.textContent === 'Send to chat');
+          if (send.getAttribute('aria-expanded') !== 'true') send.click();
+          c.querySelector('.ai-chat textarea').value = text;
+          [...c.querySelectorAll('.ai-chat button')].find((b) => b.textContent === 'Check reply').click();
+        }, text);
+        await panel.waitForTimeout(100);
+        return card();
+      };
+
+      // Today no engine is turned on for CSS: the facts are there at once, and no prompt goes to the model.
+      await openCard();
+      // Selecting puts DevForge's box on the page; from here on the page must not change.
+      before = await target.evaluate(() => document.documentElement.outerHTML);
+      // A wrong reason fails the check below with the card's text, rather than stopping the run here.
+      await panel.waitForFunction(() => /does not answer this yet/.test(document.querySelector('.ai-card .ai-status').textContent), null, { timeout: 10000 }).catch(() => {});
+      let r = await card();
+      const task = await panel.evaluate(() => DFAIEvidence.css(DF.state.h, 'color'));
+      check('the live task has the release case evidence, with the colour as Chrome computes it', task.evidence[0].text === 'computed color of the selected element: rgb(0, 0, 255)' && JSON.stringify(task.evidence.slice(1).map((e) => e.text)) === JSON.stringify(golden.evidence.slice(1).map((e) => e.text)), JSON.stringify(task.evidence));
+      const G = require('../lib/aigate.js');
+      const gateEnv = { tabNames: require('../lib/guide.js').CARDS.map((c) => c.name) };
+      check('the test answers are what the gate says they are', [good, factOnly, wrong].map((a) => G.check(a, task, gateEnv).verdict).join() === 'notes,verified,blocked');
+      check("with no engine turned on, the card shows DevForge's measured facts and says why there is no AI answer", /What DevForge measured/.test(r.facts) && r.facts.includes(golden.evidence[1].text) && /On-device AI does not answer this yet/.test(r.live), JSON.stringify(r));
+      check('the model is not asked when the router has no engine for the task', (await panel.evaluate(() => window.__lm.log.prompts.length)) === 0);
+      check('before any answer there is no Checks or vote button', JSON.stringify(r.buttons) === JSON.stringify(['Evidence', 'Send to chat', 'Save this case']), r.buttons.join(','));
+
+      // A reply pasted from a chat site goes through the same gate.
+      r = await paste('Sure!\n```json\n' + JSON.stringify(good) + '\n```');
+      check('a pasted right answer with advice shows "Verified with notes", each claim marked in words', r.verdict === 'Verified with notes · 1 of 2 claims checked' && JSON.stringify(r.marks) === JSON.stringify(['✓ verified', '○ not machine-checked']), JSON.stringify(r));
+      check('the pasted answer says where it came from', r.prov === 'Reply from a chat site · checked on this device · gate 1', r.prov);
+      check('after an answer the card offers Checks and 👍/👎', JSON.stringify(r.buttons) === JSON.stringify(['Evidence', 'Checks', 'Send to chat', 'Save this case', '👍', '👎']), r.buttons.join(','));
+      r = await paste(JSON.stringify(wrong));
+      check('a pasted wrong colour is blocked and none of its text is shown', /^Blocked: /.test(r.verdict) && !r.answer.includes(wrong.headline) && /failed a check/.test(r.answer) && !r.draft, JSON.stringify(r));
+      r = await paste('{"headline": "The text is');
+      check('a reply that is not complete JSON is reported, and the earlier verdict goes away', /could not be read: the answer stopped before the JSON was complete/.test(r.answer) && r.verdict === '' && !r.buttons.includes('Checks'), JSON.stringify(r));
+
+      // Strictness.
+      await panel.evaluate(() => (DF.state.settings.aiStrictness = 'strict'));
+      r = await paste(JSON.stringify(good));
+      check('Strict hides an answer with advice that cannot be machine-checked', /Strict shows only fully verified answers/.test(r.answer) && r.marks.length === 0 && /^Verified with notes/.test(r.verdict), JSON.stringify(r));
+      r = await paste(JSON.stringify(factOnly));
+      check('Strict shows a fully verified answer', r.verdict === 'Verified · 1 of 1 claim checked' && JSON.stringify(r.marks) === JSON.stringify(['✓ verified']), JSON.stringify(r));
+      await panel.evaluate(() => (DF.state.settings.aiStrictness = 'developer'));
+      const linked = { ...wrong, claims: wrong.claims.concat({ text: 'See https://evil.example/x for more.', kind: 'advice', evidence: [] }) };
+      r = await paste(JSON.stringify(linked));
+      check('Developer shows a blocked draft folded, its failed claim struck through', r.draft && r.struck >= 2 && /^Blocked: /.test(r.verdict), JSON.stringify(r));
+      check('a link in an answer stays plain text', r.links === 0);
+      await panel.evaluate(() => (DF.state.settings.aiStrictness = 'balanced'));
+
+      // Checks and the evidence behind a claim.
+      r = await paste(JSON.stringify(good));
+      const checks = await panel.evaluate(() => {
+        const c = document.querySelector('.ai-card');
+        [...c.querySelectorAll('.ai-buttons button')].find((b) => b.textContent === 'Checks').click();
+        const rows = [...c.querySelectorAll('.ai-checks tbody tr')].map((tr) => [...tr.cells].map((x) => x.textContent));
+        const cite = c.querySelector('.ai-answer .ai-cite');
+        cite.click();
+        return { rows, cite: cite.textContent, expanded: cite.getAttribute('aria-expanded'), ev: cite.parentElement.querySelector('.ai-ev').textContent };
+      });
+      check('Checks lists each check the gate ran, all passed', checks.rows.length === 7 && checks.rows.every((x) => x[1] === '✓ passed'), JSON.stringify(checks.rows));
+      check("a claim's evidence id shows that evidence", checks.cite === 'E2' && checks.expanded === 'true' && checks.ev === golden.evidence[1].text, JSON.stringify(checks));
+
+      // 👍/👎 are kept in this browser only; the same vote again takes it back.
+      const votes = await panel.evaluate(async () => {
+        const btn = (l) => document.querySelector(`.ai-card .ai-buttons button[aria-label="${l}"]`);
+        const out = [];
+        for (const l of ['Good answer', 'Bad answer', 'Bad answer']) {
+          btn(l).click();
+          await new Promise((r) => setTimeout(r, 150));
+          const s = (await chrome.storage.local.get('aiFeedback')).aiFeedback || {};
+          out.push({ n: Object.keys(s).length, vote: Object.values(s)[0] && Object.values(s)[0].vote, up: btn('Good answer').getAttribute('aria-pressed'), down: btn('Bad answer').getAttribute('aria-pressed'), ok: DFStored.aiFeedback(s).ignored.length === 0 });
+        }
+        return out;
+      });
+      const kept = await panel.evaluate(async () => {
+        document.querySelector('.ai-card .ai-buttons button[aria-label="Good answer"]').click();
+        await new Promise((r) => setTimeout(r, 150));
+        const one = (await DFKeep.usage()).aiVotes;
+        await DFKeep.clearAiFeedback();
+        return [one, (await DFKeep.usage()).aiVotes, (await chrome.storage.local.get('aiFeedback')).aiFeedback === undefined];
+      });
+      check('Settings counts the votes and "Forget answer votes" removes them', JSON.stringify(kept) === '[1,0,true]', JSON.stringify(kept));
+      check('👍 then 👎 then 👎 again: stored, replaced, taken back', JSON.stringify(votes.map((v) => [v.n, v.vote || null, v.up, v.down, v.ok])) === JSON.stringify([[1, 'up', 'true', 'false', true], [1, 'down', 'false', 'true', true], [0, null, 'false', 'false', true]]), JSON.stringify(votes));
+      const saved = await panel.evaluate(async () => {
+        [...document.querySelectorAll('.ai-card .ai-buttons button')].find((b) => b.textContent === 'Save this case').click();
+        await new Promise((r) => setTimeout(r, 400));
+        const it = (await DFStore.rawItems()).find((x) => x.kind === 'ai-case');
+        return it && { title: it.title, engine: it.payload.engine, verdict: it.payload.verdict, gate: it.payload.gateVersion, n: it.payload.evidence.length };
+      });
+      check('Save this case keeps the question, evidence and verdict in the Workspace', saved && saved.title === 'Explain color' && saved.engine === 'chat' && saved.verdict === 'notes' && saved.gate === 1 && saved.n === 3, JSON.stringify(saved));
+
+      // The same button closes the card.
+      const closed = await panel.evaluate(() => {
+        const b = document.querySelector('#view .css-explain[aria-label="Explain color"]');
+        b.click();
+        return { cards: document.querySelectorAll('.ai-card').length, expanded: b.getAttribute('aria-expanded') };
+      });
+      check('Explain again closes the card', closed.cards === 0 && closed.expanded === 'false', JSON.stringify(closed));
+
+      // With Chrome AI turned on for CSS: the answer streams in, claim by claim, through the gate.
+      const enable = { chrome: true, chunkMs: 25 };
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(factOnly, 6));
+      const watch = () =>
+        panel.evaluate(() => {
+          window.__seen = [];
+          new MutationObserver(() => {
+            const c = document.querySelector('.ai-card');
+            const live = c && c.querySelector('.ai-status');
+            if (live && /Asking/.test(live.textContent)) window.__seen.push([...c.children].slice(2).map((x) => x.textContent).join(' | '));
+          }).observe(document.querySelector('#view'), { childList: true, subtree: true, characterData: true });
+        });
+      await openCard(enable);
+      await watch();
+      await panel.waitForFunction(() => /^Verified/.test(document.querySelector('.ai-card .ai-verdict').textContent), null, { timeout: 15000 });
+      r = await card();
+      const streamed = await panel.evaluate(() => ({ seen: window.__seen, prompts: window.__lm.log.prompts.map((p) => p.text) }));
+      const expected = await panel.evaluate(async () => DFAITasks.prompt(await DFAIEvidence.css(DF.state.h, 'color')).text);
+      check('Chrome AI answers once, with DevForge\'s own prompt', streamed.prompts.length === 1 && streamed.prompts[0] === expected, streamed.prompts.length);
+      check('the headline is shown while the answer is still streaming', streamed.seen.some((t) => t.includes(factOnly.headline)), JSON.stringify(streamed.seen.slice(0, 3)));
+      check('a streamed answer ends verified, with the engine, gate and time on the card', r.verdict === 'Verified · 1 of 1 claim checked' && /^Chrome AI · on this device · gate 1 · \d+\.\d s$/.test(r.prov) && r.live === '', JSON.stringify(r));
+
+      // A wrong answer is never on screen, not even for a moment while it streams.
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(wrong, 6));
+      await openCard(enable);
+      await watch();
+      await panel.waitForFunction(() => /^Blocked/.test(document.querySelector('.ai-card .ai-verdict').textContent), null, { timeout: 15000 });
+      const seenWrong = await panel.evaluate(() => window.__seen);
+      check('a wrong streamed colour is blocked and never shown while streaming', seenWrong.some((t) => /Checking the answer/.test(t)) && !seenWrong.some((t) => t.includes('255, 0, 0')) && !(await card()).answer.includes('255, 0, 0'), JSON.stringify(seenWrong.slice(-3)));
+
+      // Stop.
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(factOnly, 2));
+      await openCard({ chrome: true, chunkMs: 200 });
+      await panel.waitForFunction(() => /Asking Chrome AI/.test(document.querySelector('.ai-card .ai-status').textContent), null, { timeout: 10000 });
+      await panel.evaluate(() => [...document.querySelectorAll('.ai-card .ai-status button')].find((b) => b.textContent === 'Stop').click());
+      await panel.waitForFunction(() => /Stopped/.test(document.querySelector('.ai-card').textContent), null, { timeout: 10000 });
+      r = await card();
+      check('Stop ends the answer and says so', /Stopped\./.test(r.answer) && r.live === '' && r.verdict === '', JSON.stringify(r));
+
+      // A reply pasted while the model is still answering replaces it; the stopped answer writes nothing.
+      await openCard({ chrome: true, chunkMs: 200 });
+      await panel.waitForFunction(() => /Asking Chrome AI/.test(document.querySelector('.ai-card .ai-status').textContent), null, { timeout: 10000 });
+      await paste(JSON.stringify(good));
+      await panel.waitForTimeout(800);
+      r = await card();
+      check('a reply pasted mid-answer stays on the card', r.verdict === 'Verified with notes · 1 of 2 claims checked' && /^Reply from a chat site/.test(r.prov) && !/Stopped/.test(r.answer) && r.live === '', JSON.stringify(r));
+
+      check('the card leaves the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

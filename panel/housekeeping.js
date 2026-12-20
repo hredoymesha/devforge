@@ -57,6 +57,7 @@ const DFKeep = (() => {
       perfPages: Object.keys(perf).length,
       perfPoints: Object.values(perf).reduce((s, a) => s + a.length, 0),
       acknowledgements: Object.values(local.secFindingAcks || {}).reduce((s, m) => s + Object.keys(m).length, 0),
+      aiVotes: Object.keys(DFStored.aiFeedback(local.aiFeedback).value).length,
     };
   }
 
@@ -124,6 +125,10 @@ const DFKeep = (() => {
     await chrome.storage.local.remove('secFindingAcks');
   }
 
+  async function clearAiFeedback() {
+    await chrome.storage.local.remove('aiFeedback');
+  }
+
   // Run once at start-up according to Settings → Temporary data. 'close' cleans whatever the last
   // session left behind; 'daily' does the same at most once a day and also trims old history.
   async function autoRun(settings) {
@@ -137,5 +142,5 @@ const DFKeep = (() => {
     return r;
   }
 
-  return { initSalt, whenReady, keyFor, usage, cleanTemporary, deleteAutoSaved, clearPerfHistory, clearAcknowledgements, autoRun, readPerf, PERF_KEY };
+  return { initSalt, whenReady, keyFor, usage, cleanTemporary, deleteAutoSaved, clearPerfHistory, clearAcknowledgements, clearAiFeedback, autoRun, readPerf, PERF_KEY };
 })();
