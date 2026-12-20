@@ -4531,6 +4531,34 @@ async function main() {
       check('the model is not asked when the router has no engine for the task', (await panel.evaluate(() => window.__lm.log.prompts.length)) === 0);
       check('before any answer there is no Checks or vote button', JSON.stringify(r.buttons) === JSON.stringify(['Evidence', 'Send to chat', 'Save this case']), r.buttons.join(','));
 
+      // Send to chat copies the same prompt the engine would get, and opens only the chat site's start page.
+      const sent = await panel.evaluate(async () => {
+        const copied = [];
+        const opened = [];
+        navigator.clipboard.writeText = async (t) => {
+          copied.push(t);
+        };
+        chrome.tabs.create = async (o) => {
+          opened.push(o.url);
+          return {};
+        };
+        const c = document.querySelector('.ai-card');
+        const btn = (box, l) => [...c.querySelectorAll(box + ' button')].find((b) => b.textContent === l);
+        const until = async (f) => {
+          for (let i = 0; i < 50 && !f(); i++) await new Promise((r) => setTimeout(r, 100));
+        };
+        btn('.ai-buttons', 'Send to chat').click();
+        btn('.ai-chat', 'Copy only').click();
+        await until(() => copied.length === 1);
+        const openedByCopyOnly = opened.length;
+        btn('.ai-chat', 'Copy & open').click();
+        await until(() => opened.length === 1);
+        const prompt = DFAITasks.prompt(await DFAIEvidence.css(DF.state.h, 'color')).text;
+        return { copied, opened, openedByCopyOnly, same: copied.length === 2 && copied.every((t) => t === prompt), hasEvidence: prompt.includes('computed color of the selected element') };
+      });
+      check('Copy only copies the grounded prompt and opens nothing', sent.same && sent.hasEvidence && sent.openedByCopyOnly === 0, JSON.stringify({ ...sent, copied: sent.copied.length }));
+      check('Copy & open opens the plain start page of the chat site, with nothing of the prompt in its address', JSON.stringify(sent.opened) === JSON.stringify(['https://claude.ai/new']), JSON.stringify(sent.opened));
+
       // A reply pasted from a chat site goes through the same gate.
       r = await paste('Sure!\n```json\n' + JSON.stringify(good) + '\n```');
       check('a pasted right answer with advice shows "Verified with notes", each claim marked in words', r.verdict === 'Verified with notes · 1 of 2 claims checked' && JSON.stringify(r.marks) === JSON.stringify(['✓ verified', '○ not machine-checked']), JSON.stringify(r));
@@ -4575,7 +4603,8 @@ async function main() {
           btn(l).click();
           await new Promise((r) => setTimeout(r, 150));
           const s = (await chrome.storage.local.get('aiFeedback')).aiFeedback || {};
-          out.push({ n: Object.keys(s).length, vote: Object.values(s)[0] && Object.values(s)[0].vote, up: btn('Good answer').getAttribute('aria-pressed'), down: btn('Bad answer').getAttribute('aria-pressed'), ok: DFStored.aiFeedback(s).ignored.length === 0 });
+          const bg = (l) => getComputedStyle(btn(l)).backgroundColor;
+          out.push({ n: Object.keys(s).length, vote: Object.values(s)[0] && Object.values(s)[0].vote, up: btn('Good answer').getAttribute('aria-pressed'), down: btn('Bad answer').getAttribute('aria-pressed'), ok: DFStored.aiFeedback(s).ignored.length === 0, bgUp: bg('Good answer'), bgDown: bg('Bad answer'), bgPlain: getComputedStyle(document.querySelector('.ai-card .ai-buttons button')).backgroundColor });
         }
         return out;
       });
@@ -4586,6 +4615,12 @@ async function main() {
         await DFKeep.clearAiFeedback();
         return [one, (await DFKeep.usage()).aiVotes, (await chrome.storage.local.get('aiFeedback')).aiFeedback === undefined];
       });
+      // A pressed vote has to look pressed, not only say so to a screen reader.
+      check(
+        'the chosen vote button looks pressed and the other does not',
+        votes[0].bgUp !== votes[0].bgDown && votes[0].bgDown === votes[0].bgPlain && votes[1].bgDown === votes[0].bgUp && votes[1].bgUp === votes[0].bgPlain && votes[2].bgUp === votes[2].bgDown,
+        JSON.stringify(votes.map((v) => [v.bgUp, v.bgDown, v.bgPlain]))
+      );
       check('Settings counts the votes and "Forget answer votes" removes them', JSON.stringify(kept) === '[1,0,true]', JSON.stringify(kept));
       check('👍 then 👎 then 👎 again: stored, replaced, taken back', JSON.stringify(votes.map((v) => [v.n, v.vote || null, v.up, v.down, v.ok])) === JSON.stringify([[1, 'up', 'true', 'false', true], [1, 'down', 'false', 'true', true], [0, null, 'false', 'false', true]]), JSON.stringify(votes));
       const saved = await panel.evaluate(async () => {

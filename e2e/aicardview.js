@@ -1,6 +1,6 @@
 // Opens the answer card on the CSS tab's "color" row and checks a pasted reply, so the a11y and layout
 // sweeps see the card with claims, marks and a verdict. Runs in the panel; the selected element must have
-// an author rule that sets color. stage 'checks' also opens the Checks list.
+// an author rule that sets color. stage 'checks' also opens the Checks list and presses 👍.
 async function openAnswerCard(stage) {
   const wait = async (f) => {
     for (let i = 0; i < 80 && !f(); i++) await new Promise((r) => setTimeout(r, 100));
@@ -23,7 +23,14 @@ async function openAnswerCard(stage) {
   card.querySelector('.ai-chat textarea').value = JSON.stringify(reply);
   button('.ai-chat', 'Check reply').click();
   if (!(await wait(() => button('.ai-buttons', 'Checks')))) throw new Error('the pasted reply was not checked');
-  if (stage === 'checks') button('.ai-buttons', 'Checks').click();
+  if (stage === 'checks') {
+    button('.ai-buttons', 'Checks').click();
+    // Also press 👍, so the sweeps see a vote button in its pressed colours.
+    // The vote is stored, so a later sweep finds it pressed already; a second click would take it back.
+    const up = card.querySelector('.ai-buttons button[aria-label="Good answer"]');
+    if (up.getAttribute('aria-pressed') !== 'true') up.click();
+    if (!(await wait(() => card.querySelector('.ai-buttons button[aria-label="Good answer"][aria-pressed="true"]')))) throw new Error('the vote did not stick');
+  }
   return card.querySelector('.ai-verdict').textContent;
 }
 module.exports = { openAnswerCard };

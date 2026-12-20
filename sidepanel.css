@@ -2349,6 +2349,11 @@ table.pc-cols th:first-child {
 .ai-buttons {
   margin-top: 6px;
 }
+.ai-buttons button[aria-pressed='true'] {
+  background: var(--acc);
+  border-color: var(--acc);
+  color: var(--acc-fg);
+}
 .ai-chat textarea {
   width: 100%;
 }
