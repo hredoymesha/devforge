@@ -67,7 +67,7 @@ function netCompareResult(d, labels) {
   const copyCurl = (e) => h('button', { class: 'sec-mini', title: 'Copy this request as cURL', on: { click: () => copy(DFHar.toCurl(e)) } }, icon('copy', 12), ' cURL');
   const simple = (list) =>
     table(
-      ['Request', 'Status', ''],
+      ['Request', 'Status', hiddenLabel('Actions')],
       list.map((x) => [mono(x.key), String(x.entry.status == null ? '–' : x.entry.status), copyCurl(x.entry)]),
       { class: 'compact' }
     );

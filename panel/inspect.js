@@ -454,7 +454,7 @@ function renderDetails() {
     section(
       'Selectors',
       table(
-        ['Kind', 'Selector', 'Stability', ''],
+        ['Kind', 'Selector', 'Stability', hiddenLabel('Actions')],
         d.selectors.slice(0, 6).map((s) => [
           s.kind,
           mono(s.selector),

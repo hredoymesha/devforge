@@ -88,7 +88,7 @@ registerTab('work', 'Workspace', async (v) => {
     clear(out).append(
       items.length
         ? table(
-            ['Kind', 'Title', 'Saved', ''],
+            ['Kind', 'Title', 'Saved', hiddenLabel('Actions')],
             items
               .sort((a, b) => b.created - a.created)
               .map((it) => [

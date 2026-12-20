@@ -400,11 +400,11 @@ function showResult({ r, sh }) {
       h('button', { id: 'pc-save-md', on: { click: () => saveGuarded('page-compare-' + host + '-' + at + '.md', md, 'text/markdown') } }, icon('download', 13), ' Save Markdown'),
       h('button', { id: 'pc-save-json', on: { click: () => saveGuarded('page-compare-' + host + '-' + at + '.json', json, 'application/json') } }, icon('download', 13), ' Save JSON')
     ),
-    pcPart('Page details', s.page, table(['', 'A', 'B'], r.page.map((p) => [p.field, mono(p.a == null ? '' : String(p.a)), mono(p.b == null ? '' : String(p.b))]), { class: 'pc-cols' })),
+    pcPart('Page details', s.page, table([hiddenLabel('Detail'), 'A', 'B'], r.page.map((p) => [p.field, mono(p.a == null ? '' : String(p.a)), mono(p.b == null ? '' : String(p.b))]), { class: 'pc-cols' })),
     pcPart(
       'Content',
       s.dom,
-      d.counts.length || d.tags.length ? table(['', 'A', 'B'], [...d.counts.map((c) => [c.field, c.a, c.b]), ...d.tags.slice(0, 60).map((t) => [mono('<' + t.tag + '>'), t.a, t.b])], { class: 'pc-tags' }) : null,
+      d.counts.length || d.tags.length ? table([hiddenLabel('Item'), 'A', 'B'], [...d.counts.map((c) => [c.field, c.a, c.b]), ...d.tags.slice(0, 60).map((t) => [mono('<' + t.tag + '>'), t.a, t.b])], { class: 'pc-tags' }) : null,
       addedRemoved('Headings', d.headings),
       addedRemoved('Text', d.text),
       addedRemoved('Links', d.links),
@@ -434,7 +434,7 @@ function showResult({ r, sh }) {
       s.perf,
       h('div', { class: 'sev-info' }, 'Timings change a little on every load. A change of 10 % or more is marked.'),
       table(
-        ['', 'A', 'B', 'Change'],
+        [hiddenLabel('Metric'), 'A', 'B', 'Change'],
         r.perf.map((m) => [m.label, fmt(m.a, m.unit), fmt(m.b, m.unit), m.delta == null ? '' : h('span', { class: m.notable ? (m.worse ? 'sev-error' : 'sev-ok') : null }, (m.delta > 0 ? '+' : '') + fmt(m.delta, m.unit) + (m.notable ? (m.worse ? ' (worse)' : ' (better)') : ''))])
       )
     ),

@@ -122,7 +122,7 @@ registerTab('storage', 'Storage', async (v) => {
       formBox,
       items.length
         ? table(
-            ['Key', 'Value', 'Size', ''],
+            ['Key', 'Value', 'Size', hiddenLabel('Actions')],
             items.map((i) => [
               mono(i.key),
               h(
@@ -212,7 +212,7 @@ registerTab('storage', 'Storage', async (v) => {
         h('div', { class: 'sev-info' }, 'Version ' + info.version + '. Pick a store to see its records. ' + limitsNote),
         info.stores.length
           ? table(
-              ['Store', 'Records', 'Key', ''],
+              ['Store', 'Records', 'Key', hiddenLabel('Actions')],
               info.stores.map((st) => [
                 mono(st.name),
                 String(st.count),
@@ -245,7 +245,7 @@ registerTab('storage', 'Storage', async (v) => {
       });
       body.replaceWith(
         h('div', { class: 'sev-info' }, 'Records ' + (rows.length ? offset + 1 : 0) + '–' + (offset + rows.length) + '. ' + limitsNote + (canEdit ? '' : ' This store keeps keys inside the value, so records cannot be edited or deleted here.')),
-        rows.length ? table(['Key', 'Value', ''], rows, { class: 'compact' }) : h('div', { class: 'sev-info' }, 'No records on this page.'),
+        rows.length ? table(['Key', 'Value', hiddenLabel('Actions')], rows, { class: 'compact' }) : h('div', { class: 'sev-info' }, 'No records on this page.'),
         h(
           'div',
           { class: 'row' },
@@ -343,7 +343,7 @@ registerTab('storage', 'Storage', async (v) => {
       ]);
       body.replaceWith(
         h('div', { class: 'sev-info' }, res.total + ' entr' + (res.total === 1 ? 'y' : 'ies') + '. ' + (res.truncated ? 'Only the first ' + DFStorageView.LIMITS.cacheEntries + ' are listed. ' : '') + 'Export saves up to ' + DFStorageView.LIMITS.cacheEntries + ' entries and ' + fmtBytes(DFStorageView.LIMITS.cacheTotalBytes) + ' of bodies, each body up to ' + fmtBytes(DFStorageView.LIMITS.cacheBodyBytes) + '. Opaque responses have no readable body.'),
-        rows.length ? table(['Address', 'Status', 'Type', 'Size', ''], rows, { class: 'compact' }) : h('div', { class: 'sev-info' }, 'The cache is empty.'),
+        rows.length ? table(['Address', 'Status', 'Type', 'Size', hiddenLabel('Actions')], rows, { class: 'compact' }) : h('div', { class: 'sev-info' }, 'The cache is empty.'),
         h(
           'div',
           { class: 'row' },
@@ -466,7 +466,7 @@ registerTab('storage', 'Storage', async (v) => {
         errOr(dump.indexedDB, (dbs) =>
           dbs.length
             ? table(
-                ['Database', 'Version', ''],
+                ['Database', 'Version', hiddenLabel('Actions')],
                 dbs.map((d) => [mono(d.name), d.version, h('button', { class: 'tiny', on: { click: () => openIdb(d.name) } }, 'Browse')]),
                 { class: 'compact' }
               )
@@ -490,7 +490,7 @@ registerTab('storage', 'Storage', async (v) => {
         errOr(dump.serviceWorkers, (s) =>
           s.length
             ? table(
-                ['Scope', 'State', 'Script', ''],
+                ['Scope', 'State', 'Script', hiddenLabel('Actions')],
                 s.map((w) => [mono(w.scope), w.state, mono(w.script || '–'), h('button', { class: 'tiny', on: { click: () => unregisterSw(w.scope) } }, 'Unregister')]),
                 { class: 'compact' }
               )

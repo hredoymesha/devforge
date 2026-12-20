@@ -256,7 +256,7 @@ registerTab('build', 'Builder', async (v) => {
     if (!items.length) return listBox.append(h('div', { class: 'sev-info', id: 'build-none' }, 'No sections added yet.'));
     listBox.append(
       table(
-        ['Section', 'On the page', ''],
+        ['Section', 'On the page', hiddenLabel('Actions')],
         items.map((it) => {
           const usable = it.onPage && !it.hidden;
           return [
@@ -602,7 +602,7 @@ registerTab('build', 'Builder', async (v) => {
         });
       rows.push([x.title, new Date(x.created).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }), h('div', { class: 'row' }, h('button', { 'aria-label': 'Place saved ' + r.value.name + ' on the page', on: { click: put('click') } }, 'Place on page'), h('button', { 'aria-label': 'Add saved ' + r.value.name + ' at the end of the page', on: { click: put('end') } }, 'Add at the end'))]);
     }
-    if (rows.length) savedBox.append(table(['Saved section', 'Saved', ''], rows, { class: 'compact' }));
+    if (rows.length) savedBox.append(table(['Saved section', 'Saved', hiddenLabel('Actions')], rows, { class: 'compact' }));
     if (bad.size) savedBox.append(h('div', { class: 'sev-warn' }, 'Some saved sections could not be used: ' + [...bad].join('; ') + '.'));
   }
 

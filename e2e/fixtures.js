@@ -602,6 +602,41 @@ body { background: #ffffff; color: #222222; font: 16px/1.5 sans-serif; margin: 2
 <button class="close"><svg aria-hidden="true" width="10" height="10"></svg></button>
 <p>Opening hours: 9 to 5. <a href="/help">Help</a></p></main></body></html>`
       );
+    // Declarations that set a property under another name: shorthands, logical properties, `all`.
+    // Every competing value differs, so the computed value shows which one won.
+    if (p === '/cascade-shorthand')
+      return html(
+        res,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shorthands</title><style>
+.outer { font-size: 18px; }
+h1 { border-bottom: 1px solid var(--line, rgb(162, 169, 177)); padding-bottom: 5px; }
+.bar .t { border: 0px; padding: 2px; }
+#imp { padding-top: 7px !important; }
+.bar #imp { padding: 3px; }
+@media (max-width: 10px) { .bar .t { overflow: hidden; } }
+#inl { padding-left: 8px; color: rgb(200, 0, 0) !important; }
+.log { margin-left: 9px; margin-right: 1px; }
+.log.x { margin-inline-start: 4px; }
+.f { font: italic 20px/1.5 serif; }
+.f.g { font-size: 13px; }
+.wrap { font: 22px serif; }
+b { font-weight: 900; }
+.z { all: unset; }
+a { color: rgb(1, 1, 1); }
+a:where(:not([role="button"])) { color: rgb(2, 2, 2); }
+a#lk2.two { color: rgb(3, 3, 3); }
+a.two:not(:is(.nope, #nope)) { color: rgb(4, 4, 4); }
+ul li.x { color: rgb(5, 5, 5); }
+li:nth-child(1 of .x) { color: rgb(6, 6, 6); }
+a.w { color: rgb(7, 7, 7); }
+a:where(.w) { color: rgb(8, 8, 8); }
+</style></head><body><div class="outer"><div class="bar"><h1 class="t" id="t1">Title</h1><h1 class="t" id="imp">Second</h1></div>
+<div id="inl" style="padding: 6px; color: rgb(0, 0, 200)">Inline</div>
+<p class="log x" id="lg">Left to right</p><p class="log x" id="lgr" dir="rtl">Right to left</p>
+<p class="f g" id="fg">Font and <b class="z" id="z">size</b></p><p class="f" id="fonly">Font only</p>
+<div class="wrap"><span id="kid">Inherits the font</span></div>
+<p><a href="#a" id="lk1">Where</a> <a href="#b" id="lk2" class="two">Not is</a> <a href="#c" id="lk3" class="w">Where counts nothing</a></p><ul><li>One</li><li class="x" id="li2">Two</li></ul></div></body></html>`
+      );
     // One page per CSS case of the AI release set, built from its rules and DOM, so the agent's
     // cascade can be checked against the case. The element the case asks about has data-target.
     const cascade = /^\/cascade-lab\/(css-[\w-]+)$/.exec(p);

@@ -87,7 +87,7 @@ function siteAccessSection(s) {
     listBox.append(
       h('div', { class: 'sev-info' }, list.length ? 'DevForge may run only on these sites:' : 'No sites are allowed yet, so DevForge will refuse every page.'),
       table(
-        ['Site', ''],
+        ['Site', hiddenLabel('Actions')],
         list.map((o) => [mono(o), h('button', { 'aria-label': 'Remove ' + o, on: { click: () => { s.siteAllowlist = list.filter((x) => x !== o); saveSettings(); drawList(); } } }, 'Remove')])
       ),
       (() => {

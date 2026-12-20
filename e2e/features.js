@@ -4100,6 +4100,137 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- CSS cascade: shorthands and logical properties take part ---------- */
+    console.log('\nAI evidence: declarations that set a property under another name');
+    if (run('Shorthand')) {
+      const Tasks = require('../lib/aitasks.js');
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/cascade-shorthand`);
+      const ask = (sel, property) =>
+        panel.evaluate(
+          async ([s, p]) => {
+            const d = await call('selectBySelector', s);
+            return call('cascadeFor', d.h, p);
+          },
+          [sel, property]
+        );
+      const chrome = (sel, property) => target.evaluate(([s, p]) => getComputedStyle(document.querySelector(s)).getPropertyValue(p).trim(), [sel, property]);
+      // [selector, property, the declaration that wins as `selector { declaration }`, computed value]
+      const cases = [
+        ['#t1', 'border-bottom-width', '.bar .t { border: 0px }', '0px'],
+        ['#t1', 'border-bottom', '.bar .t { border: 0px }', '0px none rgb(0, 0, 0)'],
+        ['#t1', 'padding-bottom', '.bar .t { padding: 2px }', '2px'],
+        ['#imp', 'padding-top', '#imp { padding-top: 7px !important }', '7px'],
+        ['#imp', 'padding-bottom', '.bar #imp { padding: 3px }', '3px'],
+        ['#inl', 'padding-left', 'inline { padding: 6px }', '6px'],
+        ['#inl', 'color', '#inl { color: rgb(200, 0, 0) !important }', 'rgb(200, 0, 0)'],
+        ['#lg', 'margin-left', '.log.x { margin-inline-start: 4px }', '4px'],
+        ['#lgr', 'margin-left', '.log { margin-left: 9px }', '9px'],
+        ['#lgr', 'margin-right', '.log.x { margin-inline-start: 4px }', '4px'],
+        ['#fg', 'font-size', '.f.g { font-size: 13px }', '13px'],
+        ['#fg', 'font-style', '.f { font: italic 20px / 1.5 serif }', 'italic'],
+        ['#fg', 'line-height', '.f { font: italic 20px / 1.5 serif }', '19.5px'],
+        ['#kid', 'font-size', 'inherited .wrap { font: 22px serif }', '22px'],
+        ['#z', 'font-weight', '.z { all: unset }', '400'],
+        // Specificity with brackets inside brackets: :where() counts nothing, :is()/:not() their strongest.
+        ['#lk1', 'color', 'a:where(:not([role="button"])) { color: rgb(2, 2, 2) }', 'rgb(2, 2, 2)'],
+        ['#lk2', 'color', 'a.two:not(:is(.nope, #nope)) { color: rgb(4, 4, 4) }', 'rgb(4, 4, 4)'],
+        ['#li2', 'color', 'li:nth-child(1 of .x) { color: rgb(6, 6, 6) }', 'rgb(6, 6, 6)'],
+        ['#lk3', 'color', 'a.w { color: rgb(7, 7, 7) }', 'rgb(7, 7, 7)'],
+      ];
+      const bad = [];
+      for (const [sel, prop, want, value] of cases) {
+        const r = await ask(sel, prop);
+        const w = r.winner || {};
+        const got = w.source === 'inline' ? `inline { ${w.declaration} }` : `${w.source === 'inherited' ? 'inherited ' : ''}${w.selector} { ${w.declaration} }`;
+        const real = await chrome(sel, prop);
+        if (got !== want || r.computed !== real || real !== value) bad.push({ sel, prop, got, want, computed: r.computed, real, value });
+      }
+      check(`the winning declaration counts shorthands, logical properties and !important for all ${cases.length} cases, and Chrome computes the winner's value`, bad.length === 0, JSON.stringify(bad).slice(0, 1500));
+      // The Wikipedia case: Explain on a heading's border-bottom when a stronger rule has border: 0px.
+      const bb = await ask('#t1', 'border-bottom');
+      const task = Tasks.build('css', { property: 'border-bottom', ...bb });
+      const lines = task.evidence.map((e) => e.text).join('\n');
+      check('the evidence names the shorthand that wins and lists the weaker border-bottom as another declaration', /winning declaration: `\.bar \.t \{ border: 0px \}`/.test(lines) && /other matching declaration: `h1 \{ border-bottom: 1px solid var\(--line, rgb\(162, 169, 177\)\) \}`/.test(lines), lines);
+      check('a winner that is a shorthand says so in the notes', bb.notes.some((n) => n === 'border: 0px is a shorthand; it sets border-bottom too.'), JSON.stringify(bb.notes));
+      const logical = await ask('#lg', 'margin-left');
+      check('a logical property that wins says it is the same property for this writing direction', logical.notes.includes('margin-inline-start: 4px is the same property as margin-left for this element\'s writing mode and direction.'), JSON.stringify(logical.notes));
+      // A shorthand set in two places: three sides from one rule, the top from another.
+      const pad = await ask('#imp', 'padding');
+      check('a shorthand whose parts come from two rules names the rule of each part', pad.winner && pad.winner.declaration === 'padding: 3px' && pad.notes.includes('padding-top comes from #imp { padding-top: 7px !important }.'), JSON.stringify(pad));
+      // A rule in a @media block that does not apply now is the reason, not a winner.
+      const ov = await ask('#t1', 'overflow');
+      check('a property set only in a @media block that does not apply has no winner and says why', ov.winner === null && ov.computed === 'visible' && ov.notes.some((n) => n === '.bar .t sets overflow only inside @media (max-width: 10px), which does not apply now.'), JSON.stringify(ov));
+      const dir = await ask('#z', 'direction');
+      check('all: unset leaves direction alone', dir.winner === null, JSON.stringify(dir));
+      // The CSS tab crosses out the same declarations, and its inherited list skips what a shorthand sets.
+      const tab = await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#t1');
+        const c = await call('css', d.h);
+        const f = await call('css', (await call('selectBySelector', '#fonly')).h);
+        const i = await call('css', (await call('selectBySelector', '#inl')).h);
+        return { border: c.winners.border, bottom: c.winners['border-bottom'], pb: c.winners['padding-bottom'], inheritedSize: f.inherited['font-size'] || null, color: i.winners.color };
+      });
+      check('the CSS tab counts border: 0px as the winner and border-bottom as overridden', tab.border && tab.border.from === '.bar .t' && !tab.bottom && !tab.pb, JSON.stringify(tab));
+      check('the CSS tab lets an !important rule beat the style attribute', tab.color && tab.color.from === '#inl', JSON.stringify(tab.color));
+      check('the CSS tab does not list font-size as inherited when the element\'s own font shorthand sets it', tab.inheritedSize === null, JSON.stringify(tab.inheritedSize));
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#t1');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        show('css');
+      });
+      await panel.waitForFunction(() => /Matched rules/.test(document.querySelector('#view').textContent), null, { timeout: 10000 });
+      const struck = await panel.evaluate(() => {
+        const of = (t) => [...document.querySelectorAll('#view .css-decl span')].filter((s) => s.textContent.startsWith(t)).map((s) => s.title);
+        return { bottom: of('border-bottom: 1px'), border: of('border: 0px') };
+      });
+      // The owner's rule: an Explain button is the same size as the panel's other buttons.
+      const look = await panel.evaluate(() => {
+        const pick = (b) => {
+          const c = getComputedStyle(b);
+          return { font: c.fontFamily, size: c.fontSize, weight: c.fontWeight, line: c.lineHeight, pad: c.padding, radius: c.borderRadius, border: c.borderWidth, height: Math.round(b.getBoundingClientRect().height) };
+        };
+        const plain = [...document.querySelectorAll('#view button')].find((b) => b.textContent.trim() === 'Apply override');
+        const explain = document.querySelector('#view .css-explain');
+        const out = { plain: plain && pick(plain), explain: explain && pick(explain) };
+        const keep = document.documentElement.dataset.density;
+        document.documentElement.dataset.density = 'compact';
+        Object.assign(out, { compactPlain: plain && pick(plain), compactExplain: explain && pick(explain) });
+        if (keep === undefined) delete document.documentElement.dataset.density;
+        else document.documentElement.dataset.density = keep;
+        return out;
+      });
+      check('an Explain button has the font, padding and height of the other panel buttons', look.plain && look.explain && JSON.stringify(look.plain) === JSON.stringify(look.explain), JSON.stringify(look));
+      check('in compact density too', look.compactPlain && JSON.stringify(look.compactPlain) === JSON.stringify(look.compactExplain) && look.compactPlain.pad !== look.plain.pad, JSON.stringify(look));
+      check('the matched rules show border-bottom crossed out and border: 0px winning', struck.bottom.length === 1 && struck.bottom[0] === 'overridden (or not winning)' && struck.border.length === 1 && struck.border[0] === 'wins the cascade', JSON.stringify(struck));
+      check('no panel errors while reading shorthands', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- every table column has a header a screen reader reads ---------- */
+    console.log('\nTable headers');
+    if (run('TableHeads')) {
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/cascade-shorthand`);
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#t1');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        show('inspect');
+      });
+      await panel.waitForFunction(() => /Selectors/.test(document.querySelector('#view').textContent), null, { timeout: 10000 });
+      const heads = await panel.evaluate(() => [...document.querySelectorAll('#view th')].map((t) => t.textContent.trim()));
+      check('every column header in Inspect has a name; the column of buttons has a hidden one', heads.length > 3 && heads.every(Boolean) && heads.includes('Actions'), JSON.stringify(heads));
+      const grid = await panel.evaluate(() => {
+        const t = paletteMatrix([{ name: '--ink', value: '#111111' }, { name: '--paper', value: '#ffffff' }, { name: '--brand', value: '#2563eb' }]);
+        return [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+      });
+      check('the Tokens contrast grid names each colour column', grid.length === 4 && grid.every(Boolean) && grid.includes('--paper'), JSON.stringify(grid));
+      check('no panel errors while drawing the tables', errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- AI preview checks run in the panel, not in the page ---------- */
     console.log('\nAI evidence: preview checks for CSS snippets');
     if (run('Preview')) {

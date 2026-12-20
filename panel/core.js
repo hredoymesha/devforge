@@ -57,7 +57,7 @@ const AGENT_FILES = [
   'agent/pagesnap.js',
 ];
 // Bump whenever the agent API changes so pages holding an older copy get a fresh one.
-const AGENT_VERSION = 45;
+const AGENT_VERSION = 46;
 
 // Records what lib/stored.js left out of the saved data and tells the user once per new note.
 function noteIgnored(list) {
@@ -496,6 +496,10 @@ function plural(n, one, many) {
 // than 24 characters, and no long paths) is kept whole instead, so a squeezed column does not split
 // "description".
 const shortWords = (c) => (typeof c === 'string' || typeof c === 'number') && String(c).split(/\s+/).every((w) => w.length <= 24 && !(w.includes('/') && w.length > 12));
+// A column header only screen readers read: for a column of buttons, or one whose rows name themselves.
+function hiddenLabel(text) {
+  return h('span', { class: 'sr-only' }, text);
+}
 function table(cols, rows, opts = {}) {
   return h(
     'table',

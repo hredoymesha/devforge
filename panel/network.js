@@ -808,7 +808,7 @@ function renderDetail(box, row) {
                     ),
                     e.frames.length
                       ? table(
-                          ['', 'Time', 'Size', 'Data'],
+                          [hiddenLabel('Direction'), 'Time', 'Size', 'Data'],
                           e.frames
                             .slice()
                             .reverse()
@@ -1097,7 +1097,7 @@ function rulesSection(onChange) {
     }
     list.append(
       table(
-        ['On', 'Match', 'Action', 'Hits', ''],
+        ['On', 'Match', 'Action', 'Hits', hiddenLabel('Actions')],
         net.rules.map((r, i) => [
           h('input', {
             type: 'checkbox',

@@ -2367,7 +2367,9 @@ table.pc-cols th:first-child {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+/* It sits in a line of code, but looks like every other button in the panel. */
 .css-explain {
-  padding: 0 6px;
-  font-size: 0.8em;
+  font-family: var(--font);
+  font-size: var(--t-md);
+  line-height: 1.45;
 }

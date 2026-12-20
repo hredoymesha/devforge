@@ -1,7 +1,7 @@
 function issueTable(issues, onSel) {
   return issues.length
     ? table(
-        ['Sev', 'Rule', 'Issue / fix', ''],
+        ['Sev', 'Rule', 'Issue / fix', hiddenLabel('Actions')],
         issues.slice(0, 200).map((i) => [
           h('span', { class: 'sev-' + i.severity }, i.severity),
           i.rule,
@@ -302,7 +302,7 @@ registerTab('audit', 'Audit', async (v) => {
                   }),
                   r.overflowing.length
                     ? table(
-                        ['Element', 'Right edge', 'Width', ''],
+                        ['Element', 'Right edge', 'Width', hiddenLabel('Actions')],
                         r.overflowing.map((x) => [
                           mono(x.el),
                           x.right,

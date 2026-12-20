@@ -9,7 +9,7 @@ registerTab('auto', 'Automate', async (v) => {
     list.append(
       wf.steps.length
         ? table(
-            ['#', 'Action', 'Target / value', ''],
+            ['#', 'Action', 'Target / value', hiddenLabel('Actions')],
             wf.steps.map((s, i) => [
               i + 1,
               s.action,

@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 45; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 46; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -994,23 +994,40 @@
     return out;
   }
 
+  // [a,b,c] for a single complex selector. The argument of :is(), :not(), :has() and :nth-child(… of S)
+  // counts as its most specific selector and :where() counts nothing; their brackets are matched, so a
+  // nested one such as a:where(:not([role="button"])) still counts the a.
   function specificity(sel) {
-    // [a,b,c] for a single complex selector; strips :not()/:is() argument handling approximately
     let a = 0,
       b = 0,
       c = 0;
-    let s = sel.replace(/\\./g, 'x').replace(/"[^"]*"|'[^']*'/g, '""');
-    s = s.replace(/:(where)\([^)]*\)/g, '');
-    s = s.replace(/:(not|is|has|matches)\(([^)]*)\)/g, (_, __, inner) => {
-      const best = inner
-        .split(',')
-        .map(specificity)
-        .sort((x, y) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2])[0] || [0, 0, 0];
+    const add = (list) => {
+      const best = splitSelectors(list)
+        .map((x) => specificity(x.trim()))
+        .sort((x, y) => cmpSpec(y, x))[0] || [0, 0, 0];
       a += best[0];
       b += best[1];
       c += best[2];
-      return '';
-    });
+    };
+    const src = sel.replace(/\\./g, 'x').replace(/"[^"]*"|'[^']*'/g, '""');
+    let s = '';
+    for (let i = 0; i < src.length; ) {
+      const m = src[i] === ':' && src[i - 1] !== ':' && /^:(where|is|not|has|matches|-webkit-any|nth-child|nth-last-child)\(/i.exec(src.slice(i, i + 20));
+      if (!m) {
+        s += src[i++];
+        continue;
+      }
+      let end = i + m[0].length;
+      for (let depth = 1; end < src.length && depth; end++) depth += src[end] === '(' ? 1 : src[end] === ')' ? -1 : 0;
+      const inner = src.slice(i + m[0].length, end - 1);
+      const name = m[1].toLowerCase();
+      if (name.startsWith('nth-')) {
+        b++;
+        const of = /\bof\s+([\s\S]+)$/i.exec(inner);
+        if (of) add(of[1]);
+      } else if (name !== 'where') add(inner);
+      i = end;
+    }
     s = s.replace(/\[[^\]]*\]/g, () => {
       b++;
       return '';
@@ -1199,43 +1216,108 @@
     'cursor',
     'letter-spacing',
   ];
+  // A cheap look at a rule's text: does it set an inherited text property, or font, which sets several?
   const INHERITED_RE =
-    /(?:^|;)\s*(?:color|font-family|font-size|font-weight|line-height|text-align|visibility|cursor|letter-spacing)\s*:/;
+    /(?:^|;)\s*(?:color|font|font-family|font-size|font-weight|line-height|text-align|visibility|cursor|letter-spacing)\s*:/;
+
+  // The longhands a declaration sets, as the browser expands it: border gives border-top-width and
+  // the rest, -webkit-box-shadow gives box-shadow, a longhand gives itself. Read off the style of an
+  // element that never joins the page. The browser keeps `all` whole; keysOf() expands it.
+  const longhandCache = new Map();
+  let scratchStyle = null;
+  function longhandsOf(p) {
+    if (p.startsWith('--')) return [p];
+    let list = longhandCache.get(p);
+    if (!list) {
+      // An HTML element even in an SVG or XML document, where a plain createElement has no style.
+      scratchStyle = scratchStyle || document.createElementNS('http://www.w3.org/1999/xhtml', 'div').style;
+      list = safe(() => {
+        scratchStyle.cssText = '';
+        scratchStyle.setProperty(p, 'initial');
+        const got = Array.from(scratchStyle);
+        scratchStyle.cssText = '';
+        return got;
+      }, []);
+      if (!list.length) list = [p];
+      longhandCache.set(p, list);
+    }
+    return list;
+  }
+  // A logical longhand (margin-inline-start, inset-block-end, inline-size) shares its value with the
+  // physical one the element's writing mode and direction pick, and the two cascade as one property.
+  function physicalOf(cs) {
+    const wm = cs.writingMode || 'horizontal-tb';
+    const vertical = /^(vertical|sideways)/.test(wm);
+    const block = !vertical ? ['top', 'bottom'] : /-lr$/.test(wm) ? ['left', 'right'] : ['right', 'left'];
+    let inline = vertical ? ['top', 'bottom'] : ['left', 'right'];
+    if ((cs.direction === 'rtl') !== (wm === 'sideways-lr')) inline = [inline[1], inline[0]];
+    const side = { 'block-start': block[0], 'block-end': block[1], 'inline-start': inline[0], 'inline-end': inline[1] };
+    const size = { inline: vertical ? 'height' : 'width', block: vertical ? 'width' : 'height' };
+    return (l) => {
+      if (l.startsWith('--')) return l;
+      let m;
+      if ((m = /^inset-(block|inline)-(start|end)$/.exec(l))) return side[m[1] + '-' + m[2]];
+      if ((m = /^border-(start|end)-(start|end)-radius$/.exec(l))) {
+        const two = [side['block-' + m[1]], side['inline-' + m[2]]];
+        const tb = two.find((s) => s === 'top' || s === 'bottom');
+        return `border-${tb}-${two.find((s) => s !== tb)}-radius`;
+      }
+      if ((m = /^(.+)-(block|inline)-(start|end)(-.+)?$/.exec(l))) return `${m[1]}-${side[m[2] + '-' + m[3]]}${m[4] || ''}`;
+      if ((m = /^(min-|max-|contain-intrinsic-)?(inline|block)-size$/.exec(l))) return (m[1] || '') + size[m[2]];
+      if ((m = /^(overflow|overscroll-behavior)-(inline|block)$/.exec(l))) return `${m[1]}-${size[m[2]] === 'width' ? 'x' : 'y'}`;
+      return l;
+    };
+  }
+  // The cascade, one property at a time. A candidate is a declaration with { prop, important, source
+  // ('rule' or 'inline'), specificity, order, index }. A shorthand competes through each longhand it
+  // sets, so `border: 0` on a more specific rule beats `border-bottom: 1px solid` on a weaker one.
+  // !important first, then the style attribute, then specificity, then the later rule, then the later
+  // declaration in the same rule.
+  const rankOf = (c) => [c.important ? 1 : 0, c.source === 'inline' ? 1 : 0, ...c.specificity, c.order, c.index || 0];
+  function byRank(a, b) {
+    const x = rankOf(a),
+      y = rankOf(b);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i];
+    return 0;
+  }
+  // `all` sets every property but direction, unicode-bidi and the custom ones.
+  const ALL_SKIPS = /^(--|direction$|unicode-bidi$)/;
+  function keysOf(el) {
+    const phys = physicalOf(getComputedStyle(el));
+    return (p, pool) => (p === 'all' ? pool.filter((k) => !ALL_SKIPS.test(k)) : longhandsOf(p).map(phys));
+  }
+  // Map of each property in `pool` to the candidate that sets it.
+  function settle(cands, keys, pool) {
+    const best = new Map();
+    const want = new Set(pool);
+    for (const c of cands)
+      for (const k of keys(c.prop, pool)) {
+        if (!want.has(k)) continue;
+        const b = best.get(k);
+        if (!b || byRank(c, b) < 0) best.set(k, c);
+      }
+    return best;
+  }
+
   function cssFor(el) {
     const { matches, blocked } = matchedRules(el);
-    // cascade ordering: important, then specificity, then order
-    const props = {};
-    const rank = (m, d) => [
-      d.important ? 1 : 0,
-      m.specificity[0],
-      m.specificity[1],
-      m.specificity[2],
-      m.order,
-    ];
-    const gt = (a, b) => {
-      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
-      return false;
-    };
+    const cands = [];
     for (const m of matches) {
       if (m.context.some((c) => c.includes('(not currently active)'))) continue;
-      for (const d of m.declarations) {
-        const r = rank(m, d);
-        if (!props[d.prop] || gt(r, props[d.prop].rank))
-          props[d.prop] = { rank: r, selector: m.selector, value: d.value, source: m.source };
-      }
+      m.declarations.forEach((d, index) =>
+        cands.push({ ...d, source: 'rule', selector: m.selector, sheet: m.source, specificity: m.specificity, order: m.order, index })
+      );
     }
-    const inline = [];
-    inline.push(...parseDecls(el.style));
-    for (const d of inline)
-      props[d.prop] = {
-        rank: [d.important ? 2 : 1, 999, 0, 0, 1e9],
-        selector: 'element.style',
-        value: d.value,
-        source: 'inline style attribute',
-      };
+    const inline = parseDecls(el.style);
+    inline.forEach((d, index) =>
+      cands.push({ ...d, source: 'inline', selector: 'element.style', sheet: 'inline style attribute', specificity: [0, 0, 0], order: 0, index })
+    );
+    // Only one declaration of a name can win anything: two of the same name set the same longhands.
+    const keys = keysOf(el);
+    const pool = [...new Set(cands.flatMap((c) => (c.prop === 'all' ? [] : keys(c.prop, []))).concat(INHERITED_PROPS))];
+    const best = settle(cands, keys, pool);
     const winners = {};
-    for (const [p, w] of Object.entries(props))
-      winners[p] = { value: w.value, from: w.selector, source: w.source };
+    for (const w of new Set(best.values())) winners[w.prop] = { value: w.value, from: w.selector, source: w.sheet };
     // variables referenced
     const vars = {};
     const cs = getComputedStyle(el);
@@ -1256,7 +1338,7 @@
     // they are collected once per tree (page or shadow root): testing every rule of every ancestor takes
     // seconds on pages with large stylesheets.
     const inherited = {};
-    const need = INHERITED_PROPS.filter((p) => !winners[p]);
+    const need = INHERITED_PROPS.filter((p) => !best.has(p));
     const setters = new Map();
     const settersFor = (a) => {
       const root = a.getRootNode && dom.getRootNode(a);
@@ -1266,9 +1348,9 @@
         eachStyleRule(a, (rule) => {
           // A cheap look at the text first; the parse below decides.
           if (!INHERITED_RE.test(rule.style.cssText || '')) return;
-          const props = parseDecls(rule.style)
-            .map((d) => d.prop)
-            .filter((p) => INHERITED_PROPS.includes(p));
+          const props = [...new Set(parseDecls(rule.style).flatMap((d) => longhandsOf(d.prop)))].filter((p) =>
+            INHERITED_PROPS.includes(p)
+          );
           if (props.length) list.push({ rule, props });
         });
         setters.set(key, list);
@@ -1331,58 +1413,75 @@
     if (!prop) throw new Error('No property given.');
     const decl = (d) => `${d.prop}: ${d.value}${d.important ? ' !important' : ''}`;
     const notes = [];
+    const note = (n) => notes.includes(n) || notes.push(n);
     const inactive = (ctx) => ctx.some((c) => c.includes('(not currently active)'));
-    // A shorthand such as font or border-top can set this property without naming it.
-    const shorthandOf = (p) => p !== prop && !p.startsWith('--') && prop.startsWith(p + '-');
-    const rank = (c) => [c.important ? 1 : 0, c.source === 'inline' ? 1 : 0, ...c.specificity, c.order];
-    const byRank = (a, b) => {
-      const x = rank(a),
-        y = rank(b);
-      for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i];
-      return 0;
+    // What the property stands for: its longhands, physical sides for logical ones. A declaration takes
+    // part when it sets one of them, under its own name or as a shorthand (font, border, all).
+    const keys = keysOf(el);
+    const pool = prop === 'all' ? ['all'] : keys(prop, []);
+    const sets = (p) => p === prop || keys(p, pool).some((k) => pool.includes(k));
+    const cand = (d, index, extra) => ({ prop: d.prop, declaration: decl(d), important: d.important, index, ...extra });
+    const fromInline = (e) => {
+      const out = [];
+      parseDecls(e.style).forEach((d, i) => sets(d.prop) && out.push(cand(d, i, { source: 'inline', specificity: [0, 0, 0], order: 0 })));
+      return out;
     };
-    const fromInline = (e) =>
-      parseDecls(e.style)
-        .filter((d) => d.prop === prop)
-        .map((d) => ({ source: 'inline', declaration: decl(d), important: d.important, specificity: [0, 0, 0], order: 0 }));
+    const where = (c) => (c.source === 'inline' ? `the style attribute (${c.declaration})` : `${c.selector} { ${c.declaration} }`);
+    const few = (list) => (list.length > 4 ? `${list.slice(0, 4).join(', ')} and ${list.length - 4} more` : list.join(', '));
+    // The declaration that sets most of the property; ties go to the stronger one.
+    const pick = (cands) => {
+      const best = settle(cands, keys, pool);
+      const groups = new Map();
+      for (const [k, c] of best) groups.set(c, [...(groups.get(c) || []), k]);
+      const order = [...groups].sort((a, b) => b[1].length - a[1].length || byRank(a[0], b[0]));
+      return { top: order.length ? order[0][0] : null, rest: order.slice(1), unset: pool.filter((k) => !best.has(k)) };
+    };
 
     const { matches, blocked } = matchedRules(el);
     const found = [];
-    let shorthand = null;
-    for (const m of matches) {
-      if (inactive(m.context)) continue;
-      for (const d of m.declarations) {
-        if (shorthandOf(d.prop)) shorthand = shorthand || d.prop;
-        if (d.prop !== prop) continue;
+    const asleep = [];
+    for (const m of matches)
+      m.declarations.forEach((d, i) => {
+        if (!sets(d.prop)) return;
+        if (inactive(m.context)) return asleep.push(m);
         if (m.context.some((c) => /^@(layer|container|scope)\b/.test(c)))
-          notes.push(`${m.selector} sits in ${m.context.join(' › ')}; layer, container and scope order are not taken into account.`);
-        found.push({ source: 'rule', selector: m.selector, declaration: decl(d), specificity: m.specificity, important: d.important, sheet: m.source, order: m.order });
-      }
-    }
-    for (const d of parseDecls(el.style)) if (shorthandOf(d.prop)) shorthand = shorthand || d.prop;
+          note(`${m.selector} sits in ${m.context.join(' › ')}; layer, container and scope order are not taken into account.`);
+        found.push(cand(d, i, { source: 'rule', selector: m.selector, specificity: m.specificity, sheet: m.source, order: m.order }));
+      });
     found.push(...fromInline(el));
-    if (blocked.length) notes.push(plural(blocked.length, 'stylesheet') + ' could not be read, so a rule that sets it may be missing.');
+    if (blocked.length) note(plural(blocked.length, 'stylesheet') + ' could not be read, so a rule that sets it may be missing.');
     const computed = getComputedStyle(el).getPropertyValue(prop).trim();
-    const strip = ({ order, ...c }) => c;
-    const ranked = found.slice().sort(byRank);
-    const winner = ranked[0] ? strip(ranked[0]) : null;
+    const strip = ({ order, index, prop: p, ...c }) => c;
+    const { top, rest, unset } = pick(found);
+    const winner = top ? strip(top) : null;
     const others = found
-      .filter((c) => c !== ranked[0] && c.source === 'rule')
-      .sort((a, b) => a.order - b.order)
+      .filter((c) => c !== top && c.source === 'rule')
+      .sort((a, b) => a.order - b.order || a.index - b.index)
       .map(strip);
     const inline = (dom.getAttribute(el, 'style') || '').trim() || null;
     const out = { property: prop, computed, winner, others, inline, notes };
-    if (winner) return out;
-    if (shorthand) {
-      notes.push(`The shorthand ${shorthand} on this element also sets ${prop}; it is not split up here.`);
+    if (top) {
+      if (top.prop !== prop && !rest.length && !unset.length)
+        note(
+          top.prop === 'all' || longhandsOf(top.prop).length > 1
+            ? `${top.declaration} is a shorthand; it sets ${prop} too.`
+            : `${top.declaration} is the same property as ${prop} for this element's writing mode and direction.`
+        );
+      for (const [c, ks] of rest) note(`${few(ks)} ${ks.length > 1 ? 'come' : 'comes'} from ${where(c)}.`);
+      if (unset.length) note(`Nothing on this element sets ${few(unset)}; ${unset.length > 1 ? 'those parts keep' : 'that part keeps'} the default or inherited value.`);
       return out;
     }
+    // A rule that would set it if its @media or @supports block applied now.
+    for (const m of asleep)
+      note(`${m.selector} sets ${prop} only inside ${m.context.filter((c) => c.includes('(not currently active)')).map((c) => c.replace(' (not currently active)', '')).join(' › ')}, which does not apply now.`);
     if (!INHERITS_RE.test(prop)) {
-      notes.push(`No rule on the page sets ${prop} on this element; the value is the browser's default.`);
+      note(`No rule on the page sets ${prop} on this element; the value is the browser's default.`);
       return out;
     }
-    // The nearest ancestor that sets it. Only rules that name the property are tested against the
+    // The nearest ancestor that sets it. Only rules that set the property are tested against the
     // ancestors, collected once per tree: testing every rule on every ancestor is slow on big pages.
+    // The names in a rule's text are looked at before it is parsed.
+    const named = new Map();
     const setters = new Map();
     const settersFor = (a) => {
       const root = a.getRootNode && dom.getRootNode(a);
@@ -1390,8 +1489,15 @@
       if (!setters.has(key)) {
         const list = [];
         eachStyleRule(a, (rule, ctx, sheet, si, order) => {
-          if (inactive(ctx) || !(rule.style.cssText || '').includes(prop)) return;
-          const ds = parseDecls(rule.style).filter((d) => d.prop === prop);
+          if (inactive(ctx)) return;
+          const names = (rule.style.cssText || '').match(/(?:^|;)\s*[-\w]+(?=\s*:)/g) || [];
+          if (!names.some((n) => {
+            n = n.replace(/^;?\s*/, '');
+            if (!named.has(n)) named.set(n, sets(n));
+            return named.get(n);
+          })) return;
+          const ds = [];
+          parseDecls(rule.style).forEach((d, index) => sets(d.prop) && ds.push({ d, index }));
           if (ds.length) list.push({ rule, ds, order });
         });
         setters.set(key, list);
@@ -1402,14 +1508,14 @@
       const cands = fromInline(a);
       for (const { rule, ds, order } of settersFor(a)) {
         const hit = ruleHit(a, rule);
-        if (hit) for (const d of ds) cands.push({ source: 'rule', selector: hit.s, declaration: decl(d), specificity: hit.spec, important: d.important, order });
+        if (hit) for (const { d, index } of ds) cands.push(cand(d, index, { source: 'rule', selector: hit.s, specificity: hit.spec, order }));
       }
       if (!cands.length) continue;
-      const top = cands.sort(byRank)[0];
+      const { top } = pick(cands);
       const name = lc(dom.tagName(a)) + (a.id ? '#' + a.id : '');
       // A browser default on the element (a link's colour, a button's font) stops inheritance.
       if (getComputedStyle(a).getPropertyValue(prop).trim() !== computed) {
-        notes.push(`${name} sets ${prop}, but this element has another value, most likely from the browser's default style.`);
+        note(`${name} sets ${prop}, but this element has another value, most likely from the browser's default style.`);
         return out;
       }
       out.winner = {
@@ -1422,7 +1528,7 @@
       };
       return out;
     }
-    notes.push(`No rule on the page sets ${prop} here or on an ancestor; the value is the browser's default.`);
+    note(`No rule on the page sets ${prop} here or on an ancestor; the value is the browser's default.`);
     return out;
   }
 

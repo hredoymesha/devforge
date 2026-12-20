@@ -612,7 +612,7 @@ function ownerAccessCard() {
     const list = await DFOwnerSession.originsList();
     clear(box).append(
       list.length
-        ? table(['Site', 'Authorised', ''], list.map((o) => [mono(o.origin), new Date(o.at).toLocaleDateString(), h('button', { 'aria-label': 'Remove ' + o.origin, on: { click: guard(async () => { await DFOwnerSession.revokeOrigin(o.origin); draw(); }) } }, 'Remove')]))
+        ? table(['Site', 'Authorised', hiddenLabel('Actions')], list.map((o) => [mono(o.origin), new Date(o.at).toLocaleDateString(), h('button', { 'aria-label': 'Remove ' + o.origin, on: { click: guard(async () => { await DFOwnerSession.revokeOrigin(o.origin); draw(); }) } }, 'Remove')]))
         : emptyState('No sites authorised yet', 'Add a site you own or have written permission to test. The Security tab then skips the per-site checkbox for it while Owner mode is unlocked.')
     );
   };
@@ -815,7 +815,7 @@ async function ownerUnlockedView(box) {
     clear(sealed).append(
       list.length
         ? table(
-            ['Site', 'Level', 'When', ''],
+            ['Site', 'Level', 'When', hiddenLabel('Actions')],
             list.map((m) => [
               m.host,
               m.level,

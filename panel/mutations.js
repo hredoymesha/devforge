@@ -103,7 +103,7 @@ registerTab('mutations', 'Mutations', async (v) => {
           section(
             'Hot elements',
             table(
-              ['Element', 'Changes', ''],
+              ['Element', 'Changes', hiddenLabel('Actions')],
               r.hot.map((x) => [
                 mono(x.label),
                 x.count,

@@ -360,7 +360,7 @@ function paletteMatrix(colors) {
   return h(
     'div',
     { class: 'table-scroll' },
-    h('table', { class: 'compact tok-matrix' }, h('thead', null, h('tr', null, h('th', null, 'text ↓ / bg →'), cols.map((c) => h('th', { scope: 'col' }, h('i', { class: 'swatch', style: { background: c.value }, title: c.value }))))), h('tbody', null, cols.map((a) => h('tr', null, h('th', { scope: 'row' }, h('i', { class: 'swatch', style: { background: a.value }, title: a.value }), a.name), cols.map((b) => cell(a, b)))))),
+    h('table', { class: 'compact tok-matrix' }, h('thead', null, h('tr', null, h('th', null, 'text ↓ / bg →'), cols.map((c) => h('th', { scope: 'col' }, h('i', { class: 'swatch', style: { background: c.value }, title: c.value }), hiddenLabel(c.name || c.value))))), h('tbody', null, cols.map((a) => h('tr', null, h('th', { scope: 'row' }, h('i', { class: 'swatch', style: { background: a.value }, title: a.value }), a.name), cols.map((b) => cell(a, b)))))),
     h('div', { class: 'legend' }, h('span', null, h('i', { class: 'tok-aaa' }), 'AAA ≥ 7'), h('span', null, h('i', { class: 'tok-aa' }), 'AA ≥ 4.5'), h('span', null, h('i', { class: 'tok-lg' }), 'large text only ≥ 3'), h('span', null, h('i', { class: 'tok-fail' }), 'below 3'))
   );
 }

@@ -22,6 +22,27 @@ Not released yet.
 - Inspect: hovering a DOM tree row for an element that is not rendered (`<head>`, `<script>`, anything
   with `display: none`) put a lone "highlight" label in the top-left corner of the page. There is no
   box to draw, so the page now shows nothing and the row says "not shown on the page".
+- CSS: a shorthand on a stronger rule did not count against a property it sets. On a Wikipedia title,
+  `h1 { border-bottom: 1px solid … }` was shown as winning, and crossed out nowhere, while
+  `.vector-page-titlebar .firstHeading { border: 0px }` was what Chrome used. Shorthands (`border`,
+  `padding`, `font`), logical properties (`margin-inline-start` against `margin-left`, by the
+  element's writing direction) and `all` now take part in the cascade, in Matched rules and in what
+  Explain shows. When a shorthand's parts come from several rules, Explain names the rule of each part,
+  and a property set only inside a `@media` block that does not apply now says so.
+- CSS: specificity was wrong for selectors with brackets inside brackets. `a:where(:not([role="button"]))`
+  counted as 0,0,0 instead of 0,0,1, so Wikipedia's link colour was put down to the wrong rule.
+  `:is()`, `:not()`, `:has()` and `:nth-child(… of S)` now count their strongest selector, `:where()`
+  counts nothing, however deep they are nested.
+- CSS: a declaration in the style attribute was shown as beating an `!important` rule. The
+  `!important` rule wins, as in Chrome.
+- CSS: Inherited listed `font-size` as coming from an ancestor when the element's own `font`
+  shorthand set it.
+- CSS: the Explain buttons were smaller than the panel's other buttons and used the code font. They
+  now look like every other button.
+- 24 tables in the panel (Inspect selectors, Storage, Workspace, Compare and others) had a column
+  with an empty header, most of them the column of buttons, which a screen reader reads as nothing.
+  Those headers now have a name only screen readers read ("Actions", "Metric"), and the Tokens
+  contrast grid names its colour columns the same way.
 
 ### Added
 - CSS: each declaration in Matched rules has an Explain button. It opens a card with what DevForge
