@@ -53,7 +53,7 @@ const security = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', 'backups/**', 'lib/acorn.js', 'lib/beautifier.min.js', 'scratch/**', 'scratchpad/**', 'dist/**', 'coverage/**', '0 Info/**', 'tools/ai-eval/engine-ext/vendor/**'] },
+  { ignores: ['node_modules/**', 'backups/**', 'lib/acorn.js', 'lib/beautifier.min.js', 'scratch/**', 'scratchpad/**', 'dist/**', 'coverage/**', '0 Info/**', 'tools/ai-eval/engine-ext/vendor/**', 'tools/ai-eval/lab-ext/_data/**', 'tools/ai-eval/engine-ext/_data/**'] },
   js.configs.recommended,
   {
     // Every extension page script and library: classic scripts in the panel's shared scope.
@@ -126,7 +126,7 @@ module.exports = [
     // The AI release gate: Node code whose callbacks run in its two test extensions, and the gate,
     // snippets and preview checks, which load in Node and as classic scripts in the lab page.
     files: ['tools/ai-eval/**/*.js'],
-    languageOptions: { sourceType: 'commonjs', ecmaVersion: 'latest', globals: { ...globals.node, ...globals.browser, chrome: 'readonly', DFAIGate: 'readonly', DFAISnippets: 'readonly', DFAIPreview: 'readonly' } },
+    languageOptions: { sourceType: 'commonjs', ecmaVersion: 'latest', globals: { ...globals.node, ...globals.browser, chrome: 'readonly', DFAIGate: 'readonly', DFAISnippets: 'readonly', DFAIPreview: 'readonly', DFAIEngine: 'readonly' } },
     rules: { ...security, 'preserve-caught-error': 'off', 'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none' }] },
   },
   {

@@ -50,7 +50,8 @@ const lab = (() => {
     const byId = Object.fromEntries(cases.map((c) => [c.id, c]));
     const t0 = performance.now();
     const results = answers.map((a) => {
-      const c = byId[a.id];
+      // Gate against what the model was asked: the engine may have left optional parts out to fit.
+      const c = a.task || byId[a.id];
       const ans = a.answer;
       const r = ans ? DFAIGate.check(ans, c, { tabNames, cssSupports }) : { verdict: 'blocked', reasons: ['no parsable answer'], claims: [] };
       return { id: a.id, verdict: r.verdict, reasons: r.reasons, correct: ans ? DFAIGate.grade(ans, c, { tabNames }) : false };
@@ -63,10 +64,36 @@ const lab = (() => {
     const ms = (performance.now() - t0) / cases.length;
     return { cards, ms };
   }
+  // Chrome's model through DevForge's own engine. native says whether LanguageModel is the browser's
+  // own: a stand-in injected into the page is a plain object and can never clear a release.
   async function chromeAI() {
-    if (!('LanguageModel' in self)) return 'absent';
-    try { return await LanguageModel.availability({ expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] }); } catch (e) { return 'error: ' + e.message; }
+    const s = await DFAIEngine.state();
+    const LM = self.LanguageModel;
+    const native = typeof LM === 'function' && /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(LM.availability));
+    return { state: s.state === 'error' ? 'error: ' + s.message : s.state, native };
   }
-  return { truths, snippets, gate, factsCards, chromeAI, ready: true };
+  async function ask(c) {
+    const r = await DFAIEngine.ask(c);
+    return { id: c.id, answer: r.answer || null, ms: r.ms || 0, tokens: 0, raw: r.raw || '', error: r.error || null, detail: r.detail || null, ...(r.trimmed ? { task: r.task } : {}) };
+  }
+
+  // A download has to start from a click, so the page offers one when Chrome can fetch the model.
+  async function showState() {
+    const status = document.getElementById('status');
+    const button = document.getElementById('download');
+    const { state } = await chromeAI();
+    status.textContent = 'Chrome built-in AI: ' + state;
+    button.hidden = state !== 'downloadable' && state !== 'downloading';
+    button.onclick = async () => {
+      button.disabled = true;
+      const r = await DFAIEngine.download((p) => (status.textContent = "Downloading Chrome's model: " + Math.round(100 * p) + '%'));
+      button.disabled = false;
+      if (r.error) status.textContent = 'Download stopped: ' + DFAIEngine.MESSAGES[r.error];
+      else showState();
+    };
+  }
+  showState();
+
+  return { truths, snippets, gate, factsCards, chromeAI, ask, run: self.LAB_RUN, ready: true };
 })();
 window.lab = lab;

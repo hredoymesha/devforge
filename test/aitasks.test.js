@@ -259,3 +259,69 @@ test('a11y: every golden issue is one the audit in agent.js reports, with its ow
     assert.ok(fix && said(fix.text.slice(26)), c.id + ': fix text');
   }
 });
+
+test('trim: page text goes first, then CSS, then HTML, each whole; evidence stays until then', () => {
+  const task = { feature: 'css', question: 'q', evidence: [{ id: 'E1', text: 'a', values: [] }, { id: 'E2', text: 'b', values: [] }], required: [], context: { html: '<p>x</p>', css: 'p{color:red}', pageText: 'hello' } };
+  const before = JSON.stringify(task);
+  const t1 = T.trim(task);
+  assert.deepEqual(t1.context, { html: '<p>x</p>', css: 'p{color:red}' });
+  const t2 = T.trim(t1);
+  assert.deepEqual(t2.context, { html: '<p>x</p>' });
+  const t3 = T.trim(t2);
+  assert.deepEqual(t3.context, {});
+  assert.equal(t3.evidence.length, 2);
+  assert.equal(JSON.stringify(task), before, 'the task passed in is not changed');
+});
+
+test('trim: optional evidence goes from the end; E1 and evidence with a required fact stay, ids are kept', () => {
+  const task = {
+    feature: 'perf',
+    question: 'q',
+    evidence: [
+      { id: 'E1', text: 'LCP 3.80 s', values: [] },
+      { id: 'E2', text: 'LCP element: `img.hero`', values: ['img.hero'] },
+      { id: 'E3', text: 'LCP resource: `/hero.jpg`', values: ['/hero.jpg'] },
+      { id: 'E4', text: 'split: input delay 1 ms', values: [] },
+    ],
+    required: [{ num: 3.8 }, { any: ['img.hero'] }],
+    context: {},
+  };
+  const t1 = T.trim(task);
+  assert.deepEqual(t1.evidence.map((e) => e.id), ['E1', 'E2', 'E3']);
+  const t2 = T.trim(t1);
+  assert.deepEqual(t2.evidence.map((e) => e.id), ['E1', 'E2']);
+  assert.equal(T.trim(t2), null, 'nothing more can go');
+  assert.deepEqual(T.schema(t2).properties.claims.items.properties.evidence.items.enum, ['E1', 'E2']);
+});
+
+test('trim: every golden task gets shorter at each step, ends, and keeps what a right answer needs', () => {
+  const { cases } = require('../tools/ai-eval/golden/cases.json');
+  for (const c of cases) {
+    let t = c;
+    let len = T.prompt(t).text.length;
+    for (let steps = 0; ; steps++) {
+      assert.ok(steps <= c.evidence.length + 3, c.id + ' does not end');
+      const n = T.trim(t);
+      if (!n) break;
+      const l = T.prompt(n).text.length;
+      assert.ok(l < len, c.id + ' got no shorter');
+      len = l;
+      t = n;
+    }
+    assert.equal(t.evidence[0].id, 'E1', c.id);
+    const text = t.evidence.map((e) => e.text.toLowerCase()).join('\n');
+    for (const r of c.required) if (r.any) assert.ok(r.any.some((w) => text.includes(w.toLowerCase())), c.id + ' lost ' + r.any);
+    if (c.accept) assert.ok(t.evidence.some((e) => e.text.startsWith("DevForge's suggested fix: ")) || !c.evidence.some((e) => e.text.startsWith("DevForge's suggested fix: ")), c.id + ' lost the suggested fix');
+    // The fully trimmed task still lets the facts card through its own gate.
+    assert.notEqual(G.check(G.factsCard(t), t, { tabNames }).verdict, 'blocked', c.id);
+  }
+});
+
+test('the system text is the one the release gate used, plus every Guide glossary term', () => {
+  const run = fs.readFileSync(path.join(__dirname, '../tools/ai-eval/run.js'), 'utf8');
+  assert.match(run, /Tasks\.SYSTEM/);
+  assert.equal(T.SYSTEM, 'You are the assistant inside DevForge, a web developer tool in the Chrome side panel. Be brief and exact.');
+  const s = T.system();
+  assert.ok(s.startsWith(T.SYSTEM + '\n\n'));
+  for (const g of require('../lib/guide.js').GLOSSARY) assert.ok(s.includes(`${g.term}: ${g.meaning}`), g.term);
+});

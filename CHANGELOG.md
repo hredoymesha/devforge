@@ -50,6 +50,15 @@ Not released yet.
   contrast issue now carries the colours it measured, and its task gets a text colour that passes,
   computed by DevForge instead of asked of the model. A compare task writes the screenshot share the
   way the Compare tab does (12.00 %), so a small change no longer reads as 0%.
+- `panel/aiengine.js` asks Chrome's built-in model (the Prompt API) through one primed session that is
+  cloned for each task. It never starts a model download except from a click, leaves the page text,
+  CSS and markup out of a task (whole, never cut) until the prompt fits, and reports each way a task
+  can end (stopped, too big, model removed, not supported) as a plain message. `lib/aistream.js` reads
+  the streamed JSON so the headline and finished claims can show before the answer ends. Nothing in
+  the panel calls it yet; the e2e suite drives it with a stand-in model.
+- The release gate can run the golden cases through that engine in branded Chrome
+  (`--engine chrome --connect`, see `tools/ai-eval/README.md`). A run with the stand-in model, or with
+  a `LanguageModel` that is not Chrome's own, never clears a release.
 
 ## 5.0.1
 

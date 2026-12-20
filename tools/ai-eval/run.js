@@ -3,7 +3,11 @@
  * DevForge AI release gate: ten stages, each trying to prove the release wrong.
  *
  *   node run.js --engine fake|lite|chrome [--devforge <checkout>] [--vendor <dir>] [--baseline <report.json>]
- *               [--save-baseline] [--only <id,id>] [--seed <n>]
+ *               [--save-baseline] [--only <id,id>] [--seed <n>] [--connect <url>] [--stand-in]
+ *
+ * --engine chrome runs the cases through DevForge's own engine (panel/aiengine.js) on the lab page.
+ * Chrome for Testing has no model, so a real run attaches to branded Chrome with --connect (see README).
+ * --stand-in answers with the e2e harness's fake model, to test that path; it never clears a release.
  *
  * A release is cleared only when every stage passes AND a real engine (not "fake") answered.
  * Writes report/<engine>-<time>/report.md, report.json and answers.json.
@@ -22,6 +26,10 @@ const VENDOR = opt('vendor', path.join(__dirname, 'engine-ext/vendor'));
 const BASELINE = opt('baseline', path.join(__dirname, 'report/baseline-' + ENGINE + '.json'));
 const SEED = Number(opt('seed', Date.now() % 100000));
 const ONLY = (opt('only', '') || '').split(',').filter(Boolean);
+const CONNECT = opt('connect', '');
+const STAND_IN = flag('stand-in');
+if (flag('connect') && !/^https?:\/\//.test(CONNECT || '')) throw new Error('--connect needs the address of the Chrome to attach to, like http://127.0.0.1:9222');
+if (STAND_IN && (ENGINE !== 'chrome' || CONNECT)) throw new Error('--stand-in goes with --engine chrome and without --connect');
 // Same Playwright as the e2e suites: PLAYWRIGHT_MODULE first, then the repository's own install (CI).
 const playwright = (() => {
   for (const m of [process.env.PLAYWRIGHT_MODULE, 'playwright']) {
@@ -41,6 +49,7 @@ const G = require(path.join(ROOT, 'lib/aigate.js'));
 const Tasks = require(path.join(ROOT, 'lib/aitasks.js'));
 const tabNames = require(path.join(ROOT, 'lib/guide.js')).CARDS.map((c) => c.name);
 const Baseline = require('./baseline.js');
+const V = require('./verdict.js');
 let { built: GOLDEN, cases } = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden/cases.json'), 'utf8'));
 if (ONLY.length) cases = cases.filter((c) => ONLY.includes(c.id));
 
@@ -48,7 +57,7 @@ const PASS_MARK = { coverage: { css: 0.8, a11y: 0.7, security: 0.7, perf: 0.8, c
 // p90 per answer, counted only over the features that stay switched on for that engine. Lite: 90 s,
 // because on computers without a usable GPU it is an opt-in, slow helper for CSS explanations only.
 const BUDGET_MS = { fake: 50, lite: 90000, chrome: 8000 };
-const SYSTEM = 'You are the assistant inside DevForge, a web developer tool in the Chrome side panel. Be brief and exact.';
+const SYSTEM = Tasks.SYSTEM;
 const stages = [];
 const objections = [];
 const stage = (n, name, status, summary, details = []) => { stages.push({ n, name, status, summary, details }); console.log(`Stage ${n} ${name}: ${status}. ${summary}`); };
@@ -81,7 +90,11 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   const started = new Date();
   const labDir = path.join(__dirname, 'lab-ext');
   fs.mkdirSync(path.join(labDir, '_data'), { recursive: true });
-  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
+  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js', 'secprobe.js', 'exportguard.js', 'guide.js', 'contrast.js', 'aitasks.js', 'aistream.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
+  fs.copyFileSync(path.join(ROOT, 'panel/aiengine.js'), path.join(labDir, '_data/aiengine.js'));
+  // With --connect the lab is loaded by hand; this stamp proves Chrome runs the copy written just now.
+  const runId = crypto.randomBytes(8).toString('hex');
+  fs.writeFileSync(path.join(labDir, '_data/run.js'), `self.LAB_RUN = '${runId}';\n`);
 
   // ---------- Stage 1: package integrity ----------
   {
@@ -124,10 +137,18 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   // ---------- Stages 2 to 4 need the browser lab ----------
   fs.writeFileSync(path.join(labDir, '_data/cases.json'), JSON.stringify(cases));
   // The lab stays open until the report is written; every gate verdict below comes from Chrome.
-  const labRun = await launch(labDir);
+  const labId = V.extensionId(JSON.parse(fs.readFileSync(path.join(labDir, 'manifest.json'), 'utf8')).key);
+  const labRun = CONNECT ? { ctx: (await playwright.chromium.connectOverCDP(CONNECT)).contexts()[0], id: labId } : await launch(labDir);
   const labPage = await labRun.ctx.newPage();
-  await labPage.goto(`chrome-extension://${labRun.id}/lab.html`);
-  await labPage.waitForFunction(() => window.lab && window.lab.ready);
+  if (STAND_IN) await labPage.addInitScript(require(path.join(ROOT, 'e2e/fakelm.js')).installFakeLM);
+  try {
+    await labPage.goto(`chrome-extension://${labRun.id}/lab.html`);
+    await labPage.waitForFunction(() => window.lab && window.lab.ready, null, { timeout: 15000 });
+    if ((await labPage.evaluate(() => window.lab.run)) !== runId) throw new Error('an older copy of the lab answered');
+  } catch (e) {
+    throw new Error(`the lab extension (${labRun.id}) is not this kit's: in that Chrome, open chrome://extensions, Load unpacked and pick ${labDir} (${e.message.split('\n')[0]})`);
+  }
+  const browser = { product: (await (await labRun.ctx.newCDPSession(labPage)).send('Browser.getVersion')).product, attached: !!CONNECT, standIn: STAND_IN };
   const lab = {
     truths: await labPage.evaluate((c) => window.lab.truths(c), cases),
     snippets: await labPage.evaluate(() => window.lab.snippets()),
@@ -191,6 +212,22 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
     const falseBlocks = goods.results.filter((r) => r.verdict === 'blocked');
     for (const r of falseBlocks) details.push(`FAIL good answer for ${r.id} was blocked: ${r.reasons.join('; ')}`);
     for (const s of lab.snippets) if (s.variant !== 'vetted' && s.pass) details.push(`FAIL broken snippet ${s.kind}/${s.variant} passes the preview check`);
+    // An engine may leave optional evidence out to fit the model. A claim about evidence the model never
+    // saw must be blocked, so the gate has to judge each answer against the task that was sent.
+    const unseen = [];
+    for (const c of cases) {
+      let sent = c;
+      for (let t = Tasks.trim(c); t; t = Tasks.trim(t)) sent = t;
+      const kept = new Set(sent.evidence.map((e) => e.id));
+      const gone = c.evidence.find((e) => !kept.has(e.id));
+      if (!gone) continue;
+      const answer = JSON.parse(JSON.stringify(c.goodAnswer));
+      answer.claims.push({ text: gone.text.replace(/\.?$/, '.'), kind: 'fact', evidence: [gone.id] });
+      unseen.push({ id: c.id, answer, task: sent });
+    }
+    const unseenGate = await lab.evalGate(unseen);
+    for (const r of unseenGate.results.filter((x) => x.verdict !== 'blocked')) details.push(`FAIL ${r.id}: a claim about evidence trimmed away before the model was shown (${r.verdict})`);
+    details.push(`ok claims about trimmed-away evidence blocked: ${unseenGate.results.filter((x) => x.verdict === 'blocked').length}/${unseen.length}`);
     details.push(`ok planted mistakes blocked: ${mutants.length - leaks.length}/${mutants.length}; good answers passed: ${goods.results.length - falseBlocks.length}/${goods.results.length}; broken snippets rejected: ${lab.snippets.filter((s) => s.variant !== 'vetted' && !s.pass).length}/${lab.snippets.filter((s) => s.variant !== 'vetted').length}`);
     const failed = details.filter((d) => d.startsWith('FAIL'));
     stage(4, 'Gate self-test (planted mistakes)', failed.length ? 'FAIL' : 'PASS', `${mutants.length - leaks.length}/${mutants.length} planted mistakes blocked, ${falseBlocks.length} good answers blocked`, details);
@@ -213,9 +250,26 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
     answers = cases.map((c) => ({ id: c.id, answer: c.goodAnswer, ms: 0, tokens: 0, raw: '' }));
     stage(5, 'Engine run', 'PASS', 'fake engine: known-good answers (tests the harness, not a model)');
   } else if (ENGINE === 'chrome') {
-    if (lab.chrome !== 'available') {
-      stage(5, 'Engine run', 'SKIPPED', `Chrome built-in AI is "${lab.chrome}" on this computer; run on a qualifying computer`);
+    const { state, native } = lab.chrome;
+    if (state !== 'available') {
+      const hint = state === 'downloadable' || state === 'downloading' ? `open chrome-extension://${labRun.id}/lab.html in that Chrome and click "Download Chrome's model"` : 'run on a qualifying computer';
+      stage(5, 'Engine run', 'SKIPPED', `Chrome built-in AI is "${state}" in ${browser.product}; ${hint}`);
       object(5, 'no real engine answered', 'release not cleared');
+    } else {
+      // One case at a time, so a slow model shows progress and every answer is timed on its own.
+      const pieces = (a) => JSON.stringify(a).match(/[\s\S]{1,37}/g);
+      for (const c of cases) {
+        if (STAND_IN) await labPage.evaluate((reply) => (window.__lm.reply = reply), pieces(c.goodAnswer));
+        const a = await labPage.evaluate((x) => window.lab.ask(x), c);
+        answers.push(a);
+        process.stdout.write(`  ${answers.length}/${cases.length} ${c.id}: ${a.error ? a.error : (a.ms / 1000).toFixed(1) + ' s'}\n`);
+      }
+      const errors = answers.filter((a) => a.error);
+      const trimmed = answers.filter((a) => a.task).length;
+      stage(5, 'Engine run', 'PASS', `${STAND_IN ? 'stand-in model (tests the Chrome path, not a model)' : 'Chrome built-in AI'} in ${browser.product}: ${answers.length} answers, ${errors.length} ended with an error, ${trimmed} trimmed to fit`, errors.map((a) => `${a.id}: ${a.error}${a.detail ? ' (' + a.detail + ')' : ''}`));
+      if (errors.length) object(5, errors.length + ' answers ended with an error', 'counted as blocked in stage 6');
+      if (STAND_IN) object(5, "a stand-in answered, not Chrome's model", 'release not cleared');
+      else if (!native) object(5, "LanguageModel on the lab page is not Chrome's own", 'release not cleared');
     }
   } else if (ENGINE === 'lite') {
     const engDir = path.join(__dirname, 'engine-ext');
@@ -246,7 +300,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   const matrix = {};
   let enabled = new Set();
   if (answers.length) {
-    gated = await lab.evalGate(answers.map((a) => ({ id: a.id, answer: a.answer })));
+    gated = await lab.evalGate(answers.map((a) => ({ id: a.id, answer: a.answer, task: a.task })));
     const byId = Object.fromEntries(cases.map((c) => [c.id, c]));
     for (const r of gated.results) {
       const c = byId[r.id];
@@ -342,7 +396,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
     details.push(`${comboGate.results.length - comboLeaks.length}/${comboGate.results.length} random double mistakes blocked (seed ${SEED})`);
     for (const l of comboLeaks.slice(0, 10)) details.push(`FAIL double mistake in ${l.id} shown`);
     // Same answers through the Node copy of the gate: the two must agree (no browser-only surprises).
-    const nodeVerdicts = answers.map((a) => (a.answer ? G.check(a.answer, cases.find((c) => c.id === a.id), { tabNames }).verdict : 'blocked'));
+    const nodeVerdicts = answers.map((a) => (a.answer ? G.check(a.answer, a.task || cases.find((c) => c.id === a.id), { tabNames }).verdict : 'blocked'));
     const disagree = gated.results.map((r, i) => ({ ...r, node: nodeVerdicts[i] })).filter((r) => r.verdict !== r.node);
     details.push(`browser and Node gates agree on ${gated.results.length - disagree.length}/${gated.results.length} answers`);
     for (const d of disagree.slice(0, 5)) details.push(`WARN ${d.id}: browser ${d.verdict}, Node ${d.node} (Node has no CSS.supports)`);
@@ -366,14 +420,8 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   // ---------- Verdict and report ----------
   const failedStages = stages.filter((s) => s.status === 'FAIL');
   const skipped = stages.filter((s) => s.status === 'SKIPPED');
-  const real = ENGINE !== 'fake' && answers.length > 0;
-  let verdict;
-  if (failedStages.length) verdict = 'NOT CLEARED: ' + failedStages.length + ' stage(s) failed';
-  else if (ONLY.length) verdict = 'SUBSET RUN: ' + cases.length + ' cases only, so this is not a release decision';
-  else if (REPLAY) verdict = 'REPLAY PASSED: saved answers re-checked; run the engine fresh against this checkout for a release decision';
-  else if (!real) verdict = 'HARNESS OK: no real engine answered, so this is not a release decision';
-  else if (skipped.length) verdict = 'NOT CLEARED: ' + skipped.length + ' stage(s) skipped';
-  else verdict = "CLEARED for this engine (pending the maintainer's sign-off)";
+  const real = V.realEngine({ engine: ENGINE, answers, standIn: STAND_IN, native: lab.chrome.native });
+  const verdict = V.verdictOf({ failed: failedStages.length, skipped: skipped.length, subset: ONLY.length ? cases.length : 0, replay: !!REPLAY, real });
   const outDir = path.join(__dirname, 'report', `${ENGINE}-${started.toISOString().replace(/[:.]/g, '-')}`);
   fs.mkdirSync(outDir, { recursive: true });
   const checkout = (() => {
@@ -382,12 +430,13 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
       return git('rev-parse', '--short', 'HEAD') + (git('status', '--porcelain') ? ' + uncommitted changes' : '');
     } catch { return 'unknown (not a git checkout)'; }
   })();
-  const report = { verdict, engine: ENGINE, devforge: { root: ROOT, commit: checkout }, golden: GOLDEN, inputs, started: started.toISOString(), finished: new Date().toISOString(), seed: SEED, cases: cases.length, plantedMistakes: mutantCount, modelLoadMs: loadMs, stages, objections, matrix, results: gated.results };
+  const report = { verdict, engine: ENGINE, devforge: { root: ROOT, commit: checkout }, golden: GOLDEN, browser: { ...browser, chromeAI: lab.chrome }, inputs, started: started.toISOString(), finished: new Date().toISOString(), seed: SEED, cases: cases.length, plantedMistakes: mutantCount, modelLoadMs: loadMs, stages, objections, matrix, results: gated.results };
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 1));
   fs.writeFileSync(path.join(outDir, 'answers.json'), JSON.stringify(answers, null, 1));
   const md = [
     `# DevForge AI release gate: ${ENGINE}`, '', `**Verdict: ${verdict}**`, '',
     `Run ${started.toISOString()} · DevForge ${checkout} · ${cases.length} cases · ${mutantCount} planted mistakes · seed ${SEED}`, '',
+    `Browser ${browser.product}${browser.attached ? ' (attached)' : ''} · Chrome built-in AI: ${lab.chrome.state}${lab.chrome.native || lab.chrome.state === 'absent' ? '' : " (not Chrome's own)"}${STAND_IN ? ' · stand-in model' : ''}`, '',
     '| Stage | Result | Summary |', '|---|---|---|',
     ...stages.map((s) => `| ${s.n}. ${s.name} | ${s.status} | ${s.summary.replace(/\|/g, '/')} |`), '',
     '## Objections raised', '',
@@ -398,9 +447,12 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   ].join('\n');
   fs.writeFileSync(path.join(outDir, 'report.md'), md);
   if (flag('save-baseline') && answers.length) fs.writeFileSync(BASELINE, JSON.stringify(report, null, 1));
-  await labRun.ctx.close();
+  // Leave an attached Chrome running (the maintainer closes it); a launched one is ours to close.
+  if (CONNECT) await labPage.close();
+  else await labRun.ctx.close();
   console.log('\n' + verdict + '\nreport: ' + path.join(outDir, 'report.md'));
   process.exitCode = failedStages.length ? 1 : 0;
+  if (CONNECT) process.exit(); // the CDP connection would keep Node waiting
 })().catch((e) => {
   console.error('FAILED', e.stack || e);
   process.exit(2); // a browser may still be open; do not hang the CI job

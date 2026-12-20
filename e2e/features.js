@@ -72,6 +72,8 @@ async function openPanel(env, targetUrl, opts = {}) {
       window.__ttv.push(e.violatedDirective + ' ' + (e.sample || '') + ' [' + (e.sourceFile || 'no source') + ':' + e.lineNumber + ':' + e.columnNumber + ' blocked=' + e.blockedURI + ']')
     );
   });
+  // A stand-in for a browser API the test needs (the fake Chrome model); never part of the extension.
+  if (opts.initScript) await panel.addInitScript(opts.initScript);
   const errors = [];
   panel.on('pageerror', (e) => errors.push(e.message));
   await panel.goto(`chrome-extension://${env.id}/sidepanel.html`);
@@ -4020,6 +4022,15 @@ async function main() {
       const back = await overlay();
       check('hovering a row over a selection shows the row element, and a scroll keeps that label', hovered.text === wantBody && scrolled.text === wantBody, JSON.stringify({ hovered, scrolled }));
       check('leaving the tree gives the box back to the selected element', back.shown && back.text === 'selected', JSON.stringify(back));
+      // A row with no box (<head>) hides the box while hovered; leaving the tree brings "selected" back.
+      const headRow = panel.locator('#insp-tree .n', { hasText: '<head' }).first();
+      await headRow.hover();
+      await panel.waitForTimeout(400);
+      const onHead = await overlay();
+      await panel.mouse.move(2, 2);
+      await panel.waitForTimeout(400);
+      const afterHead = await overlay();
+      check('a selection hidden while a row with no box is hovered comes back when the mouse leaves the tree', !onHead.shown && afterHead.shown && afterHead.text === 'selected', JSON.stringify({ onHead, afterHead }));
       check('no panel errors while hovering', errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();
@@ -4242,6 +4253,201 @@ async function main() {
       const shotSaid = cmpSaid.map((t) => /^screenshot difference: ([\d.]+) % of pixels$/.exec(t)).find(Boolean);
       check('the screenshot difference is the one the tab shows', !!pct && +pct[1] > 0 && !!shotSaid && shotSaid[1] === pct[1], cmp.shot + ' | ' + cmpSaid.join(' | '));
       check('no errors while building the AI tasks', errors.length === 0, errors.join('\n'));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- AI engine: Chrome's built-in model, driven through a stand-in model ---------- */
+    console.log('\nAI engine: Chrome built-in model (a stand-in model; the real one is checked on a qualifying computer)');
+    if (run('AIEngine')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const { cases } = require('../tools/ai-eval/golden/cases.json');
+      const perfCase = cases.find((c) => c.id === 'perf-lcp');
+      const cssCase = cases.find((c) => c.id === 'css-specificity');
+      const chunks = (a, n) => {
+        const t = JSON.stringify(a);
+        const out = [];
+        for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n));
+        return out;
+      };
+      const kinds = new Set();
+
+      // This browser's own API, if it has one: the options are accepted and nothing starts a download.
+      {
+        const { panel, target, errors } = await openPanel(env, vuln);
+        const real = await panel.evaluate(async (c) => {
+          const has = 'LanguageModel' in self;
+          const s = await DFAIEngine.state();
+          const a = has && s.state !== 'available' ? await DFAIEngine.ask(c) : null;
+          delete window.LanguageModel;
+          delete window.Summarizer;
+          return { has, s, a, absent: await DFAIEngine.state(), none: await DFAIEngine.ask(c), sum: await DFAIEngine.summarize('x') };
+        }, perfCase);
+        [real.a, real.none].forEach((x) => x && kinds.add(x.error));
+        console.log('  (this browser: LanguageModel ' + (real.has ? '"' + real.s.state + '"' : 'not present') + ')');
+        check('this browser answers the availability question without an error', real.s.state !== 'error', JSON.stringify(real.s));
+        if (real.a) check('with no model downloaded, a task gets "unavailable" or "not ready" and starts no download', ['unavailable', 'not-ready'].includes(real.a.error), JSON.stringify(real.a));
+        check('without the API the engine says "absent", answers nothing and does not throw', real.absent.state === 'absent' && real.none.error === 'absent' && real.sum === null, JSON.stringify(real));
+        check('no panel errors with or without the API', errors.length === 0, errors.join(' | '));
+        await target.close();
+        await panel.close();
+      }
+
+      const { panel, target, errors } = await openPanel(env, vuln, { initScript: installFakeLM });
+
+      // A task, streamed: the prompt and schema are DevForge's own, the answer arrives claim by claim.
+      const one = await panel.evaluate(
+        async ({ c, reply }) => {
+          window.__lm.reply = reply;
+          const views = [];
+          const s = await DFAIEngine.state();
+          const a = await DFAIEngine.ask(c, { onView: (v) => views.push(v) });
+          const again = await DFAIEngine.ask(c);
+          return { s, a, again, views, log: window.__lm.log, prompt: DFAITasks.prompt(c).text, schema: DFAITasks.schema(c), system: DFAITasks.system(), opts: JSON.stringify(DFAIEngine.OPTS), gate: DFAIGate.check(a.answer, a.task, { tabNames: DFGuide.CARDS.map((x) => x.name) }) };
+        },
+        { c: perfCase, reply: chunks(perfCase.goodAnswer, 7) }
+      );
+      [one.a, one.again].forEach((x) => kinds.add(x.error));
+      const created = one.log.create.map((x) => JSON.parse(x));
+      check('the state comes from availability() with the text-in, text-out English options', one.s.state === 'available' && one.log.availability[0] === one.opts, JSON.stringify(one.log.availability));
+      check('the session is created with the same options and the standing instructions as its system prompt', created.length === 1 && JSON.stringify(created[0].expectedInputs) === JSON.stringify(JSON.parse(one.opts).expectedInputs) && created[0].initialPrompts.length === 1 && created[0].initialPrompts[0].role === 'system' && created[0].initialPrompts[0].content === one.system, JSON.stringify(created).slice(0, 600));
+      check('the model gets the task\'s own prompt, and the schema as an object', one.log.prompts[0].text === one.prompt && one.log.prompts[0].constraintIsObject && JSON.stringify(one.log.prompts[0].constraint) === JSON.stringify(one.schema), JSON.stringify(one.log.prompts[0]).slice(0, 400));
+      check('the answer is the streamed JSON, nothing trimmed', !one.a.error && JSON.stringify(one.a.answer) === JSON.stringify(perfCase.goodAnswer) && one.a.trimmed === false, JSON.stringify(one.a).slice(0, 600));
+      const firstHead = one.views.findIndex((v) => v.headline);
+      const firstClaim = one.views.findIndex((v) => v.claims.length);
+      check('the headline and the claim show while the answer is still streaming', firstHead > 0 && firstClaim > 0 && firstHead < one.views.length - 1 && firstClaim < one.views.length - 1 && one.views[firstHead].headline === perfCase.goodAnswer.headline, `${firstHead} ${firstClaim} of ${one.views.length}`);
+      check('the gate checks the answer against the task the model saw', one.gate.verdict === 'verified' || one.gate.verdict === 'notes', JSON.stringify(one.gate));
+      check('one primed session serves both tasks; each task gets a clone that is destroyed', one.log.create.length === 1 && one.log.clones === 2 && one.log.destroyed === 2, JSON.stringify(one.log));
+
+      // Stop: the user's stop ends the task as "stopped" and the clone is still destroyed.
+      const stop = await panel.evaluate(async ({ c, reply }) => {
+        window.__lm.reply = reply;
+        window.__lm.chunkMs = 40;
+        const ctl = new AbortController();
+        setTimeout(() => ctl.abort(), 100);
+        const d0 = window.__lm.log.destroyed;
+        const a = await DFAIEngine.ask(c, { signal: ctl.signal });
+        window.__lm.chunkMs = 5;
+        return { a, destroyed: window.__lm.log.destroyed - d0 };
+      }, { c: perfCase, reply: chunks(perfCase.goodAnswer, 3) });
+      kinds.add(stop.a.error);
+      check('a stopped task says "stopped" and gives its clone back', stop.a.error === 'stopped' && stop.destroyed === 1, JSON.stringify(stop));
+
+      // A runaway answer: reading stops at the length cap, the stream is cancelled and the clone given back.
+      const runaway = await panel.evaluate(async ({ c }) => {
+        window.__lm.reply = Array.from({ length: 40 }, () => '{"headline":"' + 'x'.repeat(1000));
+        const l = window.__lm.log;
+        const [p0, c0, d0] = [l.pulled, l.cancelled, l.destroyed];
+        const a = await DFAIEngine.ask(c);
+        return { error: a.error, detail: a.detail, pulled: l.pulled - p0, cancelled: l.cancelled - c0, destroyed: l.destroyed - d0 };
+      }, { c: perfCase });
+      check('an answer longer than the cap stops reading, cancels the stream and gives its clone back', runaway.error === 'failed' && /longer than/.test(runaway.detail) && runaway.pulled < 40 && runaway.cancelled === 1 && runaway.destroyed === 1, JSON.stringify(runaway));
+
+      // Too big: optional parts are left out until the prompt fits; when nothing can go, no prompt is sent.
+      const fit = await panel.evaluate(async ({ c, reply }) => {
+        window.__lm.reply = reply;
+        const full = DFAITasks.prompt(c).text.length;
+        const lean = DFAITasks.prompt(DFAITasks.trim(DFAITasks.trim(c))).text.length;
+        window.__lm.contextWindow = Math.ceil(lean / 4) + 2;
+        const a = await DFAIEngine.ask(c);
+        const sent = window.__lm.log.prompts[window.__lm.log.prompts.length - 1].text;
+        window.__lm.contextWindow = 10;
+        const n = window.__lm.log.prompts.length;
+        const none = await DFAIEngine.ask(c);
+        const after = window.__lm.log.prompts.length;
+        // Chrome versions that name it inputQuota: the same trimming.
+        window.__lm.oldNames = true;
+        window.__lm.contextWindow = Math.ceil(lean / 4) + 2;
+        DFAIEngine.reset();
+        const old = await DFAIEngine.ask(c);
+        window.__lm.oldNames = false;
+        window.__lm.contextWindow = 4000;
+        DFAIEngine.reset();
+        return { full, lean, a, sentOk: sent === DFAITasks.prompt(a.task).text, none, sentNone: after - n, old };
+      }, { c: cssCase, reply: chunks(cssCase.goodAnswer, 9) });
+      [fit.a, fit.none, fit.old].forEach((x) => kinds.add(x.error));
+      check('a prompt too large for the model loses the page data, whole, and keeps the evidence', fit.full > fit.lean && !fit.a.error && fit.a.trimmed && fit.sentOk && !fit.a.task.context.css && !fit.a.task.context.html && fit.a.task.evidence.length === cssCase.evidence.length, JSON.stringify({ full: fit.full, lean: fit.lean, a: fit.a }).slice(0, 700));
+      check('when nothing more can be left out the task says "too big" and sends nothing', fit.none.error === 'too-big' && fit.sentNone === 0, JSON.stringify(fit.none).slice(0, 300));
+      check('the older inputQuota names are read the same way', !fit.old.error && fit.old.trimmed, JSON.stringify(fit.old).slice(0, 300));
+
+      // Errors while in use: a removed model sends the panel back to the status; another error does not.
+      const fails = await panel.evaluate(async ({ c, reply }) => {
+        window.__lm.reply = reply;
+        const c0 = window.__lm.log.create.length;
+        window.__lm.failAfter = { chunks: 2, name: 'UnknownError' };
+        const other = await DFAIEngine.ask(c);
+        const keptPrimed = window.__lm.log.create.length === c0 + 1;
+        window.__lm.failAfter = { chunks: 3, removeModel: true };
+        const removed = await DFAIEngine.ask(c);
+        const stateAfter = (await DFAIEngine.state()).state;
+        window.__lm.failAfter = null;
+        window.__lm.state = 'available';
+        const back = await DFAIEngine.ask(c);
+        const reprimed = window.__lm.log.create.length === c0 + 2;
+        DFAIEngine.reset();
+        window.__lm.createError = 'NotSupportedError';
+        const notSupported = await DFAIEngine.ask(c);
+        window.__lm.createError = null;
+        const recovered = await DFAIEngine.ask(c);
+        return { other, keptPrimed, removed, stateAfter, back, reprimed, notSupported, recovered };
+      }, { c: perfCase, reply: chunks(perfCase.goodAnswer, 7) });
+      Object.values(fails).forEach((x) => x && x.error !== undefined && kinds.add(x.error));
+      check('an error mid-answer with the model still there is "failed", and the primed session stays', fails.other.error === 'failed' && fails.keptPrimed, JSON.stringify(fails.other));
+      check('a model removed mid-answer is "model-removed"; the next task primes a new session', fails.removed.error === 'model-removed' && fails.stateAfter === 'unavailable' && !fails.back.error && fails.reprimed, JSON.stringify(fails).slice(0, 600));
+      check('a refused session is "not supported", and the next task tries again', fails.notSupported.error === 'not-supported' && !fails.recovered.error, JSON.stringify(fails.notSupported) + JSON.stringify(fails.recovered).slice(0, 200));
+
+      // Download: a task never starts one; download() needs a click and reports progress from 0 to 1.
+      const dl = await panel.evaluate(async (c) => {
+        DFAIEngine.reset();
+        window.__lm.state = 'downloadable';
+        const c0 = window.__lm.log.create.length;
+        const task = await DFAIEngine.ask(c);
+        const noCreate = window.__lm.log.create.length === c0;
+        // Playwright runs evaluate() as a user gesture, so the stand-in is told to refuse the way Chrome
+        // refuses a download that did not come from a click.
+        window.__lm.createError = 'NotAllowedError';
+        const noClick = await DFAIEngine.download(() => {});
+        window.__lm.createError = null;
+        const b = document.createElement('button');
+        b.id = 'fake-dl';
+        b.textContent = 'download';
+        Object.assign(b.style, { position: 'fixed', top: '0', left: '0', zIndex: '99999' });
+        window.__prog = [];
+        b.addEventListener('click', () => DFAIEngine.download((p) => window.__prog.push(p)).then((r) => (window.__dl = r)));
+        document.body.append(b);
+        return { task, noCreate, noClick };
+      }, perfCase);
+      await panel.click('#fake-dl');
+      await panel.waitForFunction(() => window.__dl, null, { timeout: 5000 });
+      const dl2 = await panel.evaluate(async () => {
+        document.getElementById('fake-dl').remove();
+        const created = JSON.parse(window.__lm.log.create[window.__lm.log.create.length - 1]);
+        return { dl: window.__dl, prog: window.__prog, state: (await DFAIEngine.state()).state, monitored: created.monitor, system: created.initialPrompts[0].content === DFAITasks.system() };
+      });
+      [dl.task, dl.noClick].forEach((x) => kinds.add(x.error));
+      check('a task with the model not downloaded says "not ready" and starts no download', dl.task.error === 'not-ready' && dl.noCreate, JSON.stringify(dl));
+      check('Chrome\'s refusal of a download without a click comes back as "needs a click"', dl.noClick.error === 'needs-click', JSON.stringify(dl.noClick));
+      check('a download from a click reports progress from 0 to 1 and leaves the model ready', dl2.dl.ok && JSON.stringify(dl2.prog) === '[0,0.5,1]' && dl2.state === 'available' && dl2.monitored && dl2.system, JSON.stringify(dl2));
+
+      // Summarizer: key points in plain text, same options both times; never a download.
+      const sum = await panel.evaluate(async () => {
+        window.__lm.log.summarize = [];
+        const text = await DFAIEngine.summarize('Heading A was removed. Heading B was added.');
+        const log = window.__lm.log.summarize.slice();
+        window.__lm.summaryState = 'downloadable';
+        window.__lm.log.summarize = [];
+        const none = await DFAIEngine.summarize('x');
+        return { text, log, none, noneLog: window.__lm.log.summarize, opts: JSON.stringify(DFAIEngine.SUMMARY) };
+      });
+      check('the summary uses key points in plain text, with the same options for availability and create', sum.text === 'Two headings changed.' && sum.log[0] === 'availability ' + sum.opts && sum.log[1] === 'create ' + sum.opts && sum.log.includes('destroy') && JSON.parse(sum.opts).type === 'key-points' && JSON.parse(sum.opts).format === 'plain-text', JSON.stringify(sum));
+      check('with the Summarizer not downloaded there is no summary and no download', sum.none === null && sum.noneLog.length === 1, JSON.stringify(sum.noneLog));
+
+      kinds.delete(null);
+      kinds.delete(undefined);
+      const messages = await panel.evaluate(() => DFAIEngine.MESSAGES);
+      const unsaid = [...kinds].filter((k) => !messages[k]);
+      check('every way a task can end has a plain message for the panel', kinds.size >= 7 && unsaid.length === 0, [...kinds].join(',') + ' missing: ' + unsaid.join(','));
+      check('no panel errors while driving the engine', errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();
     }

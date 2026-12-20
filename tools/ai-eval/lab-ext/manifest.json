@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DevForge AI release lab",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+dR9pzqSNwEwmsx2Ohxnh6OmMuEIqY1zbFG9i5ei5wPChOIcfyuTAtc5tRwfKLH3OG8Qw5/jenVJlpOgbaWu6YPBKClQdLO77qBILPlC+X9uudDGnZhlSk3xJWNrmOpeR2H1rj19AAjxa8iIIfJoXGWySixf8UnnyfuRQe/Vv6eol8eREmOuDWK5ni01QEksSVc53JjabAPlMBnxf7+BT59zLK0DgsFLqTEoL5VkWyQ67gfZed0Qd0oYmuNZZhicWX75kbNRZciVujJMERep87VY9ipUzLQcflRs3lgJcoxxBMmigFEGE6AcoTorbjbCzLeHw19dIhB274r0m6aeQwIDAQAB",
   "version": "1.0.0",
   "description": "Runs the browser-side checks of the AI release gate under DevForge's own extension-page policy.",
   "background": { "service_worker": "sw.js" },
