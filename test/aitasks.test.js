@@ -95,6 +95,27 @@ test('security: findings from the real scanner become evidence with their key na
   }
 });
 
+// The Security tab scans with the page address as the resource of each header finding. A key fact
+// the evidence text does not show is one no answer can state, so the facts alone must still pass.
+test('security: a finding with an address the evidence text does not show still has answers that pass', () => {
+  const page = 'https://shop.example/account';
+  const findings = Scan.analyzeHeaders({}, { https: true, resource: page });
+  assert.ok(findings.length >= 3 && findings.every((f) => f.resource === page && !String(f.evidence).includes(page)));
+  for (const f of findings) {
+    const t = T.build('security', f);
+    const said = t.evidence.map((e) => e.text).join('\n');
+    for (const r of t.required) assert.ok(r.any.some((x) => said.includes(x)), f.id + ': ' + JSON.stringify(r));
+    factsCardPasses(t);
+  }
+  // A long address is cut to fit, and what is required is what the text shows.
+  const long = { ...findings[0], resource: 'https://shop.example/' + 'a'.repeat(600), title: 'Something on this address', evidence: 'Seen once.' };
+  const lt = T.build('security', long);
+  assert.ok(lt.evidence.every((e) => e.text.length <= 520), lt.evidence.map((e) => e.text.length).join());
+  factsCardPasses(lt);
+  const csp = T.build('security', findings.find((f) => f.id === 'csp-missing'));
+  assert.equal(ok({ headline: 'The page has no Content-Security-Policy header.', claims: [{ text: 'DevForge saw no Content-Security-Policy header.', kind: 'fact', evidence: ['E2'] }] }, csp).verdict, 'verified');
+});
+
 test('perf: times read as the Perf tab shows them, and the number is the key fact', () => {
   const lcp = T.build('perf', { metric: 'lcp', value: 3812, rating: 'poor', element: 'img.hero' });
   assert.equal(lcp.evidence[0].text, 'LCP 3.81 s, rated poor (good is 2.50 s or less)');
