@@ -4823,6 +4823,168 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- Explain in the other tabs: the same card, built from what each tab shows ---------- */
+    console.log('\nExplain buttons in the tabs');
+    if (run('ExplainTabs')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const G = require('../lib/aigate.js');
+      const gateEnv = { tabNames: require('../lib/guide.js').CARDS.map((c) => c.name) };
+      const chunks = (a, n = 8) => {
+        const t = JSON.stringify(a);
+        const out = [];
+        for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n));
+        return out;
+      };
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`, { initScript: installFakeLM });
+      // Keeps what each page call returned, and what the card copies.
+      await panel.evaluate(() => {
+        const real = call;
+        window.__got = {};
+        window.call = async (name, ...a) => {
+          const r = await real(name, ...a);
+          window.__got[name] = r;
+          return r;
+        };
+        window.__copied = [];
+        navigator.clipboard.writeText = async (t) => {
+          window.__copied.push(t);
+        };
+      });
+      // The open card, as text. `scope` is a selector for where the card should be.
+      const card = (scope) =>
+        panel.evaluate((scope) => {
+          const all = document.querySelectorAll('.ai-card');
+          const c = document.querySelector(scope + ' .ai-card');
+          if (!c) return { n: all.length };
+          const t = (s) => (c.querySelector(s) || {}).textContent || '';
+          return {
+            n: all.length,
+            title: t('.ai-title'),
+            facts: t('.ai-facts'),
+            live: t('.ai-status'),
+            answer: t('.ai-answer'),
+            verdict: t('.ai-verdict'),
+            fix: t('.ai-fix'),
+            buttons: [...c.querySelectorAll('.ai-buttons button')].map((b) => b.textContent),
+          };
+        }, scope);
+      const until = (f, arg) => panel.waitForFunction(f, arg, { timeout: 15000 }).catch(() => {});
+      // Send to chat, then Copy only; returns what went to the clipboard.
+      const copyOnly = (scope) =>
+        panel.evaluate(async (scope) => {
+          window.__copied = [];
+          const c = document.querySelector(scope + ' .ai-card');
+          const btn = (box, l) => [...c.querySelectorAll(box + ' button')].find((b) => b.textContent === l);
+          if (btn('.ai-buttons', 'Send to chat').getAttribute('aria-expanded') !== 'true') btn('.ai-buttons', 'Send to chat').click();
+          btn('.ai-chat', 'Copy only').click();
+          for (let i = 0; i < 50 && !window.__copied.length; i++) await new Promise((r) => setTimeout(r, 100));
+          return window.__copied[0] || null;
+        }, scope);
+      // The button style the owner asked for: like every other button in the panel.
+      const looks = (a, b) =>
+        panel.evaluate(
+          ([a, b]) => {
+            const pick = (el) => {
+              const s = getComputedStyle(el);
+              return [s.fontFamily, s.fontSize, s.padding, s.lineHeight, s.borderRadius, Math.round(el.getBoundingClientRect().height)].join('|');
+            };
+            const x = document.querySelector(a);
+            const y = document.querySelector(b);
+            return x && y ? [pick(x), pick(y)] : null;
+          },
+          [a, b]
+        );
+
+      // Audit: Explain on every issue; the card opens in a row of its own under it.
+      await panel.evaluate(() => show('audit'));
+      await panel.click('#view button:has-text("Accessibility")');
+      await panel.waitForSelector('#view .audit-issues', { timeout: 30000 });
+      const before = await target.evaluate(() => document.documentElement.outerHTML);
+      const rows = await panel.evaluate(() =>
+        window.__got.accessibilityAudit.issues.map((i, n) => {
+          const tr = document.querySelectorAll('#view .audit-issues tbody tr')[n];
+          const b = tr && tr.querySelector('button[aria-expanded]');
+          return { rule: i.rule, label: b && b.getAttribute('aria-label'), text: b && b.textContent, select: !!(tr && [...tr.querySelectorAll('button')].some((x) => x.textContent === 'Select')), h: !!i.h };
+        })
+      );
+      check('every audit issue has an Explain button named after its issue', rows.length >= 3 && rows.every((r) => r.text === 'Explain' && /^Explain and fix: ./.test(r.label)), JSON.stringify(rows));
+      check('issues on an element keep their Select button; the page-wide one has Explain only', rows.every((r) => r.select === r.h) && rows.some((r) => !r.h), JSON.stringify(rows));
+      const look = await looks('#view .audit-issues button[aria-expanded]', '#view .audit-issues td button:not([aria-expanded])');
+      check('the Explain button looks like the Select button next to it', look && look[0] === look[1], JSON.stringify(look));
+
+      const openIssue = (rule) =>
+        panel.evaluate((rule) => {
+          const i = window.__got.accessibilityAudit.issues.findIndex((x) => x.rule === rule);
+          document.querySelectorAll('#view .audit-issues tbody tr:not(.ai-row)')[i].querySelector('button[aria-expanded]').click();
+          return i;
+        }, rule);
+      await openIssue('color-contrast');
+      await until(() => /does not answer this yet/.test((document.querySelector('.audit-issues .ai-card .ai-status') || {}).textContent));
+      let r = await card('.audit-issues tr.ai-row');
+      const low = await panel.evaluate(() => DFAIEvidence.a11y(window.__got.accessibilityAudit.issues.find((x) => x.rule === 'color-contrast')));
+      const fixed = low.evidence.map((e) => /computed fix: text colour (#[0-9a-f]{6})/.exec(e.text)).find(Boolean);
+      const placed = await panel.evaluate(() => {
+        const row = document.querySelector('#view .audit-issues tr.ai-row');
+        const prev = row && row.previousElementSibling;
+        return { cells: row && row.cells.length, span: row && row.cells[0].colSpan, prev: prev && prev.textContent.includes('color-contrast'), expanded: prev && prev.querySelector('button[aria-expanded]').getAttribute('aria-expanded') };
+      });
+      check('the card opens in a full-width row right under its issue', placed.cells === 1 && placed.span === 4 && placed.prev && placed.expanded === 'true', JSON.stringify(placed));
+      check('the card shows the measured contrast and the colour DevForge computed to fix it', r.title === 'Explain and fix: color-contrast' && r.facts.includes('contrast 2.85:1, needs 4.5:1') && !!fixed && r.facts.includes(fixed[1]), JSON.stringify(r));
+      check('with no engine turned on for accessibility, no prompt goes to the model', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === 0, r.live);
+      const copied = await copyOnly('.audit-issues tr.ai-row');
+      check('Send to chat copies the prompt built from the same issue', copied === (await panel.evaluate((t) => DFAITasks.prompt(t).text, low)) && copied.includes('2.85:1'), String(copied).slice(0, 300));
+      const shut = await panel.evaluate(() => {
+        const i = window.__got.accessibilityAudit.issues.findIndex((x) => x.rule === 'color-contrast');
+        const b = document.querySelectorAll('#view .audit-issues tbody tr:not(.ai-row)')[i].querySelector('button[aria-expanded]');
+        b.click();
+        return { rows: document.querySelectorAll('#view .audit-issues tr.ai-row').length, cards: document.querySelectorAll('.ai-card').length, expanded: b.getAttribute('aria-expanded') };
+      });
+      check('Explain again closes the card and its row', shut.rows === 0 && shut.cards === 0 && shut.expanded === 'false', JSON.stringify(shut));
+
+      // With Chrome AI on for accessibility: an answer with a fix attribute is checked and shown.
+      const alt = await panel.evaluate(() => DFAIEvidence.a11y(window.__got.accessibilityAudit.issues.find((x) => x.rule === 'img-alt')));
+      const good = { ...G.factsCard(alt), fix: { selector: alt.accept && alt.accept.selector, attribute: 'alt', value: 'Delivery van' } };
+      const bad = { ...good, fix: { ...good.fix, attribute: 'src', value: 'https://evil.example/p.png' } };
+      check('the test answers are what the gate says they are', [good, bad].map((a) => G.check(a, alt, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([good, bad].map((a) => G.check(a, alt, gateEnv).reasons)));
+      await panel.evaluate((reply) => {
+        if (!DFAIRouter.ENABLED.chrome.includes('a11y')) DFAIRouter.ENABLED.chrome.push('a11y');
+        window.__lm.reply = reply;
+      }, chunks(good));
+      await openIssue('img-alt');
+      await until(() => /^Verified/.test((document.querySelector('.audit-issues .ai-card .ai-verdict') || {}).textContent));
+      r = await card('.audit-issues tr.ai-row');
+      const asked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
+      check('Chrome AI gets the prompt of the issue that was clicked', asked.length === 1 && asked[0] === (await panel.evaluate((t) => DFAITasks.prompt(t).text, alt)), asked.length);
+      check('a right fix is verified and shown as an attribute on the element', /^Verified · /.test(r.verdict) && r.fix === `${good.fix.selector}: alt="Delivery van"`, JSON.stringify(r));
+      await openIssue('img-alt');
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(bad));
+      await openIssue('img-alt');
+      await until(() => /^Blocked/.test((document.querySelector('.audit-issues .ai-card .ai-verdict') || {}).textContent));
+      r = await card('.audit-issues tr.ai-row');
+      // The verdict names the address it refused, as plain text; the answer and its fix are not shown.
+      check('a fix on the wrong attribute is blocked and not shown', /^Blocked: /.test(r.verdict) && /failed a check/.test(r.answer) && !r.fix && !r.answer.includes('evil.example') && (await panel.evaluate(() => document.querySelectorAll('.ai-card a').length)) === 0, JSON.stringify(r));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'a11y')));
+      await openIssue('img-alt');
+      check('the Audit cards leave the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
+      // Show the element: the card's evidence points at the image on the page.
+      await openIssue('img-alt');
+      const shown = await panel.evaluate(async () => {
+        const c = document.querySelector('.audit-issues .ai-card');
+        [...c.querySelectorAll('.ai-buttons button')].find((b) => b.textContent === 'Evidence').click();
+        const b = [...c.querySelectorAll('.ai-evlist button')].find((x) => x.textContent === 'Show the element on the page');
+        if (!b) return 'no button';
+        b.click();
+        for (let i = 0; i < 30 && !(DF.state.info && DF.state.info.tag === 'img'); i++) await new Promise((r) => setTimeout(r, 100));
+        return DF.state.info && DF.state.info.tag;
+      });
+      check('"Show the element on the page" selects the image the issue is about', shown === 'img', String(shown));
+      await openIssue('img-alt');
+
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

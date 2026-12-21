@@ -215,6 +215,15 @@ function measure() {
       await settle();
       note('css > answer card (' + stage + ')' + tag, w, await panel.evaluate(measure));
     }
+    // The same card inside the Audit tab's issue table.
+    for (const stage of ['answer', 'checks']) {
+      await panel.evaluate(() => show('audit'));
+      await panel.locator('#view button', { hasText: 'Accessibility' }).first().click();
+      await panel.waitForSelector('#view .audit-issues', { timeout: 30000 });
+      await panel.evaluate(openAnswerCard, { stage, where: 'audit' });
+      await settle();
+      note('audit > answer card (' + stage + ')' + tag, w, await panel.evaluate(measure));
+    }
     for (const [t, label] of ACTIONS) {
       await panel.evaluate((x) => show(x), t);
       await panel.waitForTimeout(300);
@@ -225,7 +234,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 2} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 4} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();

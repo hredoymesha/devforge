@@ -344,5 +344,35 @@ const DFAICard = (() => {
     return root;
   }
 
-  return { open, ENGINES };
+  /*
+   * A button that opens the card under it and closes it again. place(card, button) puts the card on
+   * the page and returns what to remove on close (the card, or a table row holding it).
+   * attrs: other button attributes, such as class and aria-label.
+   */
+  function button(label, spec, place, attrs = {}) {
+    let shown = null;
+    return h(
+      'button',
+      {
+        ...attrs,
+        'aria-expanded': 'false',
+        on: {
+          click: (e) => {
+            const b = e.currentTarget;
+            const was = shown && shown.isConnected;
+            if (shown) shown.remove();
+            shown = null;
+            b.setAttribute('aria-expanded', 'false');
+            if (was) return;
+            const card = open(typeof spec === 'function' ? spec() : spec);
+            shown = place(card, b) || card;
+            b.setAttribute('aria-expanded', 'true');
+          },
+        },
+      },
+      label
+    );
+  }
+
+  return { open, button, ENGINES };
 })();

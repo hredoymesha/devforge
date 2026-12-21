@@ -62,11 +62,20 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
         const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.target.join(' ') + ' :: ' + (n.any[0] || n.all[0] || n.none[0] || {}).message) })); });
         for (const v of res) rows.push({ theme, w, tab: 'css > answer card (' + stage + ')', ...v });
       }
+      // The same card inside the Audit tab's issue table (the test page has no lang attribute).
+      for (const stage of ['answer', 'checks']) {
+        await panel.evaluate(() => show('audit'));
+        await panel.locator('#view button', { hasText: 'Accessibility' }).first().click();
+        await panel.waitForSelector('#view .audit-issues', { timeout: 30000 });
+        await panel.evaluate(openAnswerCard, { stage, where: 'audit' });
+        const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.target.join(' ') + ' :: ' + (n.any[0] || n.all[0] || n.none[0] || {}).message) })); });
+        for (const v of res) rows.push({ theme, w, tab: 'audit > answer card (' + stage + ')', ...v });
+      }
     }
   }
   const bad = rows.filter((r) => r.impact === 'serious' || r.impact === 'critical' || process.argv.includes('--strict'));
   for (const r of rows) console.log(`${r.impact || '?'}\t${r.id}\t${r.tab}/${r.theme}/${r.w}px\t${plural(r.n, 'node')}\t${r.sample[0] || ''}`);
-  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels and the answer card x 2 themes x 2 widths`);
+  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels and the answer card (CSS and Audit) x 2 themes x 2 widths`);
   process.exitCode = bad.length ? 1 : 0;
   await ctx.close(); srv.close(); fs.rmSync(dest, { recursive: true, force: true });
 })().catch((e) => { console.error('ERR', e); process.exit(1); });

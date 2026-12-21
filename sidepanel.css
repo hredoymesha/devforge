@@ -630,8 +630,8 @@ th {
   overflow-x: auto;
 }
 /* Severity and rule names are short words; long code in the Issue column must not squeeze them. */
-table.audit-issues td:nth-child(1),
-table.audit-issues td:nth-child(2) {
+table.audit-issues tr:not(.ai-row) > td:nth-child(1),
+table.audit-issues tr:not(.ai-row) > td:nth-child(2) {
   overflow-wrap: normal;
   white-space: nowrap;
 }
@@ -2285,6 +2285,17 @@ table.pc-cols th:first-child {
 /* AI answer card */
 .ai-card {
   margin: 6px 0;
+}
+/* A card in a table row takes the table's width and never widens it. */
+.ai-row > td > .ai-card {
+  width: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+}
+/* Select and Explain side by side in a table cell, without the row's outer margin. */
+.aud-actions {
+  margin: 0;
+  flex-wrap: nowrap;
 }
 .ai-title {
   font-weight: 600;

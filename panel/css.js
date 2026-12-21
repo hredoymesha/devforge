@@ -480,34 +480,16 @@ function ruleDeclarations(r, winners) {
 // "Explain this property": the answer card for why the selected element has its value, opened at the
 // end of the rule's card. The same button closes it.
 function explainButton(prop) {
-  let open = null;
   const handle = DF.state.h;
-  return h(
-    'button',
-    {
-      class: 'css-explain',
-      'aria-expanded': 'false',
-      'aria-label': 'Explain ' + prop,
-      on: {
-        click: (e) => {
-          const b = e.currentTarget;
-          if (open) {
-            open.remove();
-            open = null;
-            b.setAttribute('aria-expanded', 'false');
-            return;
-          }
-          open = DFAICard.open({
-            title: 'Explain ' + prop,
-            task: () => DFAIEvidence.css(handle, prop),
-            reveal: () => call('select', handle),
-          });
-          b.closest('.card').append(open);
-          b.setAttribute('aria-expanded', 'true');
-        },
-      },
-    },
-    'Explain'
+  return DFAICard.button(
+    'Explain',
+    () => ({
+      title: 'Explain ' + prop,
+      task: () => DFAIEvidence.css(handle, prop),
+      reveal: () => call('select', handle),
+    }),
+    (card, b) => b.closest('.card').append(card),
+    { class: 'css-explain', 'aria-label': 'Explain ' + prop }
   );
 }
 

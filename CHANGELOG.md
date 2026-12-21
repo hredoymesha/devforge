@@ -53,6 +53,10 @@ Not released yet.
   "Verified", "Verified with notes", "Blocked" with the reason, or "Not enough evidence"; each claim is
   marked "verified", "not machine-checked" or "removed" in words, not colour alone. Checks lists every
   check with a Markdown copy, and Save this case keeps the question and answer in the Workspace.
+- Audit: each accessibility issue has an Explain button. The card opens under the issue with the
+  audit's own fix, and for low contrast the nearest text colour that passes, computed by DevForge.
+  A suggested fix must be an attribute that fixes that issue on that element; a file name, a link or
+  the wrong attribute blocks the answer.
 - 👍/👎 on an answer are kept in this browser only (Settings → Temporary data shows them and "Forget
   answer votes" removes them).
 

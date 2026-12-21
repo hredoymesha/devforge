@@ -13,30 +13,39 @@ function issueTable(issues, onSel) {
             i.detail ? h('div', { class: 'mono sev-info' }, String(i.detail).slice(0, 160)) : '',
             i.snippet ? h('div', { class: 'mono sev-info' }, i.snippet) : ''
           ),
-          i.h
-            ? h(
-                'button',
-                {
-                  on: {
-                    click: async () => {
-                      try {
-                        const d = await call('select', i.h);
-                        DF.state.h = d.h;
-                        DF.state.info = d;
-                        await call('highlight', i.h);
-                      } catch (e) {
-                        toast(e.message);
-                      }
-                    },
-                  },
-                },
-                'Select'
-              )
-            : '',
+          h('div', { class: 'row aud-actions' }, i.h ? h('button', { on: { click: () => selectIssue(i) } }, 'Select') : '', explainIssue(i)),
         ]),
         { class: 'audit-issues' }
       )
     : h('div', { class: 'empty sev-info' }, 'No issues found by these checks.');
+}
+async function selectIssue(i) {
+  try {
+    const d = await call('select', i.h);
+    DF.state.h = d.h;
+    DF.state.info = d;
+    await call('highlight', i.h);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+// The answer card for one issue, in a row of its own under it. Its facts carry DevForge's own fix:
+// the audit's, and for low contrast a text colour that passes, computed by DFContrast.
+function explainIssue(i) {
+  return DFAICard.button(
+    'Explain',
+    {
+      title: 'Explain and fix: ' + i.rule,
+      task: async () => DFAIEvidence.a11y(i),
+      reveal: i.h ? () => selectIssue(i) : null,
+    },
+    (card, b) => {
+      const row = h('tr', { class: 'ai-row' }, h('td', { colspan: 4 }, card));
+      b.closest('tr').after(row);
+      return row;
+    },
+    { 'aria-label': 'Explain and fix: ' + i.message }
+  );
 }
 // Style rules whose selector matches nothing on the page now. A guess, and the view says so.
 function unusedCssView(r) {
