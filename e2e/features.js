@@ -5099,6 +5099,67 @@ async function main() {
       await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'perf')));
       await pressPerf('Explain LCP');
 
+      // Compare: Summarise, next to Save Markdown and Save JSON, from the counts the result shows.
+      await panel.evaluate(() => show('compare'));
+      await panel.waitForSelector('#pc-take-a');
+      const snap = async (w) => {
+        await target.bringToFront();
+        const was = await panel.evaluate((W) => PC[W] && PC[W].takenAt, w.toUpperCase());
+        await panel.click('#pc-take-' + w);
+        await panel.waitForFunction(([W, b]) => PC[W] && PC[W].takenAt !== b && !/Taking/.test(document.querySelector('#status').textContent), [w.toUpperCase(), was], { timeout: 40000 });
+        await panel.bringToFront();
+      };
+      await snap('a');
+      await target.evaluate(() => {
+        document.querySelector('main').insertAdjacentHTML('afterbegin', '<h2>Summer offer</h2>');
+        document.querySelector('a[href="/help"]').remove();
+      });
+      await snap('b');
+      await panel.click('#pc-run');
+      await panel.waitForSelector('#pc-summarise', { timeout: 30000 });
+      const pcLook = await looks('#pc-summarise', '#pc-save-json');
+      check('Summarise sits with Save Markdown and Save JSON, at their size and font', pcLook && pcLook[0] === pcLook[1] && (await panel.evaluate(() => document.querySelector('#pc-summarise').parentElement === document.querySelector('#pc-save-json').parentElement)), JSON.stringify(pcLook));
+      const asked2 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      await panel.click('#pc-summarise');
+      await until(() => /does not answer this yet/.test((document.querySelector('#pc-out .ai-card .ai-status') || {}).textContent));
+      r = await card('#pc-out');
+      const pc = await panel.evaluate(() => {
+        const t = DFAIEvidence.compare(PC.result.r, PC.result.sh);
+        const shot = document.querySelector('#pc-shot-part summary');
+        const lists = [...document.querySelectorAll('#pc-out .pc-list li')].map((li) => li.textContent);
+        return { t, prompt: DFAITasks.prompt(t).text, shot: shot && shot.textContent, lists, under: document.querySelector('#pc-summarise').closest('.row').nextElementSibling.matches('.ai-card') };
+      });
+      const pcSaid = pc.t.evidence.map((e) => e.text);
+      const share = /\(([\d.]+ %) changed\)/.exec(pc.shot || '');
+      check('the card opens under the buttons with the counts and the new heading', pc.under && r.title === 'Summarise the changes' && pcSaid.includes('links removed: 1') && pcSaid.includes('heading added: "h2 Summer offer"') && pc.lists.includes('+ h2 Summer offer') && pcSaid.every((t) => r.facts.includes(t)), JSON.stringify({ r, pcSaid, lists: pc.lists }));
+      check('the screenshot share is the one the Compare tab shows', !!share && pcSaid.includes('screenshot difference: ' + share[1] + ' of pixels'), JSON.stringify({ shot: pc.shot, pcSaid }));
+      check('with no engine turned on for Compare, no prompt goes to the model', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked2, r.live);
+      const pcCopied = await copyOnly('#pc-out');
+      check('Send to chat copies the prompt built from the same result', pcCopied === pc.prompt, String(pcCopied).slice(0, 300));
+      await panel.click('#pc-summarise');
+      check('Summarise again closes the card', (await card('#pc-out')).n === 0 && (await panel.getAttribute('#pc-summarise', 'aria-expanded')) === 'false');
+      const pcGood = G.factsCard(pc.t);
+      // The same answer with the first count changed.
+      const pcBad = { ...pcGood, headline: pcGood.headline.replace(/\d+/, (n) => String(+n + 2)) };
+      check('the compare test answers are what the gate says they are', pcBad.headline !== pcGood.headline && [pcGood, pcBad].map((a) => G.check(a, pc.t, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([pcGood, pcBad].map((a) => G.check(a, pc.t, gateEnv).reasons)));
+      await panel.evaluate((reply) => {
+        if (!DFAIRouter.ENABLED.chrome.includes('compare')) DFAIRouter.ENABLED.chrome.push('compare');
+        window.__lm.reply = reply;
+      }, chunks(pcGood));
+      await panel.click('#pc-summarise');
+      await until(() => /^Verified/.test((document.querySelector('#pc-out .ai-card .ai-verdict') || {}).textContent));
+      r = await card('#pc-out');
+      const pcAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
+      check('Chrome AI gets the compare prompt, and a summary with the right counts is verified', pcAsked.length === asked2 + 1 && pcAsked[asked2] === pc.prompt && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      await panel.click('#pc-summarise');
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(pcBad));
+      await panel.click('#pc-summarise');
+      await until(() => /^Blocked/.test((document.querySelector('#pc-out .ai-card .ai-verdict') || {}).textContent));
+      r = await card('#pc-out');
+      check('a summary with a wrong count is blocked and not shown', /^Blocked: /.test(r.verdict) && /failed a check/.test(r.answer), JSON.stringify(r));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'compare')));
+      await panel.click('#pc-summarise');
+
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();

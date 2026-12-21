@@ -398,7 +398,14 @@ function showResult({ r, sh }) {
       'div',
       { class: 'row' },
       h('button', { id: 'pc-save-md', on: { click: () => saveGuarded('page-compare-' + host + '-' + at + '.md', md, 'text/markdown') } }, icon('download', 13), ' Save Markdown'),
-      h('button', { id: 'pc-save-json', on: { click: () => saveGuarded('page-compare-' + host + '-' + at + '.json', json, 'application/json') } }, icon('download', 13), ' Save JSON')
+      h('button', { id: 'pc-save-json', on: { click: () => saveGuarded('page-compare-' + host + '-' + at + '.json', json, 'application/json') } }, icon('download', 13), ' Save JSON'),
+      // The answer card from the counts above and the screenshot share, opened under these buttons.
+      DFAICard.button(
+        [icon('ai', 13), ' Summarise'],
+        { title: 'Summarise the changes', task: async () => DFAIEvidence.compare(r, sh) },
+        (card, b) => b.closest('.row').after(card),
+        { id: 'pc-summarise', 'aria-label': 'Summarise the changes' }
+      )
     ),
     pcPart('Page details', s.page, table([hiddenLabel('Detail'), 'A', 'B'], r.page.map((p) => [p.field, mono(p.a == null ? '' : String(p.a)), mono(p.b == null ? '' : String(p.b))]), { class: 'pc-cols' })),
     pcPart(
