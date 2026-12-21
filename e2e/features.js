@@ -4880,7 +4880,7 @@ async function main() {
           for (let i = 0; i < 50 && !window.__copied.length; i++) await new Promise((r) => setTimeout(r, 100));
           return window.__copied[0] || null;
         }, scope);
-      // The button style the owner asked for: like every other button in the panel.
+      // The owner's rule: an Explain button has the size and font of the buttons around it.
       const looks = (a, b) =>
         panel.evaluate(
           ([a, b]) => {
@@ -4910,7 +4910,7 @@ async function main() {
       check('every audit issue has an Explain button named after its issue', rows.length >= 3 && rows.every((r) => r.text === 'Explain' && /^Explain and fix: ./.test(r.label)), JSON.stringify(rows));
       check('issues on an element keep their Select button; the page-wide one has Explain only', rows.every((r) => r.select === r.h) && rows.some((r) => !r.h), JSON.stringify(rows));
       const look = await looks('#view .audit-issues button[aria-expanded]', '#view .audit-issues td button:not([aria-expanded])');
-      check('the Explain button looks like the Select button next to it', look && look[0] === look[1], JSON.stringify(look));
+      check('the Explain button has the size and font of the Select button next to it', look && look[0] === look[1], JSON.stringify(look));
 
       const openIssue = (rule) =>
         panel.evaluate((rule) => {
@@ -4993,7 +4993,7 @@ async function main() {
       );
       check('every security finding has an Explain button named after it', finds.length >= 3 && finds.every((x) => x.ok), JSON.stringify(finds.filter((x) => !x.ok)));
       const secLook = await looks('.sec-finding button[aria-label^="Explain in plain words"]', '.sec-finding .row > button.sec-mini:not([aria-expanded])');
-      check('the Explain button looks like Copy finding next to it', secLook && secLook[0] === secLook[1], JSON.stringify(secLook));
+      check('the Explain button has the size and font of Copy finding next to it', secLook && secLook[0] === secLook[1], JSON.stringify(secLook));
       const asked0 = await panel.evaluate(() => window.__lm.log.prompts.length);
       // The first finding with a named header or cookie, so the task has a required term.
       const fid = await panel.evaluate(() => {
@@ -5039,6 +5039,65 @@ async function main() {
       check('an answer with a link the evidence does not have is blocked and not shown', /^Blocked: /.test(r.verdict) && /failed a check/.test(r.answer) && (await panel.evaluate(() => document.querySelectorAll('.ai-card a').length)) === 0, JSON.stringify(r));
       await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'security')));
       await reopen(secScope);
+
+      // Perf: one Explain button per reading the tiles show, in a row under them.
+      await panel.evaluate(() => show('perf'));
+      await panel.waitForSelector('#view .perf-explain', { timeout: 20000 });
+      const perfRow = await panel.evaluate(() => {
+        const d = window.__got.vitals;
+        const has = ['lcp', 'cls', 'inp', 'fcp', 'ttfb', 'loaf'].filter((m) => DFAITasks.fromVitals(d, m));
+        const row = document.querySelector('#view .perf-explain');
+        return { has, labels: [...row.querySelectorAll('button')].map((b) => b.textContent), underTiles: row.previousElementSibling && row.previousElementSibling.matches('.stats'), lcp: document.querySelector('#view .stats .stat .stat-val').textContent };
+      });
+      const NAME = { lcp: 'LCP', cls: 'CLS', inp: 'INP', fcp: 'FCP', ttfb: 'TTFB', loaf: 'longest frame' };
+      check('there is an Explain button for each reading the tiles show, and none for the others', perfRow.has.includes('lcp') && !perfRow.has.includes('inp') && JSON.stringify(perfRow.labels) === JSON.stringify(perfRow.has.map((m) => 'Explain ' + NAME[m])) && perfRow.underTiles, JSON.stringify(perfRow));
+      const perfLook = await looks('#view .perf-explain button', '#view .toolbar button:not(.primary)');
+      check('the Explain buttons have the size and font of Export JSON above them', perfLook && perfLook[0] === perfLook[1], JSON.stringify(perfLook));
+      const asked1 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      const pressPerf = (label) => panel.evaluate((label) => [...document.querySelectorAll('#view .perf-explain button')].find((b) => b.textContent === label).click(), label);
+      await pressPerf('Explain LCP');
+      await until(() => /does not answer this yet/.test((document.querySelector('#view .ai-card .ai-status') || {}).textContent));
+      r = await card('#view');
+      const lcpTask = await panel.evaluate(() => DFAIEvidence.perf(window.__got.vitals, 'lcp'));
+      const lcpSpot = await panel.evaluate(() => document.querySelector('#view .perf-explain').nextElementSibling.matches('.ai-card'));
+      check('the LCP card opens under the row, with the time the LCP tile shows', lcpSpot && r.title === 'Explain LCP' && r.facts.includes('LCP ' + perfRow.lcp) && r.facts.includes(lcpTask.evidence[0].text), JSON.stringify({ r, tile: perfRow.lcp }));
+      check('with no engine turned on for performance, no prompt goes to the model', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked1, r.live);
+      const perfCopied = await copyOnly('#view');
+      check('Send to chat copies the prompt built from the same reading', perfCopied === (await panel.evaluate((t) => DFAITasks.prompt(t).text, lcpTask)), String(perfCopied).slice(0, 300));
+      const lcpShown = await panel.evaluate(async () => {
+        const c = document.querySelector('#view .ai-card');
+        [...c.querySelectorAll('.ai-buttons button')].find((b) => b.textContent === 'Evidence').click();
+        const b = [...c.querySelectorAll('.ai-evlist button')].find((x) => x.textContent === 'Show the element on the page');
+        if (!b) return 'no button';
+        DF.state.h = null;
+        b.click();
+        for (let i = 0; i < 30 && DF.state.h !== window.__got.vitals.lcp.el.h; i++) await new Promise((r) => setTimeout(r, 100));
+        return DF.state.h === window.__got.vitals.lcp.el.h;
+      });
+      check('"Show the element on the page" selects the LCP element', lcpShown === true, String(lcpShown));
+      await pressPerf('Explain LCP');
+      check('Explain LCP again closes its card', (await card('#view')).n === 0);
+      const perfGood = G.factsCard(lcpTask);
+      // The same answer with the LCP time changed.
+      const perfBad = { ...perfGood, headline: perfGood.headline.replace(/^LCP ([\d.]+)/, (m, n) => 'LCP ' + (+n + 7)) };
+      check('the perf test answers are what the gate says they are', perfBad.headline !== perfGood.headline && [perfGood, perfBad].map((a) => G.check(a, lcpTask, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([perfGood, perfBad].map((a) => a && G.check(a, lcpTask, gateEnv).reasons)));
+      await panel.evaluate((reply) => {
+        if (!DFAIRouter.ENABLED.chrome.includes('perf')) DFAIRouter.ENABLED.chrome.push('perf');
+        window.__lm.reply = reply;
+      }, chunks(perfGood));
+      await pressPerf('Explain LCP');
+      await until(() => /^Verified/.test((document.querySelector('#view .ai-card .ai-verdict') || {}).textContent));
+      r = await card('#view');
+      const perfAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
+      check('Chrome AI gets the LCP prompt, and an answer with the right time is verified', perfAsked.length === asked1 + 1 && perfAsked[asked1] === perfCopied && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      await pressPerf('Explain LCP');
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(perfBad));
+      await pressPerf('Explain LCP');
+      await until(() => /^Blocked/.test((document.querySelector('#view .ai-card .ai-verdict') || {}).textContent));
+      r = await card('#view');
+      check('an answer with a changed number is blocked and not shown', /^Blocked: /.test(r.verdict) && /failed a check/.test(r.answer), JSON.stringify(r));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'perf')));
+      await pressPerf('Explain LCP');
 
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();

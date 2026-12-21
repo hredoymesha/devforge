@@ -60,6 +60,9 @@ Not released yet.
 - Security: each finding has an Explain button next to Copy finding. Its card holds the finding's
   title, what DevForge saw and where, the severity and status, and DevForge's own fix; an answer has
   to name the header or cookie the finding is about.
+- Perf: a row of Explain buttons under the vitals tiles, one for each reading the tiles show (LCP, CLS,
+  INP, FCP, TTFB) and one for the longest animation frame. The card states the time as the tile shows
+  it, and an answer with another number is blocked.
 - 👍/👎 on an answer are kept in this browser only (Settings → Temporary data shows them and "Forget
   answer votes" removes them).
 

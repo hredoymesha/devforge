@@ -36,6 +36,23 @@ function vitalCard(name, metric, fmt, hint) {
   );
 }
 
+// Explain buttons for the readings the tiles show, in one row under them; each card opens under the row.
+// The task is built from the same vitals() result the tiles were drawn from.
+const EXPLAIN_NAMES = { lcp: 'LCP', cls: 'CLS', inp: 'INP', fcp: 'FCP', ttfb: 'TTFB', loaf: 'longest frame' };
+function perfExplainRow(d) {
+  const el = { lcp: d.lcp && d.lcp.el, cls: d.cls && d.cls.sources && d.cls.sources[0] && d.cls.sources[0].el, inp: d.inp && d.inp.el };
+  const buttons = Object.keys(EXPLAIN_NAMES)
+    .filter((m) => DFAITasks.fromVitals(d, m))
+    .map((m) =>
+      DFAICard.button(
+        'Explain ' + EXPLAIN_NAMES[m],
+        { title: 'Explain ' + EXPLAIN_NAMES[m], task: async () => DFAIEvidence.perf(d, m), reveal: el[m] && el[m].h ? selectAndShow(el[m].h) : null },
+        (card, b) => b.closest('.row').after(card)
+      )
+    );
+  return buttons.length ? h('div', { class: 'row perf-explain' }, buttons) : '';
+}
+
 // Inline SVG sparkline. `budget` (optional) draws a dashed reference line, e.g. the 60 fps budget.
 function sparkline(series, budget) {
   const W = 300,
@@ -257,6 +274,7 @@ registerTab('perf', 'Perf', async (v) => {
         vitalCard('FCP', d.fcp, fmtMs, '–'),
         vitalCard('TTFB', d.ttfb, fmtMs, '–')
       ),
+      perfExplainRow(d),
       h(
         'div',
         { class: 'sev-info' },
