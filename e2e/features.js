@@ -4980,6 +4980,66 @@ async function main() {
       check('"Show the element on the page" selects the image the issue is about', shown === 'img', String(shown));
       await openIssue('img-alt');
 
+      // Security: Explain on every finding, under the finding's own buttons.
+      await runScan(panel);
+      await panel.evaluate(() => SEC.go('findings'));
+      await panel.waitForSelector('.sec-finding');
+      const finds = await panel.evaluate(() =>
+        SEC.report.findings.map((f) => {
+          const c = document.querySelector(`.sec-finding[data-fid="${CSS.escape(f.id)}"]`);
+          const b = c && c.querySelector('button[aria-label^="Explain in plain words: "]');
+          return { id: f.id, ok: !!b && b.getAttribute('aria-label') === 'Explain in plain words: ' + f.title && b.textContent.trim() === 'Explain' };
+        })
+      );
+      check('every security finding has an Explain button named after it', finds.length >= 3 && finds.every((x) => x.ok), JSON.stringify(finds.filter((x) => !x.ok)));
+      const secLook = await looks('.sec-finding button[aria-label^="Explain in plain words"]', '.sec-finding .row > button.sec-mini:not([aria-expanded])');
+      check('the Explain button looks like Copy finding next to it', secLook && secLook[0] === secLook[1], JSON.stringify(secLook));
+      const asked0 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      // The first finding with a named header or cookie, so the task has a required term.
+      const fid = await panel.evaluate(() => {
+        const f = SEC.report.findings.find((x) => DFAIEvidence.security(x).required.length) || SEC.report.findings[0];
+        const c = document.querySelector(`.sec-finding[data-fid="${CSS.escape(f.id)}"]`);
+        c.open = true;
+        c.querySelector('button[aria-label^="Explain in plain words"]').click();
+        return f.id;
+      });
+      const secScope = `.sec-finding[data-fid="${fid}"]`;
+      await until((sel) => /does not answer this yet/.test((document.querySelector(sel + ' .ai-card .ai-status') || {}).textContent), secScope);
+      r = await card(secScope);
+      const secTask = await panel.evaluate((id) => DFAIEvidence.security(SEC.report.findings.find((f) => f.id === id)), fid);
+      const secSpot = await panel.evaluate((sel) => {
+        const c = document.querySelector(sel + ' .ai-card');
+        return { afterButtons: !!c && c.previousElementSibling && c.previousElementSibling.matches('.row') && !!c.previousElementSibling.querySelector('button[aria-expanded="true"]') };
+      }, secScope);
+      check('the card opens inside its finding, right under the buttons', secSpot.afterButtons, JSON.stringify(secSpot));
+      check("the card shows the finding's title, evidence, severity and status", r.title === 'Explain: ' + secTask.evidence[0].text.replace(/^security finding: /, '') && secTask.evidence.every((e) => r.facts.includes(e.text)), JSON.stringify({ r, ev: secTask.evidence.map((e) => e.text) }));
+      check('with no engine turned on for security, no prompt goes to the model', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked0, r.live);
+      const secCopied = await copyOnly(secScope);
+      check('Send to chat copies the prompt built from the same finding', secCopied === (await panel.evaluate((t) => DFAITasks.prompt(t).text, secTask)), String(secCopied).slice(0, 300));
+      const secGood = G.factsCard(secTask);
+      const secBad = G.MUTATIONS.addLink(secGood);
+      check('the security test answers are what the gate says they are', [secGood, secBad].map((a) => G.check(a, secTask, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([secGood, secBad].map((a) => G.check(a, secTask, gateEnv).reasons)));
+      const reopen = (sel) => panel.evaluate((sel) => document.querySelector(sel + ' button[aria-label^="Explain in plain words"]').click(), sel);
+      await reopen(secScope);
+      check('Explain again closes the finding\'s card', (await card(secScope)).n === 0);
+      await panel.evaluate((reply) => {
+        if (!DFAIRouter.ENABLED.chrome.includes('security')) DFAIRouter.ENABLED.chrome.push('security');
+        window.__lm.reply = reply;
+      }, chunks(secGood));
+      await reopen(secScope);
+      await until((sel) => /^Verified/.test((document.querySelector(sel + ' .ai-card .ai-verdict') || {}).textContent), secScope);
+      r = await card(secScope);
+      const secAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
+      check('Chrome AI gets the prompt of the finding that was clicked, and its answer is verified', secAsked.length === asked0 + 1 && secAsked[asked0] === secCopied && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      await reopen(secScope);
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(secBad));
+      await reopen(secScope);
+      await until((sel) => /^Blocked/.test((document.querySelector(sel + ' .ai-card .ai-verdict') || {}).textContent), secScope);
+      r = await card(secScope);
+      check('an answer with a link the evidence does not have is blocked and not shown', /^Blocked: /.test(r.verdict) && /failed a check/.test(r.answer) && (await panel.evaluate(() => document.querySelectorAll('.ai-card a').length)) === 0, JSON.stringify(r));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'security')));
+      await reopen(secScope);
+
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();

@@ -57,6 +57,9 @@ Not released yet.
   audit's own fix, and for low contrast the nearest text colour that passes, computed by DevForge.
   A suggested fix must be an attribute that fixes that issue on that element; a file name, a link or
   the wrong attribute blocks the answer.
+- Security: each finding has an Explain button next to Copy finding. Its card holds the finding's
+  title, what DevForge saw and where, the severity and status, and DevForge's own fix; an answer has
+  to name the header or cookie the finding is about.
 - 👍/👎 on an answer are kept in this browser only (Settings → Temporary data shows them and "Forget
   answer votes" removes them).
 

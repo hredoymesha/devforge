@@ -796,7 +796,17 @@ function secFindingCard(f, report, sel = {}) {
     f.details ? h('details', null, h('summary', null, 'Technical details'), codeBlock(f.details)) : '',
     rel.length ? h('div', { class: 'sec-related' }, h('b', null, 'Related findings: '), rel.map((r) => [h('button', { class: 'link', on: { click: () => SEC.go('findings', r.id) } }, r.title), ' '])) : '',
     f.refs && f.refs.some((u) => /^https:\/\//.test(u)) ? h('div', { class: 'sev-info' }, 'Learn more: ', f.refs.filter((u) => /^https:\/\//.test(u)).map((url, i) => [i ? ' · ' : '', h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, new URL(url).hostname)])) : '',
-    h('div', { class: 'row' }, secCopyButton(DFSecReport.findingBlock(f, '##'), 'Copy finding'), secRecheckButton(f, report))
+    h('div', { class: 'row' }, secCopyButton(DFSecReport.findingBlock(f, '##'), 'Copy finding'), secExplainButton(f), secRecheckButton(f, report))
+  );
+}
+
+// The answer card for one finding, under the finding's buttons: what DevForge saw, in plain words.
+function secExplainButton(f) {
+  return DFAICard.button(
+    [icon('ai', 13), ' Explain'],
+    { title: 'Explain: ' + f.title, task: async () => DFAIEvidence.security(f) },
+    (card, b) => b.closest('.row').after(card),
+    { class: 'sec-mini', 'aria-label': 'Explain in plain words: ' + f.title }
   );
 }
 
