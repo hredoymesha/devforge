@@ -15,15 +15,16 @@ const EXTENSION = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepane
 const SKIP_DIRS = new Set(['node_modules', '.git', 'release-out', 'dist', 'build', 'coverage', '0 Info']);
 // Files the AI release gate downloads or writes when it runs (see tools/ai-eval/.gitignore).
 const SKIP_PATHS = new Set(['tools/ai-eval/report', 'tools/ai-eval/lab-ext/_data', 'tools/ai-eval/engine-ext/_data', 'tools/ai-eval/engine-ext/vendor/ort', 'tools/ai-eval/engine-ext/vendor/transformers.min.js', 'tools/ai-eval/engine-ext/vendor/tjsso.js']);
-const SKIP_FILE = /\.(zip|crx|pem|log|bak)$|^\.env|^\.DS_Store$|^Thumbs\.db$/i;
+// Windows and macOS write the last three into folders they show; .gitignore lists them too.
+const SKIP_FILE = /\.(zip|crx|pem|log|bak)$|^\.env|^\.DS_Store$|^Thumbs\.db$|^desktop\.ini$/i;
 const STAMP = new Date(2026, 0, 1, 0, 0, 0); // local fields, so the DOS time is the same everywhere
 
-function walk(dir, rel, out) {
-  for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+function walk(dir, rel, out, base = root) {
+  for (const e of fs.readdirSync(path.join(base, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
     const r = rel ? rel + '/' + e.name : e.name;
     if (SKIP_PATHS.has(r)) continue;
     if (e.isDirectory()) {
-      if (!SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), r, out);
+      if (!SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), r, out, base);
     } else if (e.isFile() && !SKIP_FILE.test(e.name)) out.push(r);
   }
   return out;
@@ -75,4 +76,4 @@ if (require.main === module) {
     process.exit(1);
   });
 }
-module.exports = { main, extensionFiles, EXTENSION, SKIP_DIRS, SKIP_PATHS };
+module.exports = { main, walk, extensionFiles, EXTENSION, SKIP_DIRS, SKIP_PATHS };

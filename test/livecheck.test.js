@@ -31,3 +31,28 @@ test('the package check of the live check passes on the extension ZIP npm run pa
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
+
+test('the package check fails a ZIP that carries a desktop.ini', () => {
+  const { audit } = require('../tools/livecheck/lib/audit.js');
+  const { readZip } = require('../tools/livecheck/lib/zipread.js');
+  const { writeZip } = require('../tools/livecheck/lib/zipwrite.js');
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-lc-'));
+  try {
+    execFileSync(process.execPath, ['scripts/package.js', '--out', out], { cwd: root });
+    const good = readZip(fs.readFileSync(path.join(out, `DevForge-${manifest.version}-extension.zip`)));
+    const failed = (files) => {
+      const zip = path.join(out, 'probe.zip');
+      fs.writeFileSync(zip, writeZip(files.map((f) => ({ name: f.name, data: Buffer.from(f.data) }))));
+      return audit(zip, path.join(tool, 'permission-reasons.json')).checks.filter((c) => c.level === 'fail').map((c) => c.text + ' ' + c.detail);
+    };
+    assert.deepEqual(failed(good), []);
+    for (const name of ['icons/desktop.ini', 'Desktop.ini']) {
+      const bad = failed([...good, { name, data: '[.ShellClassInfo]\r\n' }]);
+      assert.equal(bad.length, 1, bad.join(' | '));
+      assert.match(bad[0], /hidden files/);
+      assert.ok(bad[0].includes(name), bad[0]);
+    }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});

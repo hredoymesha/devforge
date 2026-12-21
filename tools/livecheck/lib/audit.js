@@ -104,7 +104,7 @@ function audit(zipPath, reasonsPath) {
   add('Package', 'fail', new Set(names).size === names.length, 'No duplicate entry names');
   const dev = names.filter((n) => DEV_FOLDERS.some((d) => n.startsWith(d)));
   add('Package', 'fail', dev.length === 0, 'No development folders in the package', dev.slice(0, 5).join(', '));
-  const junk = names.filter((n) => /(^|\/)(\.[^/]+|.*\.(map|log|bak|orig|tmp|env|pem|key)|Thumbs\.db)$/i.test(n));
+  const junk = names.filter((n) => /(^|\/)(\.[^/]+|.*\.(map|log|bak|orig|tmp|env|pem|key)|Thumbs\.db|desktop\.ini)$/i.test(n));
   add('Package', 'fail', junk.length === 0, 'No hidden files, source maps, logs, backups or keys', junk.slice(0, 5).join(', '));
   add('Package', 'info', true, 'Largest files', files.slice().sort((a, b) => b.data.length - a.data.length).slice(0, 4).map((f) => `${f.name} ${(f.data.length / 1024).toFixed(0)} KB`).join(', '));
 

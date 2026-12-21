@@ -141,3 +141,41 @@ test('the extension ZIP carries the bundled font and its licence', { skip: !hasU
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
+
+// Windows writes desktop.ini into folders it shows, macOS writes .DS_Store. Seen on Windows:
+// a desktop.ini appeared in icons/ of an unzipped source copy and went into the listing.
+test('folder files Windows and macOS write are left out of both ZIPs', () => {
+  const { walk } = require('../scripts/package.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-osfiles-'));
+  try {
+    const files = ['manifest.json', 'desktop.ini', 'icons/icon16.png', 'icons/desktop.ini', 'icons/Desktop.ini', 'icons/Thumbs.db', 'lib/.DS_Store', 'lib/zip.js'];
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), 'x');
+    }
+    assert.deepEqual(walk('.', '', [], dir).sort(), ['icons/icon16.png', 'lib/zip.js', 'manifest.json']);
+    assert.deepEqual(walk('icons', 'icons', [], dir), ['icons/icon16.png']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('every OS file .gitignore names is also left out of the ZIPs', () => {
+  const { walk } = require('../scripts/package.js');
+  const lines = fs.readFileSync(path.join(root, '.gitignore'), 'utf8').split('\n');
+  const start = lines.findIndex((l) => /^#\s*OS files/i.test(l));
+  assert.ok(start >= 0, '.gitignore has an "# OS files" section');
+  const names = [];
+  for (const l of lines.slice(start + 1)) {
+    if (!l.trim()) break;
+    names.push(l.trim());
+  }
+  assert.ok(names.length >= 3, names.join(', '));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-osfiles-'));
+  try {
+    for (const n of names) fs.writeFileSync(path.join(dir, n), 'x');
+    assert.deepEqual(walk('.', '', [], dir), [], 'kept: ' + walk('.', '', [], dir).join(', '));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
