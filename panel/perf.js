@@ -36,7 +36,8 @@ function vitalCard(name, metric, fmt, hint) {
   );
 }
 
-// Explain buttons for the readings the tiles show, in one row under them; each card opens under the row.
+// Explain buttons for the readings the tiles show, in one row under the tiles and their note; each card
+// opens under the row.
 // The task is built from the same vitals() result the tiles were drawn from.
 const EXPLAIN_NAMES = { lcp: 'LCP', cls: 'CLS', inp: 'INP', fcp: 'FCP', ttfb: 'TTFB', loaf: 'longest frame' };
 function perfExplainRow(d) {
@@ -274,12 +275,12 @@ registerTab('perf', 'Perf', async (v) => {
         vitalCard('FCP', d.fcp, fmtMs, '–'),
         vitalCard('TTFB', d.ttfb, fmtMs, '–')
       ),
-      perfExplainRow(d),
       h(
         'div',
         { class: 'sev-info' },
         `Measured in this tab since load (${fmtMs(d.sinceLoad)} ago). Lab values from your machine, not field data. INP is the slowest of ${plural(d.interactions, 'interaction')}.`
-      )
+      ),
+      perfExplainRow(d)
     );
     if (d.lcp)
       out.append(

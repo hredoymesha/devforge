@@ -5047,7 +5047,7 @@ async function main() {
         const d = window.__got.vitals;
         const has = ['lcp', 'cls', 'inp', 'fcp', 'ttfb', 'loaf'].filter((m) => DFAITasks.fromVitals(d, m));
         const row = document.querySelector('#view .perf-explain');
-        return { has, labels: [...row.querySelectorAll('button')].map((b) => b.textContent), underTiles: row.previousElementSibling && row.previousElementSibling.matches('.stats'), lcp: document.querySelector('#view .stats .stat .stat-val').textContent };
+        return { has, labels: [...row.querySelectorAll('button')].map((b) => b.textContent), underTiles: !!row.previousElementSibling && /^Measured in this tab/.test(row.previousElementSibling.textContent) && row.previousElementSibling.previousElementSibling.matches('.stats'), lcp: document.querySelector('#view .stats .stat .stat-val').textContent };
       });
       const NAME = { lcp: 'LCP', cls: 'CLS', inp: 'INP', fcp: 'FCP', ttfb: 'TTFB', loaf: 'longest frame' };
       check('there is an Explain button for each reading the tiles show, and none for the others', perfRow.has.includes('lcp') && !perfRow.has.includes('inp') && JSON.stringify(perfRow.labels) === JSON.stringify(perfRow.has.map((m) => 'Explain ' + NAME[m])) && perfRow.underTiles, JSON.stringify(perfRow));
