@@ -113,6 +113,8 @@ Not released yet.
 - The release gate can run the golden cases through that engine in branded Chrome
   (`--engine chrome --connect`, see `tools/ai-eval/README.md`). A run with the stand-in model, or with
   a `LanguageModel` that is not Chrome's own, never clears a release.
+- The layout and accessibility sweeps also open the answer card in Security (after a passive scan),
+  Perf and Guide.
 - `npm run package` leaves out `desktop.ini`, which Windows writes into folders it shows. Packaging an
   unzipped source copy on Windows could fail when Explorer removed one mid-run, or put it in both
   ZIPs. The live check's package audit now fails a ZIP that has one.

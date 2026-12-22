@@ -174,6 +174,15 @@ function measure() {
     DF.state.h = d.h;
     DF.state.info = d;
   });
+  // One passive security scan, so the Security tab has findings with Explain buttons.
+  await panel.evaluate(() => {
+    SEC.view = 'setup';
+    SEC.report = null;
+    show('security');
+  });
+  await panel.check('#sec-lv-passive');
+  await panel.click('button:has-text("Start scan")');
+  await panel.waitForSelector('.sec-banner', { timeout: 120000 });
   const ids = await panel.evaluate(() => [...ORDER]);
   const found = new Map(); // problem -> widths it was seen at
   const note = (where, w, list) => {
@@ -224,6 +233,15 @@ function measure() {
       await settle();
       note('audit > answer card (' + stage + ')' + tag, w, await panel.evaluate(measure));
     }
+    // And in the Security findings (the scan ran once, before the widths), under the Perf vitals and
+    // under the Guide's question box.
+    for (const [tab, go] of [['security', async () => { SEC.tab = 'findings'; await show('security'); }], ['perf', () => show('perf')], ['guide', () => show('guide')]])
+      for (const stage of ['answer', 'checks']) {
+        await panel.evaluate(go);
+        await panel.evaluate(openAnswerCard, { stage, where: tab });
+        await settle();
+        note(tab + ' > answer card (' + stage + ')' + tag, w, await panel.evaluate(measure));
+      }
     for (const [t, label] of ACTIONS) {
       await panel.evaluate((x) => show(x), t);
       await panel.waitForTimeout(300);
@@ -234,7 +252,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 4} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 10} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();
