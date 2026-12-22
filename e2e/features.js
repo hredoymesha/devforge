@@ -5597,8 +5597,37 @@ async function main() {
       check('at 540 px Select and Explain sit side by side, even next to long code', a.rows.length === 2 && a.rows.every((r) => r.length === 2 && r[0][0] === 'Select' && r[1][0] === 'Explain' && r[0][1] === r[1][1]), JSON.stringify(a.rows));
       await panel.setViewportSize({ width: 320, height: 800 });
       a = await actions();
-      check('at 320 px Explain goes under Select', a.rows.length === 2 && a.rows.every((r) => r.length === 2 && r[1][1] > r[0][1]), JSON.stringify(a.rows));
-      check('at 320 px the table still fits without sideways scrolling', !a.side);
+      // In a narrow panel each issue is a block: Sev and Rule on one line, the Issue text under them across the
+      // whole row, the buttons under that. Kept as table columns, the Issue text got about 45 px and broke into
+      // three-letter pieces.
+      const blocks = () =>
+        panel.evaluate(() =>
+          [...document.querySelectorAll('#view .audit-issues tbody > tr:not(.ai-row)')].map((tr) => {
+            const [sev, rule, issue, act] = [...tr.cells].map((c) => c.getBoundingClientRect());
+            return {
+              wide: Math.round(issue.width) >= Math.round(tr.getBoundingClientRect().width * 0.9),
+              sevRuleLine: Math.abs(sev.top - rule.top) < 2 && rule.left > sev.left,
+              issueBelow: issue.top >= Math.max(sev.bottom, rule.bottom) - 1,
+              buttonsBelow: act.top >= issue.bottom - 1,
+              issueW: Math.round(issue.width),
+              rowW: Math.round(tr.getBoundingClientRect().width),
+            };
+          })
+        );
+      for (const w of [440, 320, 260]) {
+        await panel.setViewportSize({ width: w, height: 800 });
+        const b = await blocks();
+        check(`at ${w} px the Issue text takes the whole row, not a squeezed column`, b.length === 2 && b.every((r) => r.wide), JSON.stringify(b));
+        check(`at ${w} px Sev and Rule share a line above the Issue text, and the buttons come after it`, b.every((r) => r.sevRuleLine && r.issueBelow && r.buttonsBelow), JSON.stringify(b));
+        a = await actions();
+        check(`at ${w} px Select and Explain sit side by side under the issue`, a.rows.length === 2 && a.rows.every((r) => r.length === 2 && r[0][1] === r[1][1]), JSON.stringify(a.rows));
+        check(`at ${w} px the table still fits without sideways scrolling`, !a.side);
+        check(`at ${w} px the Sev / Rule / Issue header row is hidden, since the blocks show no columns`, await panel.evaluate(() => !document.querySelector('#view .audit-issues thead').getClientRects().length));
+      }
+      await panel.setViewportSize({ width: 540, height: 800 });
+      const wide = await blocks();
+      check('back at 540 px the issues are table rows again: the Issue column sits beside Sev and Rule', wide.every((r) => !r.wide && !r.issueBelow), JSON.stringify(wide));
+      check('and the header row is back', await panel.evaluate(() => document.querySelector('#view .audit-issues thead').getClientRects().length > 0));
       await panel.close();
     }
 

@@ -1393,10 +1393,6 @@ img {
     top: -8px;
     margin: -8px -8px 8px;
   }
-  /* Too narrow for both side by side: Explain goes under Select so the table keeps the panel's width. */
-  table.audit-issues .aud-actions {
-    flex-wrap: wrap;
-  }
   .brand {
     font-size: 0;
   }
@@ -2328,6 +2324,36 @@ table.pc-cols th:first-child {
 .aud-actions {
   margin: 0;
   flex-wrap: nowrap;
+}
+/* Too narrow for four columns: below 500 px the buttons and the rule name left the Issue text 40 to 70 px,
+   and it broke every few letters. Each issue is a block instead: Sev and Rule on one line, the Issue text
+   under them across the row, then the buttons. */
+@media (max-width: 500px) {
+  table.audit-issues,
+  table.audit-issues > tbody,
+  table.audit-issues > tbody > tr.ai-row,
+  table.audit-issues > tbody > tr.ai-row > td {
+    display: block;
+  }
+  table.audit-issues > thead {
+    display: none;
+  }
+  table.audit-issues > tbody > tr:not(.ai-row) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 6px;
+    border-bottom: 1px solid var(--bd);
+  }
+  table.audit-issues > tbody > tr:not(.ai-row) > td {
+    border: 0;
+  }
+  table.audit-issues > tbody > tr:not(.ai-row) > td:nth-child(n + 3) {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+  table.audit-issues .aud-actions {
+    flex-wrap: wrap;
+  }
 }
 /* The question box takes its own line before its hint gets cut; the button then goes under it. */
 .guide-ask > #guide-q {

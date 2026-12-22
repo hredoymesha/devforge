@@ -48,6 +48,9 @@ Not released yet.
   finding sat inside the finding's summary line, which screen readers read badly; it now sits beside
   the card. A long badge such as "A05:2021 Security Misconfiguration" wraps instead of sticking out.
 - Workspace: the search box's hint was cut off on a narrow panel. It is shorter now.
+- Audit: on a panel narrower than 500 px the Issue column got 40 to 70 px and its text broke every few
+  letters. Each issue is now a block there: severity and rule on one line, the issue under them across
+  the panel, then Select and Explain.
 
 ### Added
 - CSS: each declaration in Matched rules has an Explain button. It opens a card with what DevForge
