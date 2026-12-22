@@ -630,8 +630,8 @@ th {
   overflow-x: auto;
 }
 /* Severity and rule names are short words; long code in the Issue column must not squeeze them. */
-table.audit-issues tr:not(.ai-row) > td:nth-child(1),
-table.audit-issues tr:not(.ai-row) > td:nth-child(2) {
+table.audit-issues > tbody > tr:not(.ai-row) > td:nth-child(1),
+table.audit-issues > tbody > tr:not(.ai-row) > td:nth-child(2) {
   overflow-wrap: normal;
   white-space: nowrap;
 }
@@ -2319,10 +2319,14 @@ table.pc-cols th:first-child {
   min-width: 100%;
   box-sizing: border-box;
 }
-/* Select and Explain side by side in a table cell, without the row's outer margin. */
+/* Select and Explain in a table cell, without the row's outer margin. They sit side by side when
+   there is room; on a narrow panel Explain goes under Select so the table keeps the panel's width. */
 .aud-actions {
   margin: 0;
-  flex-wrap: nowrap;
+}
+/* The question box takes its own line before its hint gets cut; the button then goes under it. */
+.guide-ask > #guide-q {
+  min-width: min(100%, 17em);
 }
 .ai-title {
   font-weight: 600;
