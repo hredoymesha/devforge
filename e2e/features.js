@@ -5160,6 +5160,64 @@ async function main() {
       await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'compare')));
       await panel.click('#pc-summarise');
 
+      // Guide: a question box under the intro; the card answers from the tab cards that match.
+      await panel.evaluate(() => show('guide'));
+      await panel.waitForSelector('#guide-q');
+      const gSize = await panel.evaluate(() => {
+        const a = document.querySelector('#guide-ask').getBoundingClientRect();
+        const q = document.querySelector('#guide-q').getBoundingClientRect();
+        return { b: Math.round(a.height), q: Math.round(q.height), top: Math.round(a.top) === Math.round(q.top), hero: document.querySelector('#view .guide-ask').previousElementSibling.matches('.home-hero') };
+      });
+      // Compared with Save JSON in the Compare tab, a plain panel button with an icon.
+      const gLook = await looks('#guide-ask', '#guide-q');
+      check('the question box sits under the intro, and Ask the Guide is a plain button as tall as the box', gSize.hero && gSize.top && gSize.b === gSize.q && gLook && pcLook && gLook[0] === pcLook[1], JSON.stringify({ gSize, gLook, save: pcLook && pcLook[1] }));
+      const gMsg = () => panel.evaluate(() => ({ text: document.querySelector('#guide-answer').textContent, cards: document.querySelectorAll('#guide-answer .ai-card').length }));
+      await panel.click('#guide-ask');
+      let gm = await gMsg();
+      check('with no question, the box asks for one and opens no card', gm.text === 'Type a question first.' && gm.cards === 0, JSON.stringify(gm));
+      await panel.fill('#guide-q', 'zxqv wwkt');
+      await panel.click('#guide-ask');
+      gm = await gMsg();
+      check('a question that matches no tab card gets a plain message, not a card of guesses', gm.text === 'No tab card has these words. Try other words, or read Every tab below.' && gm.cards === 0, JSON.stringify(gm));
+      const asked3 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      const gq = 'Where can I edit cookies?';
+      await panel.fill('#guide-q', gq);
+      await panel.press('#guide-q', 'Enter');
+      await until(() => /does not answer this yet/.test((document.querySelector('#guide-answer .ai-card .ai-status') || {}).textContent));
+      r = await card('#guide-answer');
+      const gt = await panel.evaluate((q) => {
+        const t = DFAIEvidence.guide(q);
+        return { t, prompt: DFAITasks.prompt(t).text, names: t.evidence.map((e) => e.values[0]) };
+      }, gq);
+      check('Enter asks too; the card holds the three matching tab cards, Storage first', r.n === 1 && r.title === 'Ask the Guide: ' + gq && gt.names.length === 3 && gt.names[0] === 'Storage' && gt.t.evidence.every((e) => r.facts.includes(e.text)), JSON.stringify({ r, names: gt.names }));
+      check('with no engine turned on for the Guide, no prompt goes to the model', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked3, r.live);
+      const gCopied = await copyOnly('#guide-answer');
+      check('Send to chat copies the prompt built from the same question', gCopied === gt.prompt && gCopied.includes(gq), String(gCopied).slice(0, 300));
+      await panel.fill('#guide-q', 'How do I save a part of the page as code?');
+      await panel.click('#guide-ask');
+      await until(() => /How do I save/.test((document.querySelector('#guide-answer .ai-card .ai-title') || {}).textContent));
+      r = await card('#guide-answer');
+      check('a new question replaces the card', r.n === 1 && r.title === 'Ask the Guide: How do I save a part of the page as code?', JSON.stringify(r));
+      const gGood = G.factsCard(gt.t);
+      const gBad = G.MUTATIONS.addLink(gGood);
+      check('the guide test answers are what the gate says they are', !!gBad && [gGood, gBad].map((a) => G.check(a, gt.t, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([gGood, gBad].map((a) => a && G.check(a, gt.t, gateEnv).reasons)));
+      await panel.evaluate((reply) => {
+        if (!DFAIRouter.ENABLED.chrome.includes('guide')) DFAIRouter.ENABLED.chrome.push('guide');
+        window.__lm.reply = reply;
+      }, chunks(gGood));
+      await panel.fill('#guide-q', gq);
+      await panel.click('#guide-ask');
+      await until(() => /^Verified/.test((document.querySelector('#guide-answer .ai-card .ai-verdict') || {}).textContent));
+      r = await card('#guide-answer');
+      const gAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
+      check('Chrome AI gets the question, and an answer from the tab cards is verified', gAsked.length === asked3 + 1 && gAsked[asked3] === gt.prompt && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(gBad));
+      await panel.click('#guide-ask');
+      await until(() => /^Blocked/.test((document.querySelector('#guide-answer .ai-card .ai-verdict') || {}).textContent));
+      r = await card('#guide-answer');
+      check('an answer with a link is blocked, and no link is shown', /^Blocked: /.test(r.verdict) && /failed a check/.test(r.answer) && (await panel.evaluate(() => document.querySelectorAll('#guide-answer .ai-card a').length)) === 0, JSON.stringify(r));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'guide')));
+
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();

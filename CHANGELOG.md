@@ -71,6 +71,9 @@ Not released yet.
 - Compare: a Summarise button next to Save Markdown and Save JSON. Its card lists what changed as
   counts, added and removed headings, changed variables, notable load changes and the screenshot share
   as the tab shows it (two decimals), and a summary with another count is blocked.
+- Guide: a question box under the intro. Ask the Guide opens a card with the three tab cards that share
+  the most words with the question. A question that no card shares a word with gets a plain message
+  instead of a card of guesses.
 - 👍/👎 on an answer are kept in this browser only (Settings → Temporary data shows them and "Forget
   answer votes" removes them).
 

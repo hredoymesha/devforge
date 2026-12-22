@@ -22,4 +22,6 @@ const DFAIEvidence = {
   },
   // The Compare tab's result: DFPageCompare.compare() and the screenshot difference, when there is one.
   compare: (result, pixels) => DFAITasks.build('compare', result, pixels),
+  // A question typed in the Guide tab, answered from the tab cards that match it.
+  guide: (question) => DFAITasks.build('guide', { question, cards: DFGuide.CARDS }),
 };

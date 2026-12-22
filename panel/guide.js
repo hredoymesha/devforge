@@ -33,11 +33,27 @@ registerTab('guide', 'Guide', async (v) => {
     );
   };
 
+  // Ask the Guide: the answer card is built from the tab cards that share words with the question.
+  // With no such card there is nothing to answer from, so the box says so instead.
+  const askOut = h('div', { id: 'guide-answer' });
+  const question = h('input', { id: 'guide-q', class: 'grow', type: 'search', placeholder: 'Where can I edit cookies?', 'aria-label': 'Question for the Guide', maxlength: 200 });
+  const ask = (e) => {
+    e.preventDefault();
+    const q = question.value.trim();
+    clear(askOut);
+    if (!q) return askOut.append(h('div', { class: 'sev-info' }, 'Type a question first.'));
+    if (!DFAITasks.matched(q, G.CARDS)) return askOut.append(h('div', { class: 'sev-info' }, 'No tab card has these words. Try other words, or read Every tab below.'));
+    askOut.append(DFAICard.open({ title: 'Ask the Guide: ' + q, task: async () => DFAIEvidence.guide(q) }));
+  };
+  const askBox = h('form', { class: 'row guide-ask', on: { submit: ask } }, question, h('button', { id: 'guide-ask', type: 'submit' }, icon('ai', 13), ' Ask the Guide'));
+
   v.append(
     h(
       'div',
       { class: 'guide' },
       h('div', { class: 'home-hero' }, h('h2', null, 'How to use DevForge'), ...G.WHAT.map((t) => h('p', { class: 'sev-info' }, t))),
+      askBox,
+      askOut,
       h('nav', { class: 'row guide-jump', 'aria-label': 'Sections of this guide' }, ...sections.map(([id, label]) => h('button', { class: 'sec-mini', on: { click: () => jump(id) } }, label))),
       h('h2', { id: 'guide-first' }, 'First 5 minutes'),
       list('ol', G.FIRST_STEPS),
