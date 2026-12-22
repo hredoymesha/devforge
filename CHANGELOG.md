@@ -43,6 +43,11 @@ Not released yet.
   with an empty header, most of them the column of buttons, which a screen reader reads as nothing.
   Those headers now have a name only screen readers read ("Actions", "Metric"), and the Tokens
   contrast grid names its colour columns the same way.
+- Security: on a panel narrower than 380 px the scan banner stuck out by 4 px and the page scrolled
+  sideways, and finding titles in links broke inside a word ("clickjack-ing"). The box for picking a
+  finding sat inside the finding's summary line, which screen readers read badly; it now sits beside
+  the card. A long badge such as "A05:2021 Security Misconfiguration" wraps instead of sticking out.
+- Workspace: the search box's hint was cut off on a narrow panel. It is shorter now.
 
 ### Added
 - CSS: each declaration in Matched rules has an Explain button. It opens a card with what DevForge

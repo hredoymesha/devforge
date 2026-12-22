@@ -66,7 +66,7 @@ registerTab('work', 'Workspace', async (v) => {
   }
   const q = h('input', {
     class: 'grow',
-    placeholder: 'Search all saved items (title, code, notes)…',
+    placeholder: 'Search titles, code and notes…',
     'aria-label': 'Search workspace',
   });
   const out = h('div');

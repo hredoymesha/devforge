@@ -826,10 +826,10 @@ async function main() {
       await panel.evaluate(() => SEC.go('findings'));
       await panel.waitForSelector('.sec-finding');
       const total = await panel.locator('.sec-finding').count();
-      check('every finding has a checkbox', (await panel.locator('.sec-finding .sec-pick').count()) === total && total > 3, total);
+      check('every finding has a checkbox beside its card, not inside its summary', (await panel.locator('.sec-pick-row > .sec-pick + .sec-finding').count()) === total && (await panel.locator('.sec-finding summary input').count()) === 0 && total > 3, total);
       check('the selection toolbar is hidden until something is selected', (await panel.locator('.sec-selbar').isVisible()) === false);
-      await panel.locator('.sec-finding .sec-pick').nth(0).check();
-      await panel.locator('.sec-finding .sec-pick').nth(1).check();
+      await panel.locator('.sec-pick-row > .sec-pick').nth(0).check();
+      await panel.locator('.sec-pick-row > .sec-pick').nth(1).check();
       check('the toolbar appears with the selected count', /2 findings selected/.test(await panel.locator('.sec-selbar').innerText()));
       check('ticking a finding does not expand it', (await panel.locator('.sec-finding[open]').count()) === 0);
       const picked = await panel.evaluate(() => [...SEC.selected]);

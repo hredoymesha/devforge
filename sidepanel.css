@@ -1388,6 +1388,11 @@ img {
   main {
     padding: 8px;
   }
+  /* The banner reaches over main's padding, so it follows the narrower padding. */
+  main .sec-banner {
+    top: -8px;
+    margin: -8px -8px 8px;
+  }
   .brand {
     font-size: 0;
   }
@@ -1510,7 +1515,9 @@ img {
   font-size: 11px;
   line-height: 18px;
   color: var(--mut);
-  white-space: nowrap;
+  /* One line unless the badge is wider than the card, as "A05:2021 Security Misconfiguration" is at 247 px. */
+  white-space: normal;
+  max-width: 100%;
 }
 .sec-badge.sec-high {
   color: var(--err);
@@ -1912,6 +1919,26 @@ button .ico {
 }
 .sec-pick {
   margin-right: 2px;
+}
+/* The box for picking a finding sits beside its card, not inside the summary: a summary holding a
+   control is read badly by screen readers. */
+.sec-pick-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.sec-pick-row > .sec-pick {
+  margin: 14px 0 0;
+  flex: none;
+}
+.sec-pick-row > .sec-finding {
+  flex: 1;
+  min-width: 0;
+}
+/* Finding titles are prose: break them between words, not inside one. */
+.sec-view button.link {
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .sec-acked > summary {
   opacity: 0.8;

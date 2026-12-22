@@ -283,7 +283,7 @@ async function secStartScan(target) {
 /* ---------- setup ---------- */
 
 function secSetupView(target) {
-  const root = h('div');
+  const root = h('div', { class: 'sec-view' });
   const levelBox = h('fieldset', { class: 'sec-levels' }, h('legend', null, 'Scan level'));
   const optionsBox = h('div');
   const ackBox = h('div');
@@ -541,7 +541,7 @@ function secBanner(report) {
 
 function secResultsView() {
   const report = SEC.report;
-  const root = h('div');
+  const root = h('div', { class: 'sec-view' });
   const body = h('div', { role: 'tabpanel', 'aria-labelledby': 'sec-tab-' + SEC.tab });
   const draw = () => {
     clear(root);
@@ -765,6 +765,12 @@ function secFindings(box, report) {
 }
 
 function secFindingCard(f, report, sel = {}) {
+  const card = secFindingDetails(f, report, sel);
+  if (!sel.onPick) return card;
+  const pick = h('input', { type: 'checkbox', class: 'sec-pick', 'aria-label': 'Select finding: ' + f.title, checked: sel.picked, on: { change: (e) => sel.onPick(f, e.target.checked) } });
+  return h('div', { class: 'sec-pick-row' }, pick, card);
+}
+function secFindingDetails(f, report, sel) {
   const rel = (f.related || []).map((id) => report.findings.find((x) => x.id === id)).filter(Boolean);
   return h(
     'details',
@@ -772,10 +778,6 @@ function secFindingCard(f, report, sel = {}) {
     h(
       'summary',
       null,
-      sel.onPick
-        ? h('input', { type: 'checkbox', class: 'sec-pick', 'aria-label': 'Select finding: ' + f.title, checked: sel.picked, on: { click: (e) => e.stopPropagation(), change: (e) => sel.onPick(f, e.target.checked) } })
-        : '',
-      sel.onPick ? ' ' : '',
       sel.ack ? secBadge('observed', 'Acknowledged', 'Acknowledged ' + sel.ack.at.slice(0, 10) + (sel.ack.note ? ': ' + sel.ack.note : '')) : '',
       sel.ack ? ' ' : '',
       secSeverityBadge(f),
