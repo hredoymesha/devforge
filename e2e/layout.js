@@ -233,9 +233,9 @@ function measure() {
       await settle();
       note('audit > answer card (' + stage + ')' + tag, w, await panel.evaluate(measure));
     }
-    // And in the Security findings (the scan ran once, before the widths), under the Perf vitals and
-    // under the Guide's question box.
-    for (const [tab, go] of [['security', async () => { SEC.tab = 'findings'; await show('security'); }], ['perf', () => show('perf')], ['guide', () => show('guide')]])
+    // And in the Security findings (the scan ran once, before the widths), under the Perf vitals,
+    // under the Guide's question box and under the AI tab's Ask on this device.
+    for (const [tab, go] of [['security', async () => { SEC.tab = 'findings'; await show('security'); }], ['perf', () => show('perf')], ['guide', () => show('guide')], ['ai', () => show('ai')]])
       for (const stage of ['answer', 'checks']) {
         await panel.evaluate(go);
         await panel.evaluate(openAnswerCard, { stage, where: tab });

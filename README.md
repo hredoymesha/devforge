@@ -38,7 +38,7 @@ The panels are grouped the way you would move through a debugging session.
 
 | Panel | What it does |
 | --- | --- |
-| Home | Shows whether DevForge can work on the current page, status cards (site access, Owner session, this site's security trend, this page's performance, stored data), one-click entry points for the common jobs and your recent Workspace items. The panel opens here. |
+| Home | Shows whether DevForge can work on the current page, status cards (site access, Owner session, this site's security trend, this page's performance, on-device AI, stored data), one-click entry points for the common jobs and your recent Workspace items. The panel opens here. |
 | Guide | A manual inside the panel, written in plain English. It has the first five minutes, one card for every panel (what it does, three steps, what it cannot do), common problems, what stays on your computer, shortcuts and a glossary. |
 
 ### Inspect and style
@@ -84,7 +84,7 @@ The panels are grouped the way you would move through a debugging session.
 | Compare | Takes two snapshots of a page, the same page before and after a change or two addresses, and lists what changed: page details, text, headings, links, images, the styles of the main elements, tokens, load times and the screenshot. "Open and take B" opens a second address in the same tab and takes B when it has loaded. A snapshot can be saved to a file and loaded on another day. Saves the result as Markdown or JSON ([docs/EXPORTS.md](docs/EXPORTS.md#page-compare-report)). |
 | Playground | An HTML/CSS/JS scratchpad that runs in a sandboxed page with no access to extension APIs. |
 | Automate | Records and replays step-by-step workflows, stored as JSON. Saves them as Playwright or Cypress tests. |
-| AI | Builds a prompt from the selected element or task. You use it in the AI chat you already use. No API keys are needed, and DevForge sends nothing. **Copy only** stays on your computer. **Copy & open** also opens the AI site's start page; the site gets the prompt only when you paste it there and send it. The prompt is checked for credential-like values before it is copied. |
+| AI | **Ask on this device** answers a question about the selected element with what DevForge measured, and with Chrome's built-in AI once it is turned on for questions; every claim is checked against the measurements. It also builds a prompt from the selected element or task. You use it in the AI chat you already use. No API keys are needed, and DevForge sends nothing. **Copy only** stays on your computer. **Copy & open** also opens the AI site's start page; the site gets the prompt only when you paste it there and send it. The prompt is checked for credential-like values before it is copied. |
 | Workspace | Projects that collect what you save from other panels (elements, components, screenshots, data, network captures, workflows, playgrounds, prototype variants, page recreations, Builder sections, AI tasks, Security reports), stored in IndexedDB. |
 
 A command palette (`Ctrl+K`) that also finds and jumps to parts of the tabs, in-panel shortcuts you

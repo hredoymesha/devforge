@@ -474,3 +474,39 @@ test('a vote the card writes is one the rule keeps', () => {
   assert.equal(Object.keys(S.aiFeedback(store).value).length, cases.length);
   assert.deepEqual(S.aiFeedback(store).ignored, []);
 });
+
+test('a vote on any kind of answer card, from any engine, is one the rule keeps', () => {
+  const R = require('../lib/aireport.js');
+  const T = require('../lib/aitasks.js');
+  const engines = [...require('../lib/airouter.js').ENGINES, 'chat'];
+  let store = {};
+  let at = 1;
+  for (const feature of T.KINDS) for (const engine of engines) store = R.vote(store, feature + '-' + (at++).toString(16).padStart(8, '0'), { vote: 'up', feature, engine, verdict: 'verified', at });
+  assert.equal(Object.keys(S.aiFeedback(store).value).length, T.KINDS.length * engines.length);
+  assert.deepEqual(S.aiFeedback(store).ignored, []);
+});
+
+test('AI settings: engine, strictness, explanation level and downloads keep valid values and name the rest', () => {
+  const R = require('../lib/aireport.js');
+  const defaults = { ...DEFAULTS, aiEngine: 'auto', aiStrictness: 'balanced', aiLevel: 'beginner', aiDownloads: true };
+  const keys = ['aiEngine', 'aiStrictness', 'aiLevel', 'aiDownloads'];
+  const ok = S.settings({ aiEngine: 'off', aiStrictness: 'strict', aiLevel: 'expert', aiDownloads: false }, defaults);
+  assert.deepEqual(keys.map((k) => ok.value[k]), ['off', 'strict', 'expert', false]);
+  assert.deepEqual(ok.ignored, []);
+  // The engine choices are the router's settings; the strictness choices are the card's.
+  for (const v of ['auto', 'chrome', 'engine', 'off']) assert.equal(S.settings({ aiEngine: v }, defaults).value.aiEngine, v);
+  for (const v of R.STRICTNESS) assert.equal(S.settings({ aiStrictness: v }, defaults).value.aiStrictness, v);
+  const bad = S.settings({ aiEngine: 'gpt', aiStrictness: 'loose', aiLevel: 3, aiDownloads: 'yes' }, defaults);
+  assert.deepEqual(keys.map((k) => bad.value[k]), ['auto', 'balanced', 'beginner', true]);
+  for (const k of keys) assert.ok(bad.ignored.some((l) => l.startsWith(k + ':')), k);
+  // Settings from before 5.1 get the defaults without a note.
+  const old = S.settings({ theme: 'dark' }, defaults);
+  assert.deepEqual(keys.map((k) => old.value[k]), ['auto', 'balanced', 'beginner', true]);
+  assert.deepEqual(old.ignored, []);
+  // They travel in a settings file, and a bad one in a file is named there too.
+  for (const k of keys) assert.ok(S.SETTINGS_FILE_KEYS.includes(k), k);
+  const f = S.settingsFile({ format: 'devforge-settings', version: 1, savedBy: '5.1.0', savedAt: '2026-12-22', settings: { aiEngine: 'chrome', aiLevel: 'nope' } });
+  assert.equal(f.value.settings.aiEngine, 'chrome');
+  assert.ok(!('aiLevel' in f.value.settings));
+  assert.ok(f.ignored.some((l) => l.startsWith('aiLevel:')));
+});

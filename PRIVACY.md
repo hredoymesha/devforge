@@ -58,6 +58,10 @@ Only requests that you start:
   copilot.microsoft.com). Nothing is put in that page's address. The site receives the prompt only when you
   paste it there and send it. Before the prompt is copied, DevForge checks it for credential-like values and
   offers to mask them.
+- The Explain buttons and "Ask on this device" can give what DevForge measured, and the markup of the element
+  in question, to Chrome's built-in AI model, which runs on this computer; the text does not leave the
+  browser. Credential-like values are masked first. The model is downloaded by Chrome, from Google, only
+  when you click Download in Settings → On-device AI, and Chrome keeps it; DevForge downloads nothing.
 - Exports are checked for credential-like values before they are saved, and nothing is uploaded.
 
 One web address in the code is not used by DevForge itself: `cdn.tailwindcss.com` in `lib/gen.js`. It is

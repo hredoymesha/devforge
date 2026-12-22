@@ -79,6 +79,18 @@ Not released yet.
   instead of a card of guesses.
 - 👍/👎 on an answer are kept in this browser only (Settings → Temporary data shows them and "Forget
   answer votes" removes them).
+- AI tab: "Ask on this device", above the prompt builder. A question about the picked element opens the
+  same card, with the element as Inspect reads it (selector, size, font and colours, role and name, its
+  text) and its markup as page data. It is read-only and never asks for a fix. Like the Explain buttons,
+  no on-device AI answers it until the Chrome check; it is kept to Chrome AI and the larger DevForge
+  Engine packs.
+- Settings → On-device AI: Engine (Auto, Prefer Chrome AI, Prefer DevForge Engine, Off), Strictness
+  (Balanced, Strict, Developer), Explanation level (Beginner, Expert) and whether model downloads are
+  offered (never on a Save-Data connection). When Chrome can download its model, a Download button
+  starts it, with progress; Chrome does the download, not DevForge. Packs and the Slow CSS helper come
+  with the DevForge Engine and are not in this version.
+- Home: an "On-device AI" card says whether Chrome's built-in AI is ready, can be turned on, or is not
+  available here, and opens Settings → On-device AI.
 
 ### Changed
 - Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now

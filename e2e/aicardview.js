@@ -6,6 +6,7 @@
 //   'security' the first finding in the Security tab's findings list (after a scan)
 //   'perf'     the first Explain button under the Perf tab's vitals
 //   'guide'    a question asked in the Guide tab
+//   'ai'       a question about the selected element in the AI tab's Ask on this device
 async function openAnswerCard(opts) {
   const { stage, where = 'css' } = typeof opts === 'string' ? { stage: opts } : opts;
   const wait = async (f) => {
@@ -18,11 +19,12 @@ async function openAnswerCard(opts) {
     security: '#view .sec-finding button[aria-label^="Explain in plain words"]',
     perf: '#view .perf-explain button',
     guide: '#guide-q',
+    ai: '#ai-ask-q',
   };
   const explain = await wait(() => document.querySelector(OPEN[where]));
   if (!explain) throw new Error('nothing to open the answer card with: ' + OPEN[where] + ' | ' + document.querySelector('#view').innerText.slice(0, 600));
-  if (where === 'guide') {
-    explain.value = 'Where can I edit cookies?';
+  if (where === 'guide' || where === 'ai') {
+    explain.value = where === 'ai' ? 'Why is this element this colour?' : 'Where can I edit cookies?';
     explain.form.requestSubmit();
   } else {
     const box = explain.closest('details');

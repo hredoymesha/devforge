@@ -15,7 +15,8 @@ const DFAICard = (() => {
   async function engineEnv() {
     const setting = DF.state.settings.aiEngine || 'auto';
     if (setting === 'off') return { setting };
-    return { setting, chrome: (await DFAIEngine.state()).state };
+    const st = await DFAIEngine.state();
+    return { setting, chrome: st.state, message: st.message };
   }
 
   const mark = (status) => {
@@ -322,6 +323,8 @@ const DFAICard = (() => {
     (async () => {
       try {
         task = await spec.task();
+        // Settings → AI, Explanation level: only the wording asked of the model changes, never the facts.
+        if (task && DF.state.settings.aiLevel === 'expert') task = { ...task, level: 'expert' };
       } catch (e) {
         clear(facts).append(h('div', { class: 'sev-error' }, e.message || String(e)));
         return;
@@ -374,5 +377,11 @@ const DFAICard = (() => {
     );
   }
 
-  return { open, button, ENGINES };
+  // What on-device AI can do here, in words, for the Home card and Settings → AI.
+  async function status() {
+    const saveData = !!(navigator.connection && navigator.connection.saveData);
+    return DFAIReport.aiStatus(await engineEnv(), { downloads: DF.state.settings.aiDownloads !== false, saveData });
+  }
+
+  return { open, button, ENGINES, engineEnv, status };
 })();

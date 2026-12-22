@@ -24,4 +24,8 @@ const DFAIEvidence = {
   compare: (result, pixels) => DFAITasks.build('compare', result, pixels),
   // A question typed in the Guide tab, answered from the tab cards that match it.
   guide: (question) => DFAITasks.build('guide', { question, cards: DFGuide.CARDS }),
+  // A free question about the picked element (AI tab), with what Inspect reads for it now.
+  async ask(h, question) {
+    return DFAITasks.build('ask', { question, element: await call('describe', h) });
+  },
 };

@@ -118,3 +118,11 @@ test('the switched-on table matches the release gate: Lite CSS only, nothing els
   assert.deepEqual(R.ENGINES.slice(1), M.PACKS.map((p) => p.id));
   assert.deepEqual(Object.keys(R.CLASS).sort(), require('../lib/aitasks.js').KINDS.slice().sort());
 });
+
+test('route: the free question (ask) goes only to Chrome AI, Pro and Max, even if a table switched it on elsewhere', () => {
+  const every = Object.fromEntries(R.ENGINES.map((e) => [e, ['ask']]));
+  const env = { chrome: 'available', gpu: strongGpu, deviceMemory: 32, liteOptIn: true, packs: Object.fromEntries(R.ENGINES.slice(1).map((p) => [p, { installed: true }])) };
+  assert.deepEqual(R.route('ask', env, every).engines, ['chrome', 'pro', 'max']);
+  // Until the Chrome checkpoint nobody answers it.
+  assert.deepEqual(R.route('ask', env).engines, []);
+});

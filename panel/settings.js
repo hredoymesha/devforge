@@ -338,6 +338,115 @@ function backupSection() {
   );
 }
 
+// Settings → AI. The status line is the same one the Home card shows. A model download starts only from
+// the Download click, as Chrome requires; Chrome downloads and keeps the model, not DevForge.
+function aiSettingsSection() {
+  const s = DF.state.settings;
+  const tone = { ok: 'sev-ok', warn: 'sev-warn', info: 'sev-info' };
+  const state = h('div', { id: 'ai-state', role: 'status' }, loading('Checking'));
+  const bar = h('progress', { id: 'ai-progress', max: 1, value: 0, hidden: true, 'aria-label': 'Model download' });
+  const note = h('div', { id: 'ai-note', class: 'sev-info' });
+  const download = async (btn) => {
+    btn.disabled = true;
+    bar.hidden = false;
+    note.textContent = 'Chrome is downloading its model. This can take a long time; you can keep working.';
+    const r = await DFAIEngine.download((p) => (bar.value = p));
+    bar.hidden = true;
+    note.textContent = r.ok ? "Chrome's built-in model is ready." : DFAIEngine.MESSAGES[r.error] || DFAIEngine.MESSAGES.failed;
+    refresh();
+  };
+  // Chrome can take a while to say what it has; only the newest check may draw, so a quick
+  // Auto-then-Off does not end on Auto's answer.
+  let asked = 0;
+  const refresh = async () => {
+    const mine = ++asked;
+    const st = await DFAICard.status();
+    if (mine !== asked) return;
+    clear(state).append(
+      h('div', { class: tone[st.tone] }, h('b', null, 'On-device AI: '), st.text),
+      h('div', { class: 'sev-info' }, st.detail),
+      st.action === 'download' ? h('div', { class: 'row' }, h('button', { id: 'ai-download', class: 'primary', on: { click: (e) => download(e.currentTarget) } }, "Download Chrome's model")) : null
+    );
+  };
+  // The choices stay short so the list fits a narrow panel; this line says what the chosen one shows.
+  const STRICT_HINT = {
+    balanced: 'Strictness: Balanced shows verified answers and answers with notes.',
+    strict: 'Strictness: Strict shows verified answers only.',
+    developer: 'Strictness: Developer also shows blocked drafts, marked as blocked.',
+  };
+  const strictHint = h('div', { id: 'ai-strict-hint', class: 'sev-info' }, STRICT_HINT[s.aiStrictness] || STRICT_HINT.balanced);
+  const pick = (id, key, label, options) =>
+    h(
+      'label',
+      { class: 'ai-setting' },
+      label + ' ',
+      h(
+        'select',
+        {
+          id,
+          on: {
+            change: (e) => {
+              s[key] = e.target.value;
+              saveSettings();
+              strictHint.textContent = STRICT_HINT[s.aiStrictness] || STRICT_HINT.balanced;
+              refresh();
+            },
+          },
+        },
+        options.map(([value, text]) => h('option', { value, selected: s[key] === value }, text))
+      )
+    );
+  refresh();
+  const box = section(
+    'On-device AI',
+    h('div', { class: 'sev-info' }, 'The Explain buttons and the AI tab show what DevForge measured at once. An AI model on this computer can then explain it, and DevForge checks every claim against the measurements before it shows it. Nothing is sent anywhere.'),
+    state,
+    bar,
+    note,
+    h(
+      'div',
+      { class: 'row' },
+      pick('set-ai-engine', 'aiEngine', 'Engine', [
+        ['auto', 'Auto'],
+        ['chrome', 'Prefer Chrome AI'],
+        ['engine', 'Prefer DevForge Engine'],
+        ['off', 'Off'],
+      ]),
+      pick('set-ai-strictness', 'aiStrictness', 'Strictness', [
+        ['balanced', 'Balanced'],
+        ['strict', 'Strict'],
+        ['developer', 'Developer'],
+      ]),
+      pick('set-ai-level', 'aiLevel', 'Explanation level', [
+        ['beginner', 'Beginner'],
+        ['expert', 'Expert'],
+      ])
+    ),
+    strictHint,
+    h(
+      'label',
+      null,
+      h('input', {
+        type: 'checkbox',
+        id: 'set-ai-downloads',
+        checked: s.aiDownloads !== false,
+        on: {
+          change: (e) => {
+            s.aiDownloads = e.target.checked;
+            saveSettings();
+            refresh();
+          },
+        },
+      }),
+      ' Offer model downloads (never on a Save-Data connection)'
+    ),
+    h('div', { class: 'sev-info' }, 'The DevForge Engine (model packs you download, with their sizes, delete and re-verify) and the Slow CSS helper for computers without a usable GPU (Lite pack, 0.62 GB) are not in this version. Until then every engine choice except Off uses Chrome\'s built-in AI.')
+  );
+  box.id = 'ai-settings';
+  box.querySelector('h2').tabIndex = -1;
+  return box;
+}
+
 registerTab('settings', 'Settings', async (v) => {
   setTimeout(async () => {
     const el = document.getElementById('perm-state');
@@ -416,6 +525,7 @@ registerTab('settings', 'Settings', async (v) => {
         ? h('ul', { id: 'stored-ignored' }, ...DF.state.stored.ignored.map((t) => h('li', null, t)))
         : h('div', { id: 'stored-ok', class: 'sev-ok' }, 'Nothing was ignored.')
     ),
+    aiSettingsSection(),
     backupSection(),
     section(
       'In-panel shortcuts',

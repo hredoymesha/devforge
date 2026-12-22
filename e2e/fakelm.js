@@ -70,7 +70,10 @@ function installFakeLM() {
   window.LanguageModel = {
     availability: async (opts) => {
       lm.log.availability.push(JSON.stringify(opts));
-      return lm.state;
+      // availabilityMs: answer late, as a busy Chrome can.
+      const state = lm.state;
+      if (lm.availabilityMs) await new Promise((r) => setTimeout(r, lm.availabilityMs));
+      return state;
     },
     create: async (opts = {}) => {
       lm.log.create.push(JSON.stringify({ ...opts, monitor: !!opts.monitor }));

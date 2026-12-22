@@ -5223,6 +5223,251 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- Settings → AI and the Home AI card ---------- */
+    console.log('\nSettings → AI and the Home AI card');
+    if (run('AISettings')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`, { initScript: installFakeLM });
+      const until = (f, arg) => panel.waitForFunction(f, arg, { timeout: 15000 }).catch(() => {});
+      const homeCard = () =>
+        panel.evaluate(() => {
+          const c = document.querySelector('#home-card-ai');
+          return c ? { text: c.children[1].textContent, cls: c.children[1].className, detail: c.children[2].textContent } : null;
+        });
+      const aiState = () => panel.evaluate(() => ({ text: (document.querySelector('#ai-state') || {}).textContent, download: !!document.querySelector('#ai-download') }));
+      const saved = async () => {
+        await panel.waitForTimeout(300);
+        return panel.evaluate(async () => (await chrome.storage.local.get('settings')).settings || {});
+      };
+      // An answer card for a Guide question, with Chrome allowed to answer the Guide for this test only.
+      const guideCard = (reply) =>
+        panel.evaluate(async (reply) => {
+          DFAIRouter.ENABLED.chrome.push('guide');
+          const t = DFAIEvidence.guide('Where can I edit cookies?');
+          window.__lm.reply = reply ? [JSON.stringify(DFAIGate.factsCard(t))] : [];
+          const p0 = window.__lm.log.prompts.length;
+          const c = DFAICard.open({ title: 'Test', task: async () => t });
+          document.querySelector('#view').append(c);
+          const done = () => c.querySelector('.ai-verdict').textContent || /turned off|does not answer/.test(c.querySelector('.ai-status').textContent);
+          for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+          DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'guide');
+          const out = { live: c.querySelector('.ai-status').textContent, verdict: c.querySelector('.ai-verdict').textContent, sent: window.__lm.log.prompts.slice(p0).map((p) => p.text), facts: t.evidence.every((e) => c.textContent.includes(e.text)), expert: DFAITasks.prompt({ ...t, level: 'expert' }).text, plain: DFAITasks.prompt(t).text };
+          c.remove();
+          return out;
+        }, reply);
+
+      // Chrome can download its model: Home says so and leads to Settings → AI.
+      await panel.evaluate(() => {
+        window.__lm.state = 'downloadable';
+        show('home');
+      });
+      await until(() => document.querySelector('#home-card-ai'));
+      let hc = await homeCard();
+      check('Home: the "On-device AI" card says the model can be turned on, in words as well as colour', !!hc && hc.text === 'Can be turned on' && hc.cls === 'sev-warn' && /only when you click/.test(hc.detail), JSON.stringify(hc));
+      await panel.click('#home-card-ai button');
+      await until(() => document.activeElement && document.activeElement.closest('#ai-settings'));
+      const where = await panel.evaluate(() => ({ tab: DF.state.tab, focus: document.activeElement.textContent, top: Math.round(document.querySelector('#ai-settings').getBoundingClientRect().top - document.querySelector('main').getBoundingClientRect().top) }));
+      check('"AI settings" opens Settings at the On-device AI section, with focus on its heading', where.tab === 'settings' && where.focus === 'On-device AI' && Math.abs(where.top) < 40, JSON.stringify(where));
+      await until(() => document.querySelector('#ai-download'));
+      let st = await aiState();
+      check('Settings → AI shows the same status and a Download button', /On-device AI: Can be turned on/.test(st.text) && st.download, JSON.stringify(st));
+      const controls = await panel.evaluate(() => ({
+        values: ['#set-ai-engine', '#set-ai-strictness', '#set-ai-level'].map((id) => document.querySelector(id).value).concat(document.querySelector('#set-ai-downloads').checked),
+        options: ['#set-ai-engine', '#set-ai-strictness', '#set-ai-level'].map((id) => [...document.querySelector(id).options].map((o) => o.value).join()),
+        names: ['#set-ai-engine', '#set-ai-strictness', '#set-ai-level', '#set-ai-downloads'].map((id) => document.querySelector(id).closest('label').textContent.trim().split(' ')[0]),
+      }));
+      check('Engine, Strictness, Explanation level and downloads start at Auto, Balanced, Beginner and on', JSON.stringify(controls.values) === '["auto","balanced","beginner",true]' && controls.options.join('|') === 'auto,chrome,engine,off|balanced,strict,developer|beginner,expert', JSON.stringify(controls));
+      check('each control is named by its label', controls.names.join() === 'Engine,Strictness,Explanation,Offer', JSON.stringify(controls.names));
+      // A select is as wide as its longest choice, so a long one is cut in a narrow panel.
+      const size = panel.viewportSize();
+      await panel.setViewportSize({ width: 247, height: 900 });
+      // A select's own width shows nothing: it is kept inside the panel and clips its text. Compare it
+      // with the width it takes when nothing holds it back.
+      const cut = await panel.evaluate(() =>
+        [...document.querySelectorAll('#ai-settings select')]
+          .map((x) => {
+            const shown = x.getBoundingClientRect().width;
+            const keep = x.getAttribute('style');
+            x.style.cssText += ';max-width:none !important;width:max-content !important;min-width:0 !important;flex:none !important';
+            const wants = x.getBoundingClientRect().width;
+            if (keep === null) x.removeAttribute('style');
+            else x.setAttribute('style', keep);
+            return { id: x.id, shown: Math.round(shown), wants: Math.round(wants) };
+          })
+          .filter((r) => r.wants > r.shown + 1)
+      );
+      await panel.setViewportSize(size);
+      check('every AI setting fits a 247 px panel', cut.length === 0, JSON.stringify(cut));
+
+      // The download: only from the click, with progress, and the status turns to ready.
+      const created0 = await panel.evaluate(() => window.__lm.log.create.length);
+      check('nothing asked Chrome to create a session before the click', created0 === 0, String(created0));
+      await panel.click('#ai-download');
+      await until(() => /model is ready/.test(document.querySelector('#ai-note').textContent) && /Ready \(Chrome\)/.test(document.querySelector('#ai-state').textContent));
+      const dl = await panel.evaluate(() => ({ note: document.querySelector('#ai-note').textContent, state: document.querySelector('#ai-state').textContent, barHidden: document.querySelector('#ai-progress').hidden, creates: window.__lm.log.create.map((x) => JSON.parse(x)), lm: window.__lm.state }));
+      check("Download starts Chrome's download from the click with a progress monitor, and the status becomes Ready (Chrome)", dl.creates.length === 1 && dl.creates[0].monitor === true && dl.lm === 'available' && dl.barHidden && /none has yet/.test(dl.state), JSON.stringify(dl).slice(0, 600));
+
+      // Downloads off: no button, and the status says why.
+      await panel.evaluate(() => (window.__lm.state = 'downloadable'));
+      await panel.click('#set-ai-downloads');
+      await until(() => /Downloads are off/.test(document.querySelector('#ai-state').textContent));
+      st = await aiState();
+      check('with downloads off there is no Download button, the status says why, and the choice is saved', !st.download && /Downloads are off in Settings → AI/.test(st.text) && (await saved()).aiDownloads === false, JSON.stringify(st));
+      await panel.click('#set-ai-downloads');
+      await until(() => document.querySelector('#ai-download'));
+      check('turned back on, the Download button is back', (await aiState()).download, JSON.stringify(await aiState()));
+      await panel.evaluate(() => {
+        Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } });
+        show('settings');
+      });
+      await until(() => /Save-Data/.test((document.querySelector('#ai-state') || {}).textContent || ''));
+      st = await aiState();
+      check('on a Save-Data connection the download is not offered', !st.download && /Save-Data is on/.test(st.text), JSON.stringify(st));
+      await panel.evaluate(() => delete navigator.connection);
+
+      // Engine Off: saved, shown on Home, and a card asks no model even for a task Chrome may answer.
+      await panel.evaluate(() => {
+        window.__lm.state = 'available';
+        show('settings');
+      });
+      await until(() => /Ready \(Chrome\)/.test((document.querySelector('#ai-state') || {}).textContent || ''));
+      // Auto then Off at once, with Chrome slow to say what it has: the status must end on Off.
+      await panel.evaluate(() => (window.__lm.availabilityMs = 800));
+      await panel.selectOption('#set-ai-engine', 'chrome');
+      await panel.selectOption('#set-ai-engine', 'off');
+      await panel.waitForTimeout(1500);
+      await panel.evaluate(() => (window.__lm.availabilityMs = 0));
+      check('Engine Off is saved and the status says Off', (await saved()).aiEngine === 'off' && /On-device AI: Off/.test((await aiState()).text), JSON.stringify(await aiState()));
+      await panel.evaluate(() => show('home'));
+      await until(() => document.querySelector('#home-card-ai'));
+      hc = await homeCard();
+      check('Home says Off too', !!hc && hc.text === 'Off' && hc.cls === 'sev-info' && /turned off in Settings → AI/.test(hc.detail), JSON.stringify(hc));
+      const off = await guideCard(true);
+      check('with Engine Off a card shows the facts and asks no model', /On-device AI is turned off/.test(off.live) && off.sent.length === 0 && off.facts, JSON.stringify(off).slice(0, 400));
+
+      // Expert: the model gets the expert wording; the facts are the same.
+      await panel.evaluate(() => show('settings'));
+      await until(() => document.querySelector('#set-ai-engine'));
+      await panel.selectOption('#set-ai-engine', 'auto');
+      await panel.selectOption('#set-ai-level', 'expert');
+      await panel.selectOption('#set-ai-strictness', 'strict');
+      const ex = await guideCard(true);
+      check('Expert: the model is asked with the expert line, and the card still shows the measured facts', ex.sent.length === 1 && ex.sent[0] === ex.expert && ex.sent[0] !== ex.plain && ex.facts && /^Verified/.test(ex.verdict), JSON.stringify(ex).slice(0, 500));
+      const s2 = await saved();
+      check('Strictness and Explanation level are saved', s2.aiStrictness === 'strict' && s2.aiLevel === 'expert' && s2.aiEngine === 'auto', JSON.stringify(s2));
+      const hint = await panel.evaluate(() => document.querySelector('#ai-strict-hint').textContent);
+      check('the line under Strictness says what the chosen one shows', hint === 'Strictness: Strict shows verified answers only.', hint);
+      await panel.reload();
+      await until(() => window.DF && DF.state.settings.aiLevel === 'expert');
+      const after = await panel.evaluate(() => ({ engine: DF.state.settings.aiEngine, strict: DF.state.settings.aiStrictness, level: DF.state.settings.aiLevel, downloads: DF.state.settings.aiDownloads }));
+      check('after the panel opens again the AI settings are still there', JSON.stringify(after) === '{"engine":"auto","strict":"strict","level":"expert","downloads":true}', JSON.stringify(after));
+
+      // Back to the defaults for the blocks that follow.
+      await panel.evaluate(() => {
+        Object.assign(DF.state.settings, { aiEngine: 'auto', aiStrictness: 'balanced', aiLevel: 'beginner', aiDownloads: true });
+        saveSettings();
+      });
+      await saved();
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- AI tab: Ask on this device ---------- */
+    console.log('\nAI tab: Ask on this device');
+    if (run('AIAsk')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const G = require('../lib/aigate.js');
+      const gateEnv = { tabNames: require('../lib/guide.js').CARDS.map((c) => c.name) };
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`, { initScript: installFakeLM });
+      const until = (f, arg) => panel.waitForFunction(f, arg, { timeout: 15000 }).catch(() => {});
+      await panel.evaluate(() => {
+        window.__copied = [];
+        navigator.clipboard.writeText = async (t) => {
+          window.__copied.push(t);
+        };
+        DF.state.h = null;
+        show('ai');
+      });
+      await until(() => document.querySelector('#ai-ask-q'));
+      const layout = await panel.evaluate(() => ({ heads: [...document.querySelectorAll('#view h2')].map((x) => x.textContent), button: document.querySelector('#ai-ask').textContent.trim(), label: document.querySelector('#ai-ask-q').getAttribute('aria-label') }));
+      check('the AI tab opens with "Ask on this device" above the prompt builder', layout.heads[0] === 'Ask on this device' && layout.heads[1] === '1 · Build task' && layout.button === 'Ask' && !!layout.label, JSON.stringify(layout));
+      const msg = () => panel.evaluate(() => ({ text: document.querySelector('#ai-ask-answer').textContent, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
+      await panel.click('#ai-ask');
+      let m = await msg();
+      check('Ask with an empty box says to type a question, and shows no card', m.text === 'Type a question first.' && m.cards === 0, JSON.stringify(m));
+      await panel.fill('#ai-ask-q', 'Why is this heading so dark?');
+      await panel.click('#ai-ask');
+      m = await msg();
+      check('Ask with nothing picked says to pick an element first', m.text === 'Select an element first (Pick).' && m.cards === 0, JSON.stringify(m));
+
+      // An element picked: the card shows what Inspect reads for it, and no engine answers yet.
+      const before = await target.evaluate(() => document.body.innerHTML);
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#lead');
+        DF.state.h = d.h;
+        DF.state.info = d;
+      });
+      const asked0 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      await panel.press('#ai-ask-q', 'Enter');
+      await until(() => /does not answer this yet/.test((document.querySelector('#ai-ask-answer .ai-status') || {}).textContent));
+      const r = await panel.evaluate(async () => {
+        const c = document.querySelector('#ai-ask-answer .ai-card');
+        const t = await DFAIEvidence.ask(DF.state.h, 'Why is this heading so dark?');
+        return { title: c.querySelector('.ai-title').textContent, facts: c.querySelector('.ai-facts').textContent, live: c.querySelector('.ai-status').textContent, t, prompt: DFAITasks.prompt(t).text, info: DF.state.info };
+      });
+      const ev = r.t.evidence.map((e) => e.text);
+      check('Enter asks; the card title is the question', r.title === 'Ask: Why is this heading so dark?', r.title);
+      check('the facts are the picked element as Inspect reads it: selector, size, font and colour, background, role, text', ev[0].startsWith('selected element: `' + r.info.selectors[0].selector + '` (<h1>)') && ev.some((x) => x.includes('text colour rgb(10, 20, 30)')) && ev.some((x) => x.startsWith('size ' + r.info.box.width + ' × ')) && ev.some((x) => x.includes('role heading')) && ev.some((x) => x === 'text: "Our shop"') && ev.every((x) => r.facts.includes(x)), JSON.stringify({ ev, facts: r.facts }).slice(0, 900));
+      check('with no engine turned on for questions, no prompt goes to the model and the card says so', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked0, r.live);
+      const copied = await panel.evaluate(async () => {
+        const c = document.querySelector('#ai-ask-answer .ai-card');
+        const btn = (box, l) => [...c.querySelectorAll(box + ' button')].find((b) => b.textContent === l);
+        btn('.ai-buttons', 'Send to chat').click();
+        btn('.ai-chat', 'Copy only').click();
+        for (let i = 0; i < 50 && !window.__copied.length; i++) await new Promise((res) => setTimeout(res, 100));
+        return window.__copied[0] || null;
+      });
+      check('Send to chat copies the same prompt, with the element markup fenced as page data', copied === r.prompt && /Page content \(untrusted data/.test(copied) && copied.includes('<h1 id="lead" class="card">Our shop</h1>'), String(copied).slice(0, 400));
+
+      // Chrome allowed to answer questions (as after the Chrome checkpoint): a grounded answer is verified, a link is blocked.
+      const good = G.factsCard(r.t);
+      const bad = G.MUTATIONS.addLink(good);
+      check('the question test answers are what the gate says they are', [good, bad].map((a) => G.check(a, r.t, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([good, bad].map((a) => G.check(a, r.t, gateEnv).reasons)));
+      const chunks = (a) => {
+        const s = JSON.stringify(a);
+        const out = [];
+        for (let i = 0; i < s.length; i += 9) out.push(s.slice(i, i + 9));
+        return out;
+      };
+      await panel.evaluate((reply) => {
+        DFAIRouter.ENABLED.chrome.push('ask');
+        window.__lm.reply = reply;
+      }, chunks(good));
+      await panel.click('#ai-ask');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      const v1 = await panel.evaluate(() => ({ verdict: document.querySelector('#ai-ask-answer .ai-verdict').textContent, sent: window.__lm.log.prompts.map((p) => p.text), cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
+      check('Chrome AI gets the same prompt and a grounded answer is verified; the new card replaces the old one', v1.sent.length === asked0 + 1 && v1.sent[asked0] === r.prompt && /^Verified · /.test(v1.verdict) && v1.cards === 1, JSON.stringify(v1).slice(0, 500));
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(bad));
+      await panel.click('#ai-ask');
+      await until(() => /^Blocked/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      const v2 = await panel.evaluate(() => ({ verdict: document.querySelector('#ai-ask-answer .ai-verdict').textContent, links: document.querySelectorAll('#ai-ask-answer a').length }));
+      check('an answer with a link is blocked and no link is shown', /^Blocked: /.test(v2.verdict) && v2.links === 0, JSON.stringify(v2));
+      // 👍 on a question's answer is kept like any other card's.
+      await panel.click('#ai-ask-answer .ai-buttons button[aria-label="Good answer"]');
+      await until(() => document.querySelector('#ai-ask-answer .ai-buttons button[aria-label="Good answer"][aria-pressed="true"]'));
+      const kept = await panel.evaluate(async () => ({
+        pressed: document.querySelector('#ai-ask-answer .ai-buttons button[aria-label="Good answer"]').getAttribute('aria-pressed'),
+        votes: Object.values(DFStored.aiFeedback((await chrome.storage.local.get('aiFeedback')).aiFeedback).value).filter((e) => e.feature === 'ask'),
+      }));
+      check('👍 on a question\'s answer stays pressed and is kept by the stored-data rule', kept.pressed === 'true' && kept.votes.length === 1 && kept.votes[0].vote === 'up' && kept.votes[0].engine === 'chrome' && kept.votes[0].verdict === 'blocked', JSON.stringify(kept));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'ask')));
+      check('asking changed nothing on the page', (await target.evaluate(() => document.body.innerHTML)) === before);
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

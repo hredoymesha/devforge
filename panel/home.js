@@ -134,6 +134,19 @@ async function homeGlance(box) {
   });
 
   await add(async () => {
+    const st = await DFAICard.status();
+    const tone = { ok: 'sev-ok', warn: 'sev-warn', info: 'sev-info' };
+    const open = () => {
+      show('settings');
+      const sec = document.getElementById('ai-settings');
+      if (!sec) return;
+      sec.scrollIntoView({ block: 'start' });
+      sec.querySelector('h2').focus();
+    };
+    return card('home-card-ai', 'On-device AI', h('div', { class: tone[st.tone] }, st.text), h('div', { class: 'sev-info' }, st.detail), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: open } }, 'AI settings')));
+  });
+
+  await add(async () => {
     const u = await DFKeep.usage();
     return card('home-card-data', 'Stored on this device', h('div', null, plural(u.itemCount, 'Workspace item') + ', ' + fmtBytes(u.itemBytes + u.localBytes)), h('div', { class: 'sev-info' }, plural(u.autoSavedScans, 'automatically saved scan') + ', ' + plural(u.perfPoints, 'performance reading') + '. Nothing is sent unless you start it.'), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Clean up')));
   });

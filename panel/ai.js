@@ -302,7 +302,26 @@ registerTab('ai', 'AI', async (v) => {
       )
     );
   };
+  // Ask on this device: a read-only question about the picked element. The card shows what Inspect read
+  // at once; an on-device model answers only when the router lets it, and the gate checks every claim.
+  const askOut = h('div', { id: 'ai-ask-answer' });
+  const askQ = h('input', { id: 'ai-ask-q', class: 'grow', type: 'search', placeholder: 'Why is it so wide?', 'aria-label': 'Question about the picked element', maxlength: 300 });
+  const ask = (e) => {
+    e.preventDefault();
+    const q = askQ.value.trim();
+    const handle = DF.state.h;
+    clear(askOut);
+    if (!q) return askOut.append(h('div', { class: 'sev-info' }, 'Type a question first.'));
+    if (!handle) return askOut.append(h('div', { class: 'sev-info' }, 'Select an element first (Pick).'));
+    askOut.append(DFAICard.open({ title: 'Ask: ' + q, task: () => DFAIEvidence.ask(handle, q), reveal: () => call('select', handle) }));
+  };
   v.append(
+    section(
+      'Ask on this device',
+      h('div', { class: 'sev-info' }, 'Ask about the picked element. DevForge shows what it measured at once. An AI model on this computer can then explain it; DevForge checks each claim before it shows it. Nothing on the page changes.'),
+      h('form', { class: 'row ai-ask', on: { submit: ask } }, askQ, h('button', { id: 'ai-ask', type: 'submit' }, icon('ai', 13), ' Ask')),
+      askOut
+    ),
     section(
       '1 · Build task',
       h('div', { class: 'row' }, action, prov),

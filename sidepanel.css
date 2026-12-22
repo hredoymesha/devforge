@@ -2356,7 +2356,8 @@ table.pc-cols th:first-child {
   }
 }
 /* The question box takes its own line before its hint gets cut; the button then goes under it. */
-.guide-ask > #guide-q {
+.guide-ask > #guide-q,
+.ai-ask > #ai-ask-q {
   min-width: min(100%, 17em);
 }
 .ai-title {

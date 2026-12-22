@@ -34,6 +34,11 @@ const DF = {
       captureBodyKB: 200,
       captureTotalMB: 16,
       captureEntries: 1000,
+      // Settings → AI (lib/stored.js has the allowed values)
+      aiEngine: 'auto', // 'auto' | 'chrome' | 'engine' | 'off'
+      aiStrictness: 'balanced', // 'balanced' | 'strict' | 'developer'
+      aiLevel: 'beginner', // 'beginner' | 'expert'
+      aiDownloads: true, // offer model downloads; never on a Save-Data connection
     },
   },
   views: {},

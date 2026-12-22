@@ -143,3 +143,41 @@ test('the Markdown copy is a table and keeps page text inert', () => {
   assert.match(md, /- Answered by: Chrome AI\n- Gate version: 1\n- Time: 2.4 s/);
   assert.match(md, /\| a \\\| b <img src=x> \| verified \|/);
 });
+
+test('AI status for Home and Settings: plain words, a tone that is not only colour, and a download only when allowed', () => {
+  const s = (env, opts) => R.aiStatus(env, opts);
+  assert.deepEqual(s({ setting: 'off', chrome: 'available' }), { tone: 'info', text: 'Off', detail: 'On-device AI is turned off in Settings → AI. The facts card and Send to chat still work.', action: null });
+  // Chrome ready, but no task switched on yet (the Chrome checkpoint decides that).
+  const ready = s({ setting: 'auto', chrome: 'available' }, { enabled: { chrome: [] } });
+  assert.equal(ready.tone, 'ok');
+  assert.equal(ready.text, 'Ready (Chrome)');
+  assert.match(ready.detail, /none has yet/);
+  assert.equal(ready.action, null);
+  assert.match(s({ chrome: 'available' }, { enabled: { chrome: ['css', 'perf'] } }).detail, /Answers: CSS, Perf\./);
+  // A download is offered from a click only, and not when downloads are off or Save-Data is on.
+  const dl = s({ chrome: 'downloadable' }, { downloads: true });
+  assert.deepEqual([dl.tone, dl.text, dl.action], ['warn', 'Can be turned on', 'download']);
+  assert.match(dl.detail, /only when you click/);
+  const off = s({ chrome: 'downloadable' }, { downloads: false });
+  assert.equal(off.action, null);
+  assert.match(off.detail, /Downloads are off in Settings → AI/);
+  const save = s({ chrome: 'downloadable' }, { downloads: true, saveData: true });
+  assert.equal(save.action, null);
+  assert.match(save.detail, /Save-Data/);
+  assert.deepEqual([s({ chrome: 'downloading' }, { downloads: true }).text, s({ chrome: 'downloading' }, { downloads: true }).action], ['Downloading', 'download']);
+  assert.equal(s({ chrome: 'downloading' }, { downloads: false }).action, null);
+  const no = s({ chrome: 'unavailable' });
+  assert.deepEqual([no.tone, no.text], ['info', 'Not available on this computer']);
+  assert.match(no.detail, /Send to chat still work/);
+  assert.equal(s({ chrome: 'absent' }).text, 'Not available in this browser');
+  assert.equal(s({}).text, 'Not available in this browser');
+  const err = s({ chrome: 'error', message: 'boom' });
+  assert.deepEqual([err.tone, err.text], ['warn', 'Could not check']);
+  assert.match(err.detail, /boom/);
+  // Every tone is one the panel styles; every detail is a whole sentence.
+  for (const env of [{ setting: 'off' }, { chrome: 'available' }, { chrome: 'downloadable' }, { chrome: 'downloading' }, { chrome: 'unavailable' }, { chrome: 'absent' }, { chrome: 'error' }]) {
+    const r = s(env, { downloads: true });
+    assert.ok(['ok', 'warn', 'info'].includes(r.tone), JSON.stringify(r));
+    assert.match(r.detail, /\.$/, JSON.stringify(r));
+  }
+});
