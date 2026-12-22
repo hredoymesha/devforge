@@ -1393,6 +1393,10 @@ img {
     top: -8px;
     margin: -8px -8px 8px;
   }
+  /* Too narrow for both side by side: Explain goes under Select so the table keeps the panel's width. */
+  table.audit-issues .aud-actions {
+    flex-wrap: wrap;
+  }
   .brand {
     font-size: 0;
   }
@@ -2319,10 +2323,11 @@ table.pc-cols th:first-child {
   min-width: 100%;
   box-sizing: border-box;
 }
-/* Select and Explain in a table cell, without the row's outer margin. They sit side by side when
-   there is room; on a narrow panel Explain goes under Select so the table keeps the panel's width. */
+/* Select and Explain side by side in a table cell, without the row's outer margin. Left to wrap, they
+   would stack on any panel: the table gives the long Issue column nearly all the spare width. */
 .aud-actions {
   margin: 0;
+  flex-wrap: nowrap;
 }
 /* The question box takes its own line before its hint gets cut; the button then goes under it. */
 .guide-ask > #guide-q {

@@ -5564,7 +5564,8 @@ async function main() {
       await panel.setViewportSize({ width: 540, height: 800 });
       const cells = await panel.evaluate(() => {
         show('audit');
-        const t = issueTable([{ severity: 'warn', rule: 'color-contrast', message: 'Low contrast', snippet: '<div class="' + 'x'.repeat(400) + '">' }, { severity: 'error', rule: 'image-alt', message: 'No alt', snippet: 'y'.repeat(300) }], () => {});
+        // h marks an issue on an element, so its row has Select next to Explain.
+        const t = issueTable([{ severity: 'warn', rule: 'color-contrast', message: 'Low contrast', snippet: '<div class="' + 'x'.repeat(400) + '">', h: 'e1' }, { severity: 'error', rule: 'image-alt', message: 'No alt', snippet: 'y'.repeat(300), h: 'e2' }], () => {});
         document.querySelector('#view').append(t);
         // A cell is broken when it is narrower than its text set on one line.
         const oneLine = (td) => {
@@ -5583,8 +5584,21 @@ async function main() {
       });
       check('at 540 px with long code in the Issue column, the Sev and Rule cells stay on one line', cells.rows.every((r) => r.sevOk && r.ruleOk), JSON.stringify(cells.rows));
       check('and the panel does not scroll sideways', !cells.side);
+      // Select and Explain: side by side while the panel has room, Explain under Select when it has not.
+      const actions = () =>
+        panel.evaluate(() => {
+          const m = document.querySelector('main');
+          return {
+            rows: [...document.querySelectorAll('#view .audit-issues tbody .aud-actions')].map((a) => [...a.children].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().top)])),
+            side: m.scrollWidth > m.clientWidth + 1 || document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+          };
+        });
+      let a = await actions();
+      check('at 540 px Select and Explain sit side by side, even next to long code', a.rows.length === 2 && a.rows.every((r) => r.length === 2 && r[0][0] === 'Select' && r[1][0] === 'Explain' && r[0][1] === r[1][1]), JSON.stringify(a.rows));
       await panel.setViewportSize({ width: 320, height: 800 });
-      check('at 320 px the table still fits without sideways scrolling', await panel.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
+      a = await actions();
+      check('at 320 px Explain goes under Select', a.rows.length === 2 && a.rows.every((r) => r.length === 2 && r[1][1] > r[0][1]), JSON.stringify(a.rows));
+      check('at 320 px the table still fits without sideways scrolling', !a.side);
       await panel.close();
     }
 
