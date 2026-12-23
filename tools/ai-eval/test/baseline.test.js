@@ -47,3 +47,10 @@ test('a baseline from another golden set, or one without inputs, is not compared
 test('the golden set says which version it is', () => {
   assert.equal(built, 'golden set v2');
 });
+
+test('the input of a case is what this engine was asked: Chrome AI gets the brief form', () => {
+  const c = cases.find((x) => x.feature === 'guide');
+  assert.equal(B.inputOf(c, Tasks, { engine: 'lite' }), B.inputOf(c, Tasks));
+  assert.notEqual(B.inputOf(c, Tasks, { engine: 'chrome' }), B.inputOf(c, Tasks));
+  assert.equal(B.inputsOf(cases, Tasks, { engine: 'chrome' })[c.id], B.inputOf(c, Tasks, { engine: 'chrome' }));
+});

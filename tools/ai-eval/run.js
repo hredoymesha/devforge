@@ -90,7 +90,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   const started = new Date();
   const labDir = path.join(__dirname, 'lab-ext');
   fs.mkdirSync(path.join(labDir, '_data'), { recursive: true });
-  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js', 'secprobe.js', 'exportguard.js', 'guide.js', 'contrast.js', 'aitasks.js', 'aistream.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
+  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js', 'secprobe.js', 'exportguard.js', 'guide.js', 'contrast.js', 'aitasks.js', 'aistream.js', 'modelpacks.js', 'airouter.js', 'aireport.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
   fs.copyFileSync(path.join(ROOT, 'panel/aiengine.js'), path.join(labDir, '_data/aiengine.js'));
   // With --connect the lab is loaded by hand; this stamp proves Chrome runs the copy written just now.
   const runId = crypto.randomBytes(8).toString('hex');
@@ -237,8 +237,10 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   // ---------- Stage 5: engine run ----------
   let answers = [];
   let loadMs = 0;
-  const prompts = Object.fromEntries(cases.map((c) => [c.id, Tasks.prompt(c).text]));
-  const inputs = Baseline.inputsOf(cases, Tasks);
+  // Each engine is asked in its own form: Chrome AI gets the brief one (DFAITasks.prompt).
+  const form = { engine: ENGINE };
+  const prompts = Object.fromEntries(cases.map((c) => [c.id, Tasks.prompt(c, form).text]));
+  const inputs = Baseline.inputsOf(cases, Tasks, form);
   const REPLAY = opt('answers', '');
   if (REPLAY) {
     // Re-check a saved run with the current gate and cases, without running the model again.
@@ -260,9 +262,10 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
       const pieces = (a) => JSON.stringify(a).match(/[\s\S]{1,37}/g);
       for (const c of cases) {
         if (STAND_IN) await labPage.evaluate((reply) => (window.__lm.reply = reply), pieces(c.goodAnswer));
-        const a = await labPage.evaluate((x) => window.lab.ask(x), c);
+        const a = await labPage.evaluate(([x, t]) => window.lab.ask(x, t), [c, tabNames]);
         answers.push(a);
-        process.stdout.write(`  ${answers.length}/${cases.length} ${c.id}: ${a.error ? a.error : (a.ms / 1000).toFixed(1) + ' s'}\n`);
+        const first = a.firstMs ? `, first part shown at ${(a.firstMs / 1000).toFixed(1)} s` : '';
+        process.stdout.write(`  ${answers.length}/${cases.length} ${c.id}: ${a.error ? a.error : (a.ms / 1000).toFixed(1) + ' s' + first}\n`);
       }
       const errors = answers.filter((a) => a.error);
       const trimmed = answers.filter((a) => a.task).length;
@@ -274,7 +277,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   } else if (ENGINE === 'lite') {
     const engDir = path.join(__dirname, 'engine-ext');
     fs.mkdirSync(path.join(engDir, '_data'), { recursive: true });
-    fs.writeFileSync(path.join(engDir, '_data/jobs.json'), JSON.stringify(cases.map((c) => ({ id: c.id, system: SYSTEM, prompt: prompts[c.id], schema: Tasks.schema(c), maxNew: 220 }))));
+    fs.writeFileSync(path.join(engDir, '_data/jobs.json'), JSON.stringify(cases.map((c) => ({ id: c.id, system: SYSTEM, prompt: prompts[c.id], schema: Tasks.schema(c, form), maxNew: 220 }))));
     const res = await withExtension(engDir, async (ctx, id) => {
       const page = await ctx.newPage();
       await page.goto(`chrome-extension://${id}/engine.html`);
@@ -372,6 +375,13 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
         ? `engine: ${counted.length} answers in switched-on features (${ENGINE === 'fake' ? 'all' : [...enabled].join(', ')}): p50 ${(p50 / 1000).toFixed(1)} s, p90 ${(p90(engineMs) / 1000).toFixed(1)} s, slowest ${((sorted[sorted.length - 1] || 0) / 1000).toFixed(1)} s (budget p90 ${(BUDGET_MS[ENGINE] / 1000).toFixed(1)} s)`
         : 'engine: no feature is switched on for this engine, so users never wait for it',
     ];
+    // The answer card shows the headline and claims once they pass the checks that can run mid-stream.
+    // Measured, not budgeted: the budget above is for the whole answer.
+    const firsts = counted.filter((a) => a.firstMs).map((a) => a.firstMs);
+    if (firsts.length) {
+      const fs50 = [...firsts].sort((a, b) => a - b)[Math.floor(firsts.length / 2)];
+      details.push(`first checked part on the card: ${firsts.length} of ${counted.length} answers showed one early: p50 ${(fs50 / 1000).toFixed(1)} s, p90 ${(p90(firsts) / 1000).toFixed(1)} s (measured, not budgeted)`);
+    }
     const over = lab.facts.ms > 50 || gated.msPerAnswer > 5 || p90(engineMs) > BUDGET_MS[ENGINE];
     stage(9, 'Time budget', answers.length ? (over ? 'FAIL' : 'PASS') : 'SKIPPED', over ? 'over budget' : 'within budget', details);
     if (over) object(9, 'answers are slower than the budget', 'blocks release for this engine, or lower its token limit');

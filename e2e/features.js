@@ -4434,7 +4434,7 @@ async function main() {
           const s = await DFAIEngine.state();
           const a = await DFAIEngine.ask(c, { onView: (v) => views.push(v) });
           const again = await DFAIEngine.ask(c);
-          return { s, a, again, views, log: window.__lm.log, prompt: DFAITasks.prompt(c).text, schema: DFAITasks.schema(c), system: DFAITasks.system(), opts: JSON.stringify(DFAIEngine.OPTS), gate: DFAIGate.check(a.answer, a.task, { tabNames: DFGuide.CARDS.map((x) => x.name) }) };
+          return { s, a, again, views, log: window.__lm.log, prompt: DFAITasks.prompt(c, DFAIEngine.FORM).text, schema: DFAITasks.schema(c, DFAIEngine.FORM), plain: DFAITasks.prompt(c).text, system: DFAITasks.system(), opts: JSON.stringify(DFAIEngine.OPTS), gate: DFAIGate.check(a.answer, a.task, { tabNames: DFGuide.CARDS.map((x) => x.name) }) };
         },
         { c: perfCase, reply: chunks(perfCase.goodAnswer, 7) }
       );
@@ -4443,6 +4443,7 @@ async function main() {
       check('the state comes from availability() with the text-in, text-out English options', one.s.state === 'available' && one.log.availability[0] === one.opts, JSON.stringify(one.log.availability));
       check('the session is created with the same options and the standing instructions as its system prompt', created.length === 1 && JSON.stringify(created[0].expectedInputs) === JSON.stringify(JSON.parse(one.opts).expectedInputs) && created[0].initialPrompts.length === 1 && created[0].initialPrompts[0].role === 'system' && created[0].initialPrompts[0].content === one.system, JSON.stringify(created).slice(0, 600));
       check('the model gets the task\'s own prompt, and the schema as an object', one.log.prompts[0].text === one.prompt && one.log.prompts[0].constraintIsObject && JSON.stringify(one.log.prompts[0].constraint) === JSON.stringify(one.schema), JSON.stringify(one.log.prompts[0]).slice(0, 400));
+      check('Chrome AI is asked in the brief form: word caps and at most 2 claims', one.prompt !== one.plain && /at most 12 words/.test(one.log.prompts[0].text) && one.log.prompts[0].constraint.properties.claims.maxItems === 2, JSON.stringify(one.log.prompts[0].constraint.properties.claims));
       check('the answer is the streamed JSON, nothing trimmed', !one.a.error && JSON.stringify(one.a.answer) === JSON.stringify(perfCase.goodAnswer) && one.a.trimmed === false, JSON.stringify(one.a).slice(0, 600));
       const firstHead = one.views.findIndex((v) => v.headline);
       const firstClaim = one.views.findIndex((v) => v.claims.length);
@@ -4477,8 +4478,8 @@ async function main() {
       // Too big: optional parts are left out until the prompt fits; when nothing can go, no prompt is sent.
       const fit = await panel.evaluate(async ({ c, reply }) => {
         window.__lm.reply = reply;
-        const full = DFAITasks.prompt(c).text.length;
-        const lean = DFAITasks.prompt(DFAITasks.trim(DFAITasks.trim(c))).text.length;
+        const full = DFAITasks.prompt(c, DFAIEngine.FORM).text.length;
+        const lean = DFAITasks.prompt(DFAITasks.trim(DFAITasks.trim(c)), DFAIEngine.FORM).text.length;
         window.__lm.contextWindow = Math.ceil(lean / 4) + 2;
         const a = await DFAIEngine.ask(c);
         const sent = window.__lm.log.prompts[window.__lm.log.prompts.length - 1].text;
@@ -4494,7 +4495,7 @@ async function main() {
         window.__lm.oldNames = false;
         window.__lm.contextWindow = 4000;
         DFAIEngine.reset();
-        return { full, lean, a, sentOk: sent === DFAITasks.prompt(a.task).text, none, sentNone: after - n, old };
+        return { full, lean, a, sentOk: sent === DFAITasks.prompt(a.task, DFAIEngine.FORM).text, none, sentNone: after - n, old };
       }, { c: cssCase, reply: chunks(cssCase.goodAnswer, 9) });
       [fit.a, fit.none, fit.old].forEach((x) => kinds.add(x.error));
       check('a prompt too large for the model loses the page data, whole, and keeps the evidence', fit.full > fit.lean && !fit.a.error && fit.a.trimmed && fit.sentOk && !fit.a.task.context.css && !fit.a.task.context.html && fit.a.task.evidence.length === cssCase.evidence.length, JSON.stringify({ full: fit.full, lean: fit.lean, a: fit.a }).slice(0, 700));
@@ -4789,7 +4790,7 @@ async function main() {
       await panel.waitForFunction(() => /^Verified/.test(document.querySelector('.ai-card .ai-verdict').textContent), null, { timeout: 15000 });
       r = await card();
       const streamed = await panel.evaluate(() => ({ seen: window.__seen, prompts: window.__lm.log.prompts.map((p) => p.text) }));
-      const expected = await panel.evaluate(async () => DFAITasks.prompt(await DFAIEvidence.css(DF.state.h, 'color')).text);
+      const expected = await panel.evaluate(async () => DFAITasks.prompt(await DFAIEvidence.css(DF.state.h, 'color'), DFAIEngine.FORM).text);
       check('Chrome AI answers once, with DevForge\'s own prompt', streamed.prompts.length === 1 && streamed.prompts[0] === expected, streamed.prompts.length);
       check('the headline is shown while the answer is still streaming', streamed.seen.some((t) => t.includes(factOnly.headline)), JSON.stringify(streamed.seen.slice(0, 3)));
       check('a streamed answer ends verified, with the engine, gate and time on the card', r.verdict === 'Verified · 1 of 1 claim checked' && /^Chrome AI · on this device · gate 1 · \d+\.\d s$/.test(r.prov) && r.live === '', JSON.stringify(r));
@@ -5133,7 +5134,7 @@ async function main() {
       await until(() => /^Verified/.test((document.querySelector('.audit-issues .ai-card .ai-verdict') || {}).textContent));
       r = await card('.audit-issues tr.ai-row');
       const asked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
-      check('Chrome AI gets the prompt of the issue that was clicked', asked.length === 1 && asked[0] === (await panel.evaluate((t) => DFAITasks.prompt(t).text, alt)), asked.length);
+      check('Chrome AI gets the prompt of the issue that was clicked', asked.length === 1 && asked[0] === (await panel.evaluate((t) => DFAITasks.prompt(t, DFAIEngine.FORM).text, alt)), asked.length);
       check('a right fix is verified and shown as an attribute on the element', /^Verified · /.test(r.verdict) && r.fix === `${good.fix.selector}: alt="Delivery van"`, JSON.stringify(r));
       await openIssue('img-alt');
       await panel.evaluate(nextReply, chunks(bad));
@@ -5210,7 +5211,7 @@ async function main() {
       await until((sel) => /^Verified/.test((document.querySelector(sel + ' .ai-card .ai-verdict') || {}).textContent), secScope);
       r = await card(secScope);
       const secAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
-      check('Chrome AI gets the prompt of the finding that was clicked, and its answer is verified', secAsked.length === asked0 + 1 && secAsked[asked0] === secCopied && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      check('Chrome AI gets the prompt of the finding that was clicked, and its answer is verified', secAsked.length === asked0 + 1 && secAsked[asked0] === (await panel.evaluate((t) => DFAITasks.prompt(t, DFAIEngine.FORM).text, secTask)) && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await reopen(secScope);
       await panel.evaluate(nextReply, chunks(secBad));
       await reopen(secScope);
@@ -5270,7 +5271,7 @@ async function main() {
       await until(() => /^Verified/.test((document.querySelector('#view .ai-card .ai-verdict') || {}).textContent));
       r = await card('#view');
       const perfAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
-      check('Chrome AI gets the LCP prompt, and an answer with the right time is verified', perfAsked.length === asked1 + 1 && perfAsked[asked1] === perfCopied && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      check('Chrome AI gets the LCP prompt, and an answer with the right time is verified', perfAsked.length === asked1 + 1 && perfAsked[asked1] === (await panel.evaluate((t) => DFAITasks.prompt(t, DFAIEngine.FORM).text, lcpTask)) && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await pressPerf('Explain LCP');
       await panel.evaluate(nextReply, chunks(perfBad));
       await pressPerf('Explain LCP');
@@ -5332,7 +5333,7 @@ async function main() {
       await until(() => /^Verified/.test((document.querySelector('#pc-out .ai-card .ai-verdict') || {}).textContent));
       r = await card('#pc-out');
       const pcAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
-      check('Chrome AI gets the compare prompt, and a summary with the right counts is verified', pcAsked.length === asked2 + 1 && pcAsked[asked2] === pc.prompt && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      check('Chrome AI gets the compare prompt, and a summary with the right counts is verified', pcAsked.length === asked2 + 1 && pcAsked[asked2] === (await panel.evaluate((t) => DFAITasks.prompt(t, DFAIEngine.FORM).text, pc.t)) && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await panel.click('#pc-summarise');
       await panel.evaluate(nextReply, chunks(pcBad));
       await panel.click('#pc-summarise');
@@ -5393,7 +5394,7 @@ async function main() {
       await until(() => /^Verified/.test((document.querySelector('#guide-answer .ai-card .ai-verdict') || {}).textContent));
       r = await card('#guide-answer');
       const gAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
-      check('Chrome AI gets the question, and an answer from the tab cards is verified', gAsked.length === asked3 + 1 && gAsked[asked3] === gt.prompt && /^Verified · /.test(r.verdict), JSON.stringify(r));
+      check('Chrome AI gets the question, and an answer from the tab cards is verified', gAsked.length === asked3 + 1 && gAsked[asked3] === (await panel.evaluate((t) => DFAITasks.prompt(t, DFAIEngine.FORM).text, gt.t)) && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await panel.evaluate(nextReply, chunks(gBad));
       await panel.click('#guide-ask');
       await until(() => /^Blocked/.test((document.querySelector('#guide-answer .ai-card .ai-verdict') || {}).textContent));
@@ -5434,7 +5435,7 @@ async function main() {
           const done = () => c.querySelector('.ai-verdict').textContent || /turned off|does not answer/.test(c.querySelector('.ai-status').textContent);
           for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
           DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'guide');
-          const out = { live: c.querySelector('.ai-status').textContent, verdict: c.querySelector('.ai-verdict').textContent, sent: window.__lm.log.prompts.slice(p0).map((p) => p.text), facts: t.evidence.every((e) => c.textContent.includes(e.text)), expert: DFAITasks.prompt({ ...t, level: 'expert' }).text, plain: DFAITasks.prompt(t).text };
+          const out = { live: c.querySelector('.ai-status').textContent, verdict: c.querySelector('.ai-verdict').textContent, sent: window.__lm.log.prompts.slice(p0).map((p) => p.text), facts: t.evidence.every((e) => c.textContent.includes(e.text)), expert: DFAITasks.prompt({ ...t, level: 'expert' }, DFAIEngine.FORM).text, plain: DFAITasks.prompt(t, DFAIEngine.FORM).text };
           c.remove();
           return out;
         }, reply);
@@ -5602,7 +5603,7 @@ async function main() {
       const r = await panel.evaluate(async () => {
         const c = document.querySelector('#ai-ask-answer .ai-card');
         const t = await DFAIEvidence.ask(DF.state.h, 'Why is this heading so dark?');
-        return { title: c.querySelector('.ai-title').textContent, facts: c.querySelector('.ai-facts').textContent, live: c.querySelector('.ai-status').textContent, t, prompt: DFAITasks.prompt(t).text, info: DF.state.info };
+        return { title: c.querySelector('.ai-title').textContent, facts: c.querySelector('.ai-facts').textContent, live: c.querySelector('.ai-status').textContent, t, prompt: DFAITasks.prompt(t).text, brief: DFAITasks.prompt(t, DFAIEngine.FORM).text, info: DF.state.info };
       });
       const ev = r.t.evidence.map((e) => e.text);
       check('Enter asks; the card title is the question', r.title === 'Ask: Why is this heading so dark?', r.title);
@@ -5636,7 +5637,7 @@ async function main() {
       await panel.click('#ai-ask');
       await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
       const v1 = await panel.evaluate(() => ({ verdict: document.querySelector('#ai-ask-answer .ai-verdict').textContent, sent: window.__lm.log.prompts.map((p) => p.text), cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
-      check('Chrome AI gets the same prompt and a grounded answer is verified; the new card replaces the old one', v1.sent.length === asked0 + 1 && v1.sent[asked0] === r.prompt && /^Verified · /.test(v1.verdict) && v1.cards === 1, JSON.stringify(v1).slice(0, 500));
+      check('Chrome AI gets the same prompt and a grounded answer is verified; the new card replaces the old one', v1.sent.length === asked0 + 1 && v1.sent[asked0] === r.brief && r.brief !== r.prompt && /^Verified · /.test(v1.verdict) && v1.cards === 1, JSON.stringify(v1).slice(0, 500));
       await panel.evaluate(nextReply, chunks(bad));
       await panel.click('#ai-ask');
       await until(() => /^Blocked/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));

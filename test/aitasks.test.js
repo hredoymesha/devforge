@@ -437,3 +437,41 @@ test('ask: missing details are left out, never written as undefined; a long ques
   assert.throws(() => T.build('ask', { question: '   ', element: ELEMENT }), /question/);
   assert.throws(() => T.build('ask', { question: 'Why?' }), /element/);
 });
+
+test('Chrome AI gets the brief form: word caps and two claims; every other engine gets the checked form', () => {
+  const golden = require('../tools/ai-eval/golden/cases.json').cases;
+  for (const feature of ['css', 'a11y', 'security', 'perf', 'compare', 'guide']) {
+    const t = golden.find((c) => c.feature === feature);
+    const plain = T.prompt(t).text;
+    const brief = T.prompt(t, { engine: 'chrome' }).text;
+    assert.notEqual(brief, plain, feature);
+    assert.match(brief, /"headline" \(one sentence of at most 12 words\)/, feature);
+    assert.match(brief, /"claims" \(up to 2, each "text" at most 10 words/, feature);
+    assert.doesNotMatch(brief, /up to 3/, feature);
+    for (const engine of [undefined, 'lite', 'standard', 'pro', 'provision', 'max', 'chat']) {
+      assert.equal(T.prompt(t, { engine }).text, plain, feature + ' ' + engine);
+      assert.deepEqual(T.schema(t, { engine }), T.schema(t), feature + ' ' + engine);
+    }
+    assert.equal(T.schema(t).properties.claims.maxItems, 3);
+    const s = T.schema(t, { engine: 'chrome' });
+    assert.equal(s.properties.claims.maxItems, 2, feature);
+    assert.deepEqual({ ...s, properties: { ...s.properties, claims: { ...s.properties.claims, maxItems: 3 } } }, T.schema(t), 'only the claim count changes');
+    // A repair asks again in the same form it first asked in.
+    assert.ok(T.repair(t, t.goodAnswer, ['headline: x']).text.startsWith(plain));
+    assert.ok(T.repair(t, t.goodAnswer, ['headline: x'], { engine: 'chrome' }).text.startsWith(brief), feature);
+  }
+});
+
+test('the brief form keeps the rest of the prompt: masking, the expert line and the fix field', () => {
+  const golden = require('../tools/ai-eval/golden/cases.json').cases;
+  const secret = golden.find((c) => c.kind === 'secret');
+  const brief = T.prompt(secret, { engine: 'chrome' });
+  assert.ok(brief.masked > 0);
+  for (const s of secret.secrets) assert.ok(!brief.text.includes(s));
+  const a11y = golden.find((c) => c.feature === 'a11y' && c.accept);
+  assert.match(T.prompt(a11y, { engine: 'chrome' }).text, /and "fix" with "selector", "attribute" and "value"/);
+  assert.ok(T.schema(a11y, { engine: 'chrome' }).required.includes('fix'));
+  const expert = T.prompt({ ...a11y, level: 'expert' }, { engine: 'chrome' }).text;
+  assert.ok(expert.startsWith(T.prompt(a11y, { engine: 'chrome' }).text));
+  assert.match(expert, /experienced web developer/);
+});

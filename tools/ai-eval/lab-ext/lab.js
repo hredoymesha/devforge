@@ -72,9 +72,18 @@ const lab = (() => {
     const native = typeof LM === 'function' && /\{\s*\[native code\]\s*\}$/.test(Function.prototype.toString.call(LM.availability));
     return { state: s.state === 'error' ? 'error: ' + s.message : s.state, native };
   }
-  async function ask(c) {
-    const r = await DFAIEngine.ask(c);
-    return { id: c.id, answer: r.answer || null, ms: r.ms || 0, tokens: 0, raw: r.raw || '', error: r.error || null, detail: r.detail || null, ...(r.trimmed ? { task: r.task } : {}) };
+  // firstMs: when the answer card would first show part of the answer, by the same mid-stream checks
+  // and the default Strictness. 0 when nothing passed before the end.
+  async function ask(c, tabNames = []) {
+    const t0 = performance.now();
+    let firstMs = 0;
+    const onView = (view) => {
+      if (firstMs) return;
+      const p = DFAIReport.partial(view, c, { tabNames, cssSupports });
+      if (p && DFAIReport.shown(p.verdict, 'balanced') === 'answer') firstMs = Math.round(performance.now() - t0);
+    };
+    const r = await DFAIEngine.ask(c, { onView });
+    return { id: c.id, answer: r.answer || null, ms: r.ms || 0, firstMs, tokens: 0, raw: r.raw || '', error: r.error || null, detail: r.detail || null, ...(r.trimmed ? { task: r.task } : {}) };
   }
 
   // A download has to start from a click, so the page offers one when Chrome can fetch the model.

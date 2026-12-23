@@ -29,6 +29,8 @@ const DFAIEngine = (() => {
     'out-of-memory': 'The model ran out of memory.',
   };
 
+  // The prompt form for this engine (DFAITasks.prompt): Chrome AI gets the brief one.
+  const FORM = { engine: 'chrome' };
   const api = () => (typeof self !== 'undefined' && self.LanguageModel) || null;
   const summarizerApi = () => (typeof self !== 'undefined' && self.Summarizer) || null;
   let primed = null;
@@ -146,12 +148,12 @@ const DFAIEngine = (() => {
     try {
       const base = await session();
       clone = await base.clone({ signal: opts.signal });
-      const promptOf = opts.repair ? (t) => DFAITasks.repair(t, opts.repair.answer, opts.repair.problems) : (t) => DFAITasks.prompt(t);
+      const promptOf = opts.repair ? (t) => DFAITasks.repair(t, opts.repair.answer, opts.repair.problems, FORM) : (t) => DFAITasks.prompt(t, FORM);
       const sent = await fit(clone, task, promptOf);
       if (!sent) return { task, error: 'too-big' };
       const p = promptOf(sent);
       const reader = DFAIStream.reader();
-      const stream = clone.promptStreaming(p.text, { responseConstraint: DFAITasks.schema(sent), signal: opts.signal });
+      const stream = clone.promptStreaming(p.text, { responseConstraint: DFAITasks.schema(sent, FORM), signal: opts.signal });
       let first = null;
       for await (const chunk of chunks(stream)) {
         if (first === null) first = Date.now();
@@ -198,5 +200,5 @@ const DFAIEngine = (() => {
     }
   }
 
-  return { OPTS, SUMMARY, MESSAGES, state, download, ask, summarize, reset };
+  return { OPTS, FORM, SUMMARY, MESSAGES, state, download, ask, summarize, reset };
 })();

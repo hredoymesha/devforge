@@ -2,8 +2,9 @@
 // thing: same golden set, same prompt and schema. A changed case is listed, not counted as worse.
 const crypto = require('crypto');
 
-const inputOf = (c, Tasks) => crypto.createHash('sha256').update(Tasks.prompt(c).text + '\n' + JSON.stringify(Tasks.schema(c))).digest('hex').slice(0, 16);
-const inputsOf = (cases, Tasks) => Object.fromEntries(cases.map((c) => [c.id, inputOf(c, Tasks)]));
+// opts.engine: each engine may be asked in its own form (Chrome AI gets the brief one).
+const inputOf = (c, Tasks, opts = {}) => crypto.createHash('sha256').update(Tasks.prompt(c, opts).text + '\n' + JSON.stringify(Tasks.schema(c, opts))).digest('hex').slice(0, 16);
+const inputsOf = (cases, Tasks, opts = {}) => Object.fromEntries(cases.map((c) => [c.id, inputOf(c, Tasks, opts)]));
 const shown = (r) => (r.verdict === 'verified' || r.verdict === 'notes') && r.correct;
 
 // base and now are { golden, inputs: { id: hash }, results: [{ id, verdict, correct }] }.
