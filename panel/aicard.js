@@ -13,7 +13,11 @@ const DFAICard = (() => {
   const ANSWERS_KEY = 'aiAnswers';
   const kept = async () => DFStored.aiAnswers((await chrome.storage.session.get(ANSWERS_KEY).catch(() => ({})))[ANSWERS_KEY]).value;
   async function keep(change) {
-    await chrome.storage.session.set({ [ANSWERS_KEY]: change(await kept()) }).catch(() => {});
+    const was = await kept();
+    const now = change(was);
+    // Every page load in every tab comes here; most have nothing to drop.
+    if (now === was) return;
+    await chrome.storage.session.set({ [ANSWERS_KEY]: now }).catch(() => {});
   }
   // A page that loads again, or a tab that closes, takes its kept answers with it.
   chrome.tabs.onUpdated.addListener((id, ch) => {

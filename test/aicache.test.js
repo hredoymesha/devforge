@@ -56,6 +56,14 @@ test("dropping a tab removes only that tab's answers", () => {
   assert.equal(Object.keys(s).length, 3);
 });
 
+test('dropping a tab that has no answers gives the same store back, so the panel writes nothing', () => {
+  const s = { a: entry(1, 7) };
+  assert.equal(C.dropTab(s, 8), s);
+  const empty = {};
+  assert.equal(C.dropTab(empty, 7), empty);
+  assert.notEqual(C.dropTab(s, 7), s, 'a store that lost answers is a new one');
+});
+
 test('the stored rule keeps a valid kept answer as it was', () => {
   const r = S.aiAnswers({ k: entry(5) });
   assert.deepEqual(r, { value: { k: entry(5) }, ignored: [] });

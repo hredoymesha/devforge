@@ -4979,6 +4979,14 @@ async function main() {
       const afterReload = await keptKeys();
       check("reloading the page drops that tab's kept answers and leaves other tabs' answers", beforeReload.length === 2 && JSON.stringify(afterReload) === '["other-tab"]', JSON.stringify({ beforeReload, afterReload }));
       before = await target.evaluate(() => document.documentElement.outerHTML);
+      // With nothing kept, a page load has nothing to drop and writes nothing.
+      await panel.evaluate(() => chrome.storage.session.remove('aiAnswers'));
+      await target.reload();
+      await target.waitForLoadState('load');
+      await target.waitForTimeout(1500);
+      const emptyAfter = await panel.evaluate(async () => (await chrome.storage.session.get('aiAnswers')).aiAnswers);
+      check('a page load with no kept answers writes nothing to session storage', emptyAfter === undefined, JSON.stringify(emptyAfter));
+      before = await target.evaluate(() => document.documentElement.outerHTML);
 
       check('the runs leave the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
