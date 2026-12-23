@@ -146,7 +146,7 @@ test('the Markdown copy is a table and keeps page text inert', () => {
 
 test('AI status for Home and Settings: plain words, a tone that is not only colour, and a download only when allowed', () => {
   const s = (env, opts) => R.aiStatus(env, opts);
-  assert.deepEqual(s({ setting: 'off', chrome: 'available' }), { tone: 'info', text: 'Off', detail: 'On-device AI is turned off in Settings → AI. The facts card and Send to chat still work.', action: null });
+  assert.deepEqual(s({ setting: 'off', chrome: 'available' }), { tone: 'info', text: 'Off', detail: 'On-device AI is turned off in Settings → On-device AI. The facts card and Send to chat still work.', action: null });
   // Chrome ready, but no task switched on yet (the Chrome checkpoint decides that).
   const ready = s({ setting: 'auto', chrome: 'available' }, { enabled: { chrome: [] } });
   assert.equal(ready.tone, 'ok');
@@ -160,7 +160,7 @@ test('AI status for Home and Settings: plain words, a tone that is not only colo
   assert.match(dl.detail, /only when you click/);
   const off = s({ chrome: 'downloadable' }, { downloads: false });
   assert.equal(off.action, null);
-  assert.match(off.detail, /Downloads are off in Settings → AI/);
+  assert.match(off.detail, /Downloads are off in Settings → On-device AI/);
   const save = s({ chrome: 'downloadable' }, { downloads: true, saveData: true });
   assert.equal(save.action, null);
   assert.match(save.detail, /Save-Data/);

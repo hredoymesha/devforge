@@ -5270,6 +5270,7 @@ async function main() {
       check('"AI settings" opens Settings at the On-device AI section, with focus on its heading', where.tab === 'settings' && where.focus === 'On-device AI' && Math.abs(where.top) < 40, JSON.stringify(where));
       await until(() => document.querySelector('#ai-download'));
       let st = await aiState();
+      check('the status shows no "null" or "undefined"', !/null|undefined/.test(st.text), st.text);
       check('Settings → AI shows the same status and a Download button', /On-device AI: Can be turned on/.test(st.text) && st.download, JSON.stringify(st));
       const controls = await panel.evaluate(() => ({
         values: ['#set-ai-engine', '#set-ai-strictness', '#set-ai-level'].map((id) => document.querySelector(id).value).concat(document.querySelector('#set-ai-downloads').checked),
@@ -5312,7 +5313,7 @@ async function main() {
       await panel.click('#set-ai-downloads');
       await until(() => /Downloads are off/.test(document.querySelector('#ai-state').textContent));
       st = await aiState();
-      check('with downloads off there is no Download button, the status says why, and the choice is saved', !st.download && /Downloads are off in Settings → AI/.test(st.text) && (await saved()).aiDownloads === false, JSON.stringify(st));
+      check('with downloads off there is no Download button, the status says why, and the choice is saved', !st.download && /Downloads are off in Settings → On-device AI/.test(st.text) && (await saved()).aiDownloads === false, JSON.stringify(st));
       await panel.click('#set-ai-downloads');
       await until(() => document.querySelector('#ai-download'));
       check('turned back on, the Download button is back', (await aiState()).download, JSON.stringify(await aiState()));
@@ -5337,11 +5338,15 @@ async function main() {
       await panel.selectOption('#set-ai-engine', 'off');
       await panel.waitForTimeout(1500);
       await panel.evaluate(() => (window.__lm.availabilityMs = 0));
+      const offText = (await aiState()).text;
+      check('the Off status in Settings shows no "null" or "undefined"', typeof offText === 'string' && !/null|undefined/.test(offText), offText);
       check('Engine Off is saved and the status says Off', (await saved()).aiEngine === 'off' && /On-device AI: Off/.test((await aiState()).text), JSON.stringify(await aiState()));
       await panel.evaluate(() => show('home'));
       await until(() => document.querySelector('#home-card-ai'));
       hc = await homeCard();
-      check('Home says Off too', !!hc && hc.text === 'Off' && hc.cls === 'sev-info' && /turned off in Settings → AI/.test(hc.detail), JSON.stringify(hc));
+      const words = await panel.evaluate(() => (document.querySelector('#home-card-ai') || {}).textContent);
+      check('no "null" or "undefined" shows in the Home card', typeof words === 'string' && !/null|undefined/.test(words), words);
+      check('Home says Off too', !!hc && hc.text === 'Off' && hc.cls === 'sev-info' && /turned off in Settings → On-device AI/.test(hc.detail), JSON.stringify(hc));
       const off = await guideCard(true);
       check('with Engine Off a card shows the facts and asks no model', /On-device AI is turned off/.test(off.live) && off.sent.length === 0 && off.facts, JSON.stringify(off).slice(0, 400));
 

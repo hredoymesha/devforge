@@ -426,6 +426,10 @@ test('ask: missing details are left out, never written as undefined; a long ques
   const nothing = T.build('ask', { question: 'Role?', element: { ...ELEMENT, accessibility: { role: { value: null }, accessibleName: { value: null } } } });
   assert.ok(!nothing.evidence.some((e) => /^role/.test(e.text)));
   assert.ok(!T.build('ask', { question: 'Q?', element: ELEMENT }).evidence.some((e) => /transparent/.test(e.text)));
+  // A long font-family list is cut between names, never inside one.
+  const longFonts = '-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
+  const fontLine = T.build('ask', { question: 'Q?', element: { ...ELEMENT, typography: { ...ELEMENT.typography, fontFamily: longFonts } } }).evidence.find((e) => e.text.startsWith('font size')).text;
+  assert.match(fontLine, /font-family -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, …; text colour/);
   // Only XPaths: the tag stands in.
   assert.match(T.build('ask', { question: 'Q?', element: { tag: 'p', selectors: [{ kind: 'xpath', selector: '/html/body/p' }] } }).evidence[0].text, /^selected element: `p` \(<p>\)$/);
   // A see-through background says so in words too; an opaque one does not.

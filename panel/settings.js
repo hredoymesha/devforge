@@ -365,7 +365,7 @@ function aiSettingsSection() {
     clear(state).append(
       h('div', { class: tone[st.tone] }, h('b', null, 'On-device AI: '), st.text),
       h('div', { class: 'sev-info' }, st.detail),
-      st.action === 'download' ? h('div', { class: 'row' }, h('button', { id: 'ai-download', class: 'primary', on: { click: (e) => download(e.currentTarget) } }, "Download Chrome's model")) : null
+      st.action === 'download' ? h('div', { class: 'row' }, h('button', { id: 'ai-download', class: 'primary', on: { click: (e) => download(e.currentTarget) } }, "Download Chrome's model")) : ''
     );
   };
   // The choices stay short so the list fits a narrow panel; this line says what the chosen one shows.
