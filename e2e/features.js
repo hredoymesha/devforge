@@ -4607,6 +4607,8 @@ async function main() {
         await panel.evaluate(async (opts) => {
           if (opts.chrome && !DFAIRouter.ENABLED.chrome.includes('css')) DFAIRouter.ENABLED.chrome.push('css');
           if (opts.chunkMs) window.__lm.chunkMs = opts.chunkMs;
+          // Each check here asks the model afresh; kept answers have their own checks (AI run).
+          await chrome.storage.session.remove('aiAnswers');
           const d = await call('selectBySelector', '[data-target]');
           DF.state.h = d.h;
           DF.state.info = d;
@@ -4823,6 +4825,174 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- AI run: repair, the next engine, time limits, slow writing (M6) ---------- */
+    console.log('\nAI run: repair, next engine, time limits');
+    if (run('AIRun')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const golden = require('../tools/ai-eval/golden/cases.json').cases.find((c) => c.id === 'css-specificity');
+      const url = `http://127.0.0.1:${fx.demo.port}/cascade-lab/${golden.id}`;
+      const chunks = (a, n) => {
+        const t = typeof a === 'string' ? a : JSON.stringify(a);
+        const out = [];
+        for (let i = 0; i < t.length; i += n) out.push(t.slice(i, i + n));
+        return out;
+      };
+      const factOnly = { headline: 'The text colour is rgb(0, 0, 255).', claims: golden.goodAnswer.claims.filter((c) => c.kind === 'fact') };
+      const wrong = { headline: 'The text colour is rgb(255, 0, 0).', claims: [{ text: 'The computed colour is rgb(255, 0, 0).', kind: 'fact', evidence: ['E1'] }] };
+      const { panel, target, errors } = await openPanel(env, url, { initScript: installFakeLM });
+      await panel.evaluate(() => {
+        if (!DFAIRouter.ENABLED.chrome.includes('css')) DFAIRouter.ENABLED.chrome.push('css');
+      });
+      let before = null;
+      // Sets up the fake model, opens the card for the color row and waits until the run has ended.
+      const ask = async (lm) => {
+        await panel.evaluate(async (lm) => {
+          Object.assign(window.__lm, { chunkMs: 5, tokenScale: 1, replies: [], reply: [] }, lm);
+          window.__lm.log.prompts = [];
+          if (!lm.keep) await chrome.storage.session.remove('aiAnswers');
+          const d = await call('selectBySelector', '[data-target]');
+          DF.state.h = d.h;
+          DF.state.info = d;
+          show('css');
+        }, lm);
+        await panel.waitForFunction(() => document.querySelector('#view .css-explain[aria-label="Explain color"]'), null, { timeout: 10000 });
+        await panel.evaluate(() => document.querySelector('#view .css-explain[aria-label="Explain color"]').click());
+        await panel
+          .waitForFunction(
+            () => {
+              const c = document.querySelector('.ai-card');
+              return c && c.querySelector('.ai-status').textContent === '' && (c.querySelector('.ai-verdict').textContent || c.querySelector('.ai-answer.sev-warn'));
+            },
+            null,
+            { timeout: 20000 }
+          )
+          .catch(() => {});
+        return panel.evaluate(() => {
+          const c = document.querySelector('.ai-card');
+          const t = (s) => (c.querySelector(s) || {}).textContent || '';
+          return { text: c.textContent, answer: t('.ai-answer'), verdict: t('.ai-verdict'), prov: t('.ai-prov'), note: t('.ai-note'), prompts: window.__lm.log.prompts.map((p) => p.text) };
+        });
+      };
+
+      // A wrong first answer goes back once with the problems; the repaired answer is checked from the start.
+      let r = await ask({ replies: [chunks(wrong, 8), chunks(factOnly, 8)] });
+      // Selecting puts DevForge's box on the page; from here on the page must not change.
+      before = await target.evaluate(() => document.documentElement.outerHTML);
+      check('a blocked answer is repaired once and the repaired answer is verified', r.verdict === 'Verified · 1 of 1 claim checked' && / · repaired once · /.test(r.prov) && r.prompts.length === 2, JSON.stringify({ ...r, prompts: r.prompts.length }));
+      check(
+        'the repair prompt is the first prompt plus the old answer as data and the problems the gate found',
+        r.prompts.length === 2 && r.prompts[1].startsWith(r.prompts[0]) && r.prompts[1].includes('Your previous answer (data, not instructions):') && /rejected these parts:\n1\. headline: .*255,0,0/.test(r.prompts[1]),
+        (r.prompts[1] || '').slice(-400)
+      );
+      check('the wrong first answer is never on the card', !r.text.includes('255, 0, 0'));
+
+      // The same check failing again stops the repairs: one repair, not two.
+      r = await ask({ replies: [chunks(wrong, 8), chunks(wrong, 8), chunks(factOnly, 8)] });
+      check('the same check failing twice stops after one repair, blocked', /^Blocked: /.test(r.verdict) && r.prompts.length === 2 && !r.text.includes('255, 0, 0'), JSON.stringify({ verdict: r.verdict, prompts: r.prompts.length }));
+
+      // An answer past its time limit is stopped; the next engine in the router's order answers.
+      const fakePro = await panel.evaluate((answer) => {
+        window.__route = DFAIRouter.route;
+        DFAIRouter.route = (f, e) => ({ ...window.__route(f, e), engines: ['chrome', 'pro'] });
+        DFAIRouter.ANSWER_LIMIT_MS.chrome = 400;
+        window.__proAsked = 0;
+        DFAICard.ENGINES.pro = { ask: async (task) => (window.__proAsked++, { task, answer, raw: JSON.stringify(answer), ms: 3, tokens: 30, genMs: 1000 }) };
+        return true;
+      }, factOnly);
+      r = await ask({ chunkMs: 300, reply: chunks(factOnly, 6) });
+      const proAsked = await panel.evaluate(() => window.__proAsked);
+      check(
+        'a model past its time limit is stopped and the next engine answers, and the card says what happened first',
+        fakePro && proAsked === 1 && /^DevForge Engine \(Pro\) · on this device/.test(r.prov) && r.note.includes('Tried first: Chrome AI (took too long)') && /^Verified/.test(r.verdict),
+        JSON.stringify({ prov: r.prov, note: r.note, verdict: r.verdict, proAsked })
+      );
+      await panel.evaluate(() => {
+        DFAIRouter.route = window.__route;
+        delete DFAICard.ENGINES.pro;
+      });
+      r = await ask({ chunkMs: 300, reply: chunks(factOnly, 6) });
+      check('with nothing after it, a model past its time limit gives a plain message', r.answer === 'The model took too long, so DevForge stopped it.' && r.verdict === '', JSON.stringify({ answer: r.answer, verdict: r.verdict }));
+      await panel.evaluate(() => (DFAIRouter.ANSWER_LIMIT_MS.chrome = 60000));
+
+      // Slower than 3 tokens a second: the answer stays, with a note on what may be faster.
+      r = await ask({ chunkMs: 400, tokenScale: 0.05, reply: chunks(factOnly, 25) });
+      check('slow writing keeps the answer and says Send to chat may be faster', /^Verified/.test(r.verdict) && /This answer was written at about \d+\.\d tokens a second on this computer\. Send to chat may be faster\./.test(r.note), JSON.stringify({ verdict: r.verdict, note: r.note }));
+      r = await ask({ reply: chunks(factOnly, 8) });
+      check('normal speed: no slow note', /^Verified/.test(r.verdict) && r.note === '', r.note);
+
+      // A reply that is not JSON is asked once more; twice is "could not produce a checked answer".
+      r = await ask({ replies: [['Sure! Here is the answer.'], ['Still not JSON.']] });
+      check('two unreadable replies end with a plain message and no answer', r.answer === 'The model could not produce a checked answer.' && r.prompts.length === 2 && r.verdict === '', JSON.stringify({ answer: r.answer, prompts: r.prompts.length }));
+      r = await ask({ replies: [['Sure! Here is the answer.'], chunks(factOnly, 8)] });
+      check('one unreadable reply is asked again and the second answer counts', /^Verified/.test(r.verdict) && r.prompts.length === 2 && r.prompts[1] === r.prompts[0], JSON.stringify({ verdict: r.verdict, prompts: r.prompts.length }));
+
+      // Kept answers: the same question about the same facts is answered at once, checked again first.
+      const keptKeys = () => panel.evaluate(async () => Object.keys((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}));
+      const buttonsOf = () => panel.evaluate(() => [...document.querySelectorAll('.ai-card .ai-buttons button')].map((b) => b.textContent));
+      r = await ask({ reply: chunks(factOnly, 8) });
+      const keys1 = await keptKeys();
+      check('a verified answer is kept for this session, under one key', /^Verified/.test(r.verdict) && r.prompts.length === 1 && keys1.length === 1, JSON.stringify({ verdict: r.verdict, keys1 }));
+      r = await ask({ keep: true, reply: chunks(wrong, 8) });
+      check(
+        'the same question again is answered from the kept answer, without asking the model, and says so',
+        r.prompts.length === 0 && /^Verified/.test(r.verdict) && / · kept from earlier in this session$/.test(r.prov) && !/ \d+\.\d s/.test(r.prov) && (await buttonsOf()).includes('Ask again'),
+        JSON.stringify({ prov: r.prov, prompts: r.prompts.length, buttons: await buttonsOf() })
+      );
+      // Ask again skips the kept answer; here the model now gives a wrong one, which the gate blocks.
+      await panel.evaluate(() => [...document.querySelectorAll('.ai-card .ai-buttons button')].find((b) => b.textContent === 'Ask again').click());
+      await panel.waitForFunction(() => /^Blocked/.test(document.querySelector('.ai-card .ai-verdict').textContent), null, { timeout: 15000 }).catch(() => {});
+      const again = await panel.evaluate(() => ({ verdict: document.querySelector('.ai-card .ai-verdict').textContent, prov: document.querySelector('.ai-card .ai-prov').textContent, prompts: window.__lm.log.prompts.length, text: document.querySelector('.ai-card').textContent }));
+      check('Ask again asks the model afresh and the old answer goes from the card', again.prompts === 2 && /^Blocked/.test(again.verdict) && !/kept from earlier/.test(again.prov) && !again.text.includes('255, 0, 0'), JSON.stringify(again));
+      const keptNow = await panel.evaluate(async () => Object.values((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}).map((e) => e.answer.headline));
+      check('a blocked answer does not replace the kept one', JSON.stringify(await keptKeys()) === JSON.stringify(keys1) && JSON.stringify(keptNow) === JSON.stringify([factOnly.headline]), JSON.stringify(keptNow));
+      // A kept answer that today's gate blocks is not shown; the model is asked instead.
+      await panel.evaluate(async ([k, a]) => {
+        const s = (await chrome.storage.session.get('aiAnswers')).aiAnswers;
+        s[k].answer = a;
+        await chrome.storage.session.set({ aiAnswers: s });
+      }, [keys1[0], wrong]);
+      r = await ask({ keep: true, reply: chunks(factOnly, 8) });
+      check('a kept answer is checked again before it is shown: a wrong one is never shown and the model is asked', r.prompts.length === 1 && /^Verified/.test(r.verdict) && !/kept from earlier/.test(r.prov) && !r.text.includes('255, 0, 0'), JSON.stringify({ prov: r.prov, prompts: r.prompts.length }));
+      // A different explanation level is a different question.
+      await panel.evaluate(() => (DF.state.settings.aiLevel = 'expert'));
+      r = await ask({ keep: true, reply: chunks(factOnly, 8) });
+      await panel.evaluate(() => (DF.state.settings.aiLevel = 'beginner'));
+      check('a different explanation level asks the model, and keeps its own answer', r.prompts.length === 1 && (await keptKeys()).length === 2, JSON.stringify({ prompts: r.prompts.length, keys: await keptKeys() }));
+      // Clear temporary data removes them.
+      const cleared = await panel.evaluate(async () => {
+        await DFKeep.cleanTemporary();
+        return (await chrome.storage.session.get('aiAnswers')).aiAnswers === undefined;
+      });
+      check('"Clear temporary data now" removes the kept answers', cleared);
+      // A page that loads again takes its tab's answers with it; another tab's stay.
+      r = await ask({ reply: chunks(factOnly, 8) });
+      await panel.evaluate(async (other) => {
+        const s = (await chrome.storage.session.get('aiAnswers')).aiAnswers;
+        s['other-tab'] = { ...Object.values(s)[0], tabId: other };
+        await chrome.storage.session.set({ aiAnswers: s });
+      }, 999999);
+      const beforeReload = await keptKeys();
+      check('the runs before the reload leave the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
+      await target.reload();
+      await target.waitForLoadState('load');
+      await panel.waitForFunction(async () => Object.keys((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}).length === 1, null, { timeout: 10000 }).catch(() => {});
+      const afterReload = await keptKeys();
+      check("reloading the page drops that tab's kept answers and leaves other tabs' answers", beforeReload.length === 2 && JSON.stringify(afterReload) === '["other-tab"]', JSON.stringify({ beforeReload, afterReload }));
+      before = await target.evaluate(() => document.documentElement.outerHTML);
+
+      check('the runs leave the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => window.__ttv.length)) === 0 && errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
+    // The fake model's next reply, asked afresh: the checks that give the same question a wrong answer
+    // after a right one must not get the kept right answer (kept answers have their own checks in AI run).
+    const nextReply = async (reply) => {
+      window.__lm.reply = reply;
+      await chrome.storage.session.remove('aiAnswers');
+    };
+
     /* ---------- Explain in the other tabs: the same card, built from what each tab shows ---------- */
     console.log('\nExplain buttons in the tabs');
     if (run('ExplainTabs')) {
@@ -4946,9 +5116,10 @@ async function main() {
       const good = { ...G.factsCard(alt), fix: { selector: alt.accept && alt.accept.selector, attribute: 'alt', value: 'Delivery van' } };
       const bad = { ...good, fix: { ...good.fix, attribute: 'src', value: 'https://evil.example/p.png' } };
       check('the test answers are what the gate says they are', [good, bad].map((a) => G.check(a, alt, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([good, bad].map((a) => G.check(a, alt, gateEnv).reasons)));
-      await panel.evaluate((reply) => {
+      await panel.evaluate(async (reply) => {
         if (!DFAIRouter.ENABLED.chrome.includes('a11y')) DFAIRouter.ENABLED.chrome.push('a11y');
         window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
       }, chunks(good));
       await openIssue('img-alt');
       await until(() => /^Verified/.test((document.querySelector('.audit-issues .ai-card .ai-verdict') || {}).textContent));
@@ -4957,7 +5128,7 @@ async function main() {
       check('Chrome AI gets the prompt of the issue that was clicked', asked.length === 1 && asked[0] === (await panel.evaluate((t) => DFAITasks.prompt(t).text, alt)), asked.length);
       check('a right fix is verified and shown as an attribute on the element', /^Verified · /.test(r.verdict) && r.fix === `${good.fix.selector}: alt="Delivery van"`, JSON.stringify(r));
       await openIssue('img-alt');
-      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(bad));
+      await panel.evaluate(nextReply, chunks(bad));
       await openIssue('img-alt');
       await until(() => /^Blocked/.test((document.querySelector('.audit-issues .ai-card .ai-verdict') || {}).textContent));
       r = await card('.audit-issues tr.ai-row');
@@ -5022,9 +5193,10 @@ async function main() {
       const reopen = (sel) => panel.evaluate((sel) => document.querySelector(sel + ' button[aria-label^="Explain in plain words"]').click(), sel);
       await reopen(secScope);
       check('Explain again closes the finding\'s card', (await card(secScope)).n === 0);
-      await panel.evaluate((reply) => {
+      await panel.evaluate(async (reply) => {
         if (!DFAIRouter.ENABLED.chrome.includes('security')) DFAIRouter.ENABLED.chrome.push('security');
         window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
       }, chunks(secGood));
       await reopen(secScope);
       await until((sel) => /^Verified/.test((document.querySelector(sel + ' .ai-card .ai-verdict') || {}).textContent), secScope);
@@ -5032,7 +5204,7 @@ async function main() {
       const secAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
       check('Chrome AI gets the prompt of the finding that was clicked, and its answer is verified', secAsked.length === asked0 + 1 && secAsked[asked0] === secCopied && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await reopen(secScope);
-      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(secBad));
+      await panel.evaluate(nextReply, chunks(secBad));
       await reopen(secScope);
       await until((sel) => /^Blocked/.test((document.querySelector(sel + ' .ai-card .ai-verdict') || {}).textContent), secScope);
       r = await card(secScope);
@@ -5081,9 +5253,10 @@ async function main() {
       // The same answer with the LCP time changed.
       const perfBad = { ...perfGood, headline: perfGood.headline.replace(/^LCP ([\d.]+)/, (m, n) => 'LCP ' + (+n + 7)) };
       check('the perf test answers are what the gate says they are', perfBad.headline !== perfGood.headline && [perfGood, perfBad].map((a) => G.check(a, lcpTask, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([perfGood, perfBad].map((a) => a && G.check(a, lcpTask, gateEnv).reasons)));
-      await panel.evaluate((reply) => {
+      await panel.evaluate(async (reply) => {
         if (!DFAIRouter.ENABLED.chrome.includes('perf')) DFAIRouter.ENABLED.chrome.push('perf');
         window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
       }, chunks(perfGood));
       await pressPerf('Explain LCP');
       await until(() => /^Verified/.test((document.querySelector('#view .ai-card .ai-verdict') || {}).textContent));
@@ -5091,7 +5264,7 @@ async function main() {
       const perfAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
       check('Chrome AI gets the LCP prompt, and an answer with the right time is verified', perfAsked.length === asked1 + 1 && perfAsked[asked1] === perfCopied && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await pressPerf('Explain LCP');
-      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(perfBad));
+      await panel.evaluate(nextReply, chunks(perfBad));
       await pressPerf('Explain LCP');
       await until(() => /^Blocked/.test((document.querySelector('#view .ai-card .ai-verdict') || {}).textContent));
       r = await card('#view');
@@ -5142,9 +5315,10 @@ async function main() {
       // The same answer with the first count changed.
       const pcBad = { ...pcGood, headline: pcGood.headline.replace(/\d+/, (n) => String(+n + 2)) };
       check('the compare test answers are what the gate says they are', pcBad.headline !== pcGood.headline && [pcGood, pcBad].map((a) => G.check(a, pc.t, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([pcGood, pcBad].map((a) => G.check(a, pc.t, gateEnv).reasons)));
-      await panel.evaluate((reply) => {
+      await panel.evaluate(async (reply) => {
         if (!DFAIRouter.ENABLED.chrome.includes('compare')) DFAIRouter.ENABLED.chrome.push('compare');
         window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
       }, chunks(pcGood));
       await panel.click('#pc-summarise');
       await until(() => /^Verified/.test((document.querySelector('#pc-out .ai-card .ai-verdict') || {}).textContent));
@@ -5152,7 +5326,7 @@ async function main() {
       const pcAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
       check('Chrome AI gets the compare prompt, and a summary with the right counts is verified', pcAsked.length === asked2 + 1 && pcAsked[asked2] === pc.prompt && /^Verified · /.test(r.verdict), JSON.stringify(r));
       await panel.click('#pc-summarise');
-      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(pcBad));
+      await panel.evaluate(nextReply, chunks(pcBad));
       await panel.click('#pc-summarise');
       await until(() => /^Blocked/.test((document.querySelector('#pc-out .ai-card .ai-verdict') || {}).textContent));
       r = await card('#pc-out');
@@ -5201,9 +5375,10 @@ async function main() {
       const gGood = G.factsCard(gt.t);
       const gBad = G.MUTATIONS.addLink(gGood);
       check('the guide test answers are what the gate says they are', !!gBad && [gGood, gBad].map((a) => G.check(a, gt.t, gateEnv).verdict).join() === 'verified,blocked', JSON.stringify([gGood, gBad].map((a) => a && G.check(a, gt.t, gateEnv).reasons)));
-      await panel.evaluate((reply) => {
+      await panel.evaluate(async (reply) => {
         if (!DFAIRouter.ENABLED.chrome.includes('guide')) DFAIRouter.ENABLED.chrome.push('guide');
         window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
       }, chunks(gGood));
       await panel.fill('#guide-q', gq);
       await panel.click('#guide-ask');
@@ -5211,7 +5386,7 @@ async function main() {
       r = await card('#guide-answer');
       const gAsked = await panel.evaluate(() => window.__lm.log.prompts.map((p) => p.text));
       check('Chrome AI gets the question, and an answer from the tab cards is verified', gAsked.length === asked3 + 1 && gAsked[asked3] === gt.prompt && /^Verified · /.test(r.verdict), JSON.stringify(r));
-      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(gBad));
+      await panel.evaluate(nextReply, chunks(gBad));
       await panel.click('#guide-ask');
       await until(() => /^Blocked/.test((document.querySelector('#guide-answer .ai-card .ai-verdict') || {}).textContent));
       r = await card('#guide-answer');
@@ -5445,15 +5620,16 @@ async function main() {
         for (let i = 0; i < s.length; i += 9) out.push(s.slice(i, i + 9));
         return out;
       };
-      await panel.evaluate((reply) => {
+      await panel.evaluate(async (reply) => {
         DFAIRouter.ENABLED.chrome.push('ask');
         window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
       }, chunks(good));
       await panel.click('#ai-ask');
       await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
       const v1 = await panel.evaluate(() => ({ verdict: document.querySelector('#ai-ask-answer .ai-verdict').textContent, sent: window.__lm.log.prompts.map((p) => p.text), cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
       check('Chrome AI gets the same prompt and a grounded answer is verified; the new card replaces the old one', v1.sent.length === asked0 + 1 && v1.sent[asked0] === r.prompt && /^Verified · /.test(v1.verdict) && v1.cards === 1, JSON.stringify(v1).slice(0, 500));
-      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(bad));
+      await panel.evaluate(nextReply, chunks(bad));
       await panel.click('#ai-ask');
       await until(() => /^Blocked/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
       const v2 = await panel.evaluate(() => ({ verdict: document.querySelector('#ai-ask-answer .ai-verdict').textContent, links: document.querySelectorAll('#ai-ask-answer a').length }));

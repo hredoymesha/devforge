@@ -23,6 +23,10 @@ const DFAIEngine = (() => {
     stopped: 'Stopped.',
     'model-removed': 'Chrome removed its model. Check the AI status again.',
     failed: 'The model stopped with an error.',
+    timeout: 'The model took too long, so DevForge stopped it.',
+    'invalid-twice': 'The model could not produce a checked answer.',
+    'gpu-lost': 'The graphics card stopped working for the model.',
+    'out-of-memory': 'The model ran out of memory.',
   };
 
   const api = () => (typeof self !== 'undefined' && self.LanguageModel) || null;
@@ -107,9 +111,9 @@ const DFAIEngine = (() => {
     return 0;
   }
   // Leaves out optional parts of the task until its prompt fits; never cuts text.
-  async function fit(s, task) {
+  async function fit(s, task, promptOf) {
     for (let t = task; t; t = DFAITasks.trim(t)) {
-      if ((await measure(s, DFAITasks.prompt(t).text)) <= room(s)) return t;
+      if ((await measure(s, promptOf(t).text)) <= room(s)) return t;
     }
     return null;
   }
@@ -131,8 +135,10 @@ const DFAIEngine = (() => {
 
   /*
    * Answers one task. opts.onView(view) gets the headline and finished claims as they stream in;
-   * opts.signal stops it. Resolves to { task, answer, raw, ms, masked, trimmed } or { task, error },
-   * where task is what the model was asked (gate the answer against it). Never throws.
+   * opts.signal stops it; opts.repair ({ answer, problems }) asks for a targeted repair of an answer
+   * the gate blocked. Resolves to { task, answer, raw, ms, masked, trimmed, tokens, genMs } or
+   * { task, error }, where task is what the model was asked (gate the answer against it). tokens and
+   * genMs (first chunk to last) give the writing speed. Never throws.
    */
   async function ask(task, opts = {}) {
     const t0 = Date.now();
@@ -140,18 +146,23 @@ const DFAIEngine = (() => {
     try {
       const base = await session();
       clone = await base.clone({ signal: opts.signal });
-      const sent = await fit(clone, task);
+      const promptOf = opts.repair ? (t) => DFAITasks.repair(t, opts.repair.answer, opts.repair.problems) : (t) => DFAITasks.prompt(t);
+      const sent = await fit(clone, task, promptOf);
       if (!sent) return { task, error: 'too-big' };
-      const p = DFAITasks.prompt(sent);
+      const p = promptOf(sent);
       const reader = DFAIStream.reader();
       const stream = clone.promptStreaming(p.text, { responseConstraint: DFAITasks.schema(sent), signal: opts.signal });
+      let first = null;
       for await (const chunk of chunks(stream)) {
+        if (first === null) first = Date.now();
         const view = reader.push(chunk);
         if (opts.onView) opts.onView(view);
         if (view.tooLong) break;
       }
       const end = reader.end();
-      return { task: sent, answer: end.answer, error: end.error ? 'failed' : null, detail: end.error, raw: reader.text(), ms: Date.now() - t0, masked: p.masked, trimmed: sent !== task };
+      const genMs = first === null ? 0 : Date.now() - first;
+      const tokens = await measure(clone, reader.text()).catch(() => 0);
+      return { task: sent, answer: end.answer, error: end.error ? 'failed' : null, detail: end.error, raw: reader.text(), ms: Date.now() - t0, masked: p.masked, trimmed: sent !== task, tokens, genMs };
     } catch (e) {
       if (e && e.kind) return { task, error: e.kind };
       let kind = kindOf(e);

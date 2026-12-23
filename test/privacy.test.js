@@ -20,7 +20,7 @@ test('every permission in the manifest is listed in PRIVACY.md, and nothing else
 });
 
 test('the storage keys named in PRIVACY.md exist in the code', () => {
-  for (const key of ['settings', 'netRules', 'perfHistory', 'secFindingAcks', 'aiFeedback', 'installSalt', 'pendingCommand', 'secAcknowledged']) {
+  for (const key of ['settings', 'netRules', 'perfHistory', 'secFindingAcks', 'aiFeedback', 'aiAnswers', 'installSalt', 'pendingCommand', 'secAcknowledged']) {
     assert.ok(privacy.includes('`' + key + '`'), key + ' is not described');
     assert.ok(code.includes("'" + key + "'"), key + ' is not used in the code');
   }

@@ -8,6 +8,18 @@ const DFAICard = (() => {
   // On-device engines the card can ask, by router id. DevForge Engine packs join in M5.
   const ENGINES = { chrome: { ask: (task, opts) => DFAIEngine.ask(task, opts) } };
   const FEEDBACK_KEY = 'aiFeedback';
+  // Checked answers kept for this browser session (lib/aicache.js). chrome.storage.session lives in
+  // memory and is never written to disk; reading it each time keeps two open panels in step.
+  const ANSWERS_KEY = 'aiAnswers';
+  const kept = async () => DFStored.aiAnswers((await chrome.storage.session.get(ANSWERS_KEY).catch(() => ({})))[ANSWERS_KEY]).value;
+  async function keep(change) {
+    await chrome.storage.session.set({ [ANSWERS_KEY]: change(await kept()) }).catch(() => {});
+  }
+  // A page that loads again, or a tab that closes, takes its kept answers with it.
+  chrome.tabs.onUpdated.addListener((id, ch) => {
+    if (ch.status === 'loading') keep((s) => DFAICache.dropTab(s, id));
+  });
+  chrome.tabs.onRemoved.addListener((id) => keep((s) => DFAICache.dropTab(s, id)));
 
   const strictness = () => (DFAIReport.STRICTNESS.includes(DF.state.settings.aiStrictness) ? DF.state.settings.aiStrictness : 'balanced');
   const gateEnv = () => ({ tabNames: DFGuide.CARDS.map((c) => c.name), cssSupports: (p, v) => CSS.supports(p, v) });
@@ -110,12 +122,16 @@ const DFAICard = (() => {
     const body = h('div');
     const verdict = h('div', { class: 'ai-verdict' });
     const prov = h('div', { class: 'ai-prov sev-info' });
+    const note = h('div', { class: 'ai-note' });
     const extra = h('div');
     const buttons = h('div', { class: 'row ai-buttons' });
-    root.append(h('div', { class: 'ai-title' }, spec.title), facts, live, body, verdict, prov, buttons, extra);
+    root.append(h('div', { class: 'ai-title' }, spec.title), facts, live, body, verdict, prov, note, buttons, extra);
 
     let task = null;
-    let got = null; // { engine, answer, result, ms, masked, trimmed, raw, sent }
+    let got = null; // { engine, answer, result, ms, masked, trimmed, raw, sent, rounds, path, slow, kept }
+    let engines = []; // the on-device engines for this task, in the router's order
+    let cacheKey = null;
+    let cacheTab = null; // the tab the key was made for, even if another tab is in front by the end
     let ctrl = null;
     // Each answer (asked or pasted) gets a number; a slower one that was replaced writes nothing.
     let run = 0;
@@ -131,41 +147,97 @@ const DFAICard = (() => {
         verdict.className = 'ai-verdict ai-v-' + r.result.verdict;
         const where = r.engine === 'chat' ? 'Reply from a chat site · checked on this device' : DFAIReport.ENGINE_NAMES[r.engine] + ' · on this device';
         const parts = [where, 'gate ' + DFAIGate.VERSION];
-        if (r.ms != null) parts.push((r.ms / 1000).toFixed(1) + ' s');
+        if (r.rounds) parts.push(r.rounds === 1 ? 'repaired once' : `repaired ${r.rounds} times`);
+        if (r.kept) parts.push('kept from earlier in this session');
+        else if (r.ms != null) parts.push((r.ms / 1000).toFixed(1) + ' s');
         if (r.masked) parts.push(plural(r.masked, 'value') + ' masked');
         if (r.trimmed) parts.push('some page text left out to fit');
         prov.textContent = parts.join(' · ');
       }
+      clear(note).append(...triedLine(r.path), ...slowLine(r.slow), ...(r.message ? [h('div', { class: 'sev-warn' }, 'The model ' + r.message + '.')] : []));
       drawButtons();
     }
 
     function failed(r) {
       clear(body).append(h('div', { class: 'ai-answer sev-warn' }, DFAIEngine.MESSAGES[r.error] || DFAIEngine.MESSAGES.failed, r.detail ? ' (' + r.detail + ')' : ''));
+      clear(note).append(...triedLine(r.path));
     }
 
-    async function ask(engineId) {
+    // "Tried first: Chrome AI (took too long)" when the answer, or the last error, is not the first engine's.
+    const OUTCOME = { blocked: 'failed a check', timeout: 'took too long', 'too-big': 'page data too large', 'model-removed': 'model removed', 'gpu-lost': 'GPU lost', 'out-of-memory': 'out of memory', 'invalid-twice': 'no readable answer' };
+    function triedLine(path = []) {
+      const before = path.slice(0, -1);
+      if (!before.length) return [];
+      return [h('div', { class: 'sev-info' }, 'Tried first: ' + before.map((p) => `${DFAIReport.ENGINE_NAMES[p.engine]} (${OUTCOME[p.outcome] || 'stopped with an error'})`).join(', '))];
+    }
+
+    // Slower than plan 6.3's 3 tokens a second: say so, and what may be faster.
+    function slowLine(slow) {
+      if (!slow) return [];
+      const instead = slow.action === 'suggest' ? `${DFAIReport.ENGINE_NAMES[slow.engine]} may be faster.` : 'Send to chat may be faster.';
+      return [h('div', { class: 'sev-warn' }, `This answer was written at about ${slow.speed.toFixed(1)} tokens a second on this computer. ${instead}`)];
+    }
+
+    // What the status line says while an engine works on the task.
+    function askingText(e) {
+      const name = DFAIReport.ENGINE_NAMES[e.engine];
+      if (e.round > 0) return `${name} is rewriting the parts that failed a check (repair ${e.round} of ${DFAIRouter.MAX_REPAIRS})…`;
+      return e.of > 1 ? `Asking ${name} on this device (try ${e.candidate} of ${e.of})…` : `Asking ${name} on this device…`;
+    }
+
+    // Asks the engines in the router's order: repairs, the next engine and the time limits are DFAIRun's.
+    async function ask() {
       const me = ++run;
+      got = null;
+      verdict.textContent = '';
+      verdict.className = 'ai-verdict';
+      prov.textContent = '';
+      clear(note);
+      clear(body);
+      drawButtons();
       ctrl = new AbortController();
       onLeave(() => ctrl && ctrl.abort());
-      const name = DFAIReport.ENGINE_NAMES[engineId];
-      setLive(h('span', { class: 'spin' }), ' Asking ' + name + ' on this device… ', h('button', { on: { click: () => ctrl && ctrl.abort() } }, 'Stop'));
       const env = gateEnv();
-      const res = await ENGINES[engineId].ask(task, {
+      const out = await DFAIRun.run({
+        task,
+        engines,
+        env: await engineEnv(),
+        runnable: (id) => !!ENGINES[id],
+        ask: (id, t, opts) => ENGINES[id].ask(t, opts),
+        gate: (a, t) => DFAIGate.check(a, t, env),
+        failedChecks: (r, t) => DFAIReport.checks(r, t).filter((c) => c.pass === false).map((c) => c.id),
+        recheck: async () => DFAIRouter.route(task.feature, await engineEnv()).engines,
         signal: ctrl.signal,
-        // Streamed claims appear once they pass the checks that can run before the end.
-        onView: (view) => {
-          const p = me === run && DFAIReport.partial(view, task, env);
-          if (!p) return;
-          clear(body);
-          if (DFAIReport.shown(p.verdict, strictness()) === 'answer') body.append(answerBox({ headline: view.headline, claims: view.claims }, p, task));
-          else body.append(h('div', { class: 'sev-info' }, 'Checking the answer…'));
+        onEvent: (e) => {
+          if (me !== run) return;
+          if (e.type === 'asking') setLive(h('span', { class: 'spin' }), ' ' + askingText(e) + ' ', h('button', { on: { click: () => ctrl && ctrl.abort() } }, 'Stop'));
+          // Streamed claims appear once they pass the checks that can run before the end.
+          else if (e.type === 'view') {
+            const p = DFAIReport.partial(e.view, task, env);
+            if (!p) return;
+            clear(body);
+            if (DFAIReport.shown(p.verdict, strictness()) === 'answer') body.append(answerBox({ headline: e.view.headline, claims: e.view.claims }, p, task));
+            else body.append(h('div', { class: 'sev-info' }, 'Checking the answer…'));
+          } else if (e.type === 'blocked') clear(body).append(h('div', { class: 'sev-info' }, e.next === 'repair' ? 'The answer failed a check. Asking for a repair…' : 'The answer failed a check.'));
         },
       });
       if (me !== run) return;
       ctrl = null;
       setLive('');
-      if (res.error || !res.answer) return failed(res);
-      finish({ engine: engineId, answer: res.answer, result: DFAIGate.check(res.answer, res.task, env), ms: res.ms, masked: res.masked, trimmed: res.trimmed, raw: res.raw, sent: res.task });
+      if (!out.answer || out.error === 'stopped') return failed(out);
+      finish({ engine: out.engine, answer: out.answer, result: out.result, ms: out.ms, masked: out.res.masked, trimmed: out.res.trimmed, raw: out.res.raw, sent: out.res.task, rounds: out.rounds, path: out.path, slow: out.slow, error: out.error, message: out.message });
+      if (out.error || !DFAICache.keeps(out.result.verdict)) return;
+      const raw = typeof out.res.raw === 'string' && out.res.raw.length <= 20000 ? out.res.raw : undefined;
+      const entry = { engine: out.engine, tabId: cacheTab, at: Date.now(), answer: out.answer, raw, ms: Math.round(out.ms), masked: out.res.masked || 0, trimmed: !!out.res.trimmed, rounds: out.rounds };
+      await keep((s) => DFAICache.put(s, cacheKey, entry));
+    }
+
+    // The answer kept for this question, checked again by today's gate; null when there is none.
+    async function keptAnswer() {
+      const k = (await kept())[cacheKey];
+      if (!k) return null;
+      const result = DFAIGate.check(k.answer, task, gateEnv());
+      return result.verdict === 'blocked' ? null : { ...k, result, sent: task, kept: true };
     }
 
     // A reply pasted from a chat site, through the same gate.
@@ -174,6 +246,7 @@ const DFAICard = (() => {
       if (ctrl) ctrl.abort();
       ctrl = null;
       setLive('');
+      clear(note);
       const rd = DFAIStream.reader();
       rd.push(text);
       const end = rd.end();
@@ -292,6 +365,7 @@ const DFAICard = (() => {
       if (got) kids.push(btn('Checks', (e) => toggle(e.currentTarget, checksBox), { 'aria-expanded': 'false' }));
       kids.push(btn('Send to chat', (e) => toggle(e.currentTarget, chatBox), { 'aria-expanded': 'false' }));
       kids.push(btn('Save this case', saveCase));
+      if (got && got.kept) kids.push(btn('Ask again', () => ask()));
       if (got) {
         const mine = (await feedback())[DFAIReport.caseKey(task)];
         const v = mine && mine.vote;
@@ -336,8 +410,13 @@ const DFAICard = (() => {
       clear(facts).append(factsBox(task));
       drawButtons();
       const env = await engineEnv();
-      const first = DFAIRouter.route(task.feature, env).engines.find((id) => ENGINES[id]);
-      if (first) return ask(first);
+      engines = DFAIRouter.route(task.feature, env).engines.filter((id) => ENGINES[id]);
+      if (engines.length) {
+        cacheTab = DF.state.tabId;
+        cacheKey = DFAICache.key({ tabId: cacheTab, origin: DFAICache.origin(DF.state.url), task, engines });
+        const k = await keptAnswer();
+        return k ? finish(k) : ask();
+      }
       // Only engines this build can run count: a pack the router knows of is no answer before M5 ships it.
       const runnable = Object.fromEntries(Object.entries(DFAIRouter.ENABLED).filter(([id]) => ENGINES[id]));
       const why = DFAIReport.noEngine(task.feature, env, runnable);

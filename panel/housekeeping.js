@@ -65,7 +65,7 @@ const DFKeep = (() => {
   async function cleanTemporary() {
     // Only keys that are safe to lose. The capture channel keys (netCaptureKeys) stay: removing
     // them would cut off a capture that is still running in the open tab.
-    const drop = ['pendingCommand', 'secAcknowledged', 'secOwnerGranted'];
+    const drop = ['pendingCommand', 'secAcknowledged', 'secOwnerGranted', 'aiAnswers'];
     const before = await chrome.storage.session.get(drop).catch(() => ({}));
     await chrome.storage.session.remove(drop).catch(() => {});
     let capture = false;

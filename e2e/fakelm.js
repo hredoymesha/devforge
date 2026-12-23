@@ -7,6 +7,7 @@ function installFakeLM() {
   const lm = (window.__lm = {
     state: 'available',
     reply: [],
+    replies: [],
     chunkMs: 5,
     contextWindow: 4000,
     oldNames: false,
@@ -17,7 +18,8 @@ function installFakeLM() {
     log: { availability: [], create: [], prompts: [], clones: 0, destroyed: 0, pulled: 0, cancelled: 0, summarize: [] },
   });
   const fail = (name, msg) => new DOMException(msg || name, name);
-  const usage = (text) => Math.ceil(String(text).length / 4);
+  // tokenScale: fewer tokens per character, to make the panel measure slow writing in a short test.
+  const usage = (text) => Math.ceil((String(text).length / 4) * (lm.tokenScale || 1));
 
   function session(opts) {
     const s = {
@@ -34,7 +36,8 @@ function installFakeLM() {
       promptStreaming: (text, o = {}) => {
         if (usage(text) > lm.contextWindow) throw fail('QuotaExceededError', 'The input is too large.');
         lm.log.prompts.push({ text, constraint: o.responseConstraint, constraintIsObject: typeof o.responseConstraint === 'object' });
-        const chunks = lm.reply.slice();
+        // replies: one reply per prompt, in order (a first answer, then its repair); reply after that.
+        const chunks = (lm.replies && lm.replies.length ? lm.replies.shift() : lm.reply).slice();
         const f = lm.failAfter;
         let i = 0;
         return new ReadableStream({

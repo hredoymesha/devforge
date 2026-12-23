@@ -91,6 +91,16 @@ Not released yet.
   with the DevForge Engine and are not in this version.
 - Home: an "On-device AI" card says whether Chrome's built-in AI is ready, can be turned on, or is not
   available here, and opens Settings → On-device AI.
+- Answer cards, once an on-device engine answers: an answer that fails a check goes back to the model
+  once or twice with the parts DevForge rejected, and the new answer is checked from the start. It
+  stops when the same check fails again. The card says "repaired once" when that happened. An answer
+  that takes too long (60 seconds; 3 minutes for the Lite pack) is stopped and the next engine in the
+  order answers, and the card names the engine tried first and why. An answer written at under 3
+  tokens a second stays, with a note that Send to chat may be faster.
+- Answer cards keep checked answers for the browser session (in memory, never on disk). The same
+  question about the same facts opens with the kept answer, checked again by the gate, and says "kept
+  from earlier in this session"; Ask again asks the model afresh. A page that loads again, or a tab
+  that closes, takes its answers with it, and "Clear temporary data now" removes them all.
 
 ### Changed
 - Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now
