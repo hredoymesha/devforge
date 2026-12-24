@@ -260,6 +260,11 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
     } else {
       // One case at a time, so a slow model shows progress and every answer is timed on its own.
       const pieces = (a) => JSON.stringify(a).match(/[\s\S]{1,37}/g);
+      // One untimed answer first, so the model is in memory when the timing starts (lab.warm).
+      if (STAND_IN) await labPage.evaluate((reply) => (window.__lm.reply = reply), pieces(cases[0].goodAnswer));
+      const warm = await labPage.evaluate((x) => window.lab.warm(x), cases[0]);
+      loadMs = warm.ms;
+      process.stdout.write(`  warm-up: ${warm.error ? warm.error : (warm.ms / 1000).toFixed(1) + ' s'} (not timed)\n`);
       for (const c of cases) {
         if (STAND_IN) await labPage.evaluate((reply) => (window.__lm.reply = reply), pieces(c.goodAnswer));
         const a = await labPage.evaluate(([x, t]) => window.lab.ask(x, t), [c, tabNames]);
@@ -269,7 +274,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
       }
       const errors = answers.filter((a) => a.error);
       const trimmed = answers.filter((a) => a.task).length;
-      stage(5, 'Engine run', 'PASS', `${STAND_IN ? 'stand-in model (tests the Chrome path, not a model)' : 'Chrome built-in AI'} in ${browser.product}: ${answers.length} answers, ${errors.length} ended with an error, ${trimmed} trimmed to fit`, errors.map((a) => `${a.id}: ${a.error}${a.detail ? ' (' + a.detail + ')' : ''}`));
+      stage(5, 'Engine run', 'PASS', `${STAND_IN ? 'stand-in model (tests the Chrome path, not a model)' : 'Chrome built-in AI'} in ${browser.product}: ${answers.length} answers, ${errors.length} ended with an error, ${trimmed} trimmed to fit; warm-up ${(loadMs / 1000).toFixed(1)} s, not timed`, errors.map((a) => `${a.id}: ${a.error}${a.detail ? ' (' + a.detail + ')' : ''}`));
       if (errors.length) object(5, errors.length + ' answers ended with an error', 'counted as blocked in stage 6');
       if (STAND_IN) object(5, "a stand-in answered, not Chrome's model", 'release not cleared');
       else if (!native) object(5, "LanguageModel on the lab page is not Chrome's own", 'release not cleared');
@@ -375,6 +380,8 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
         ? `engine: ${counted.length} answers in switched-on features (${ENGINE === 'fake' ? 'all' : [...enabled].join(', ')}): p50 ${(p50 / 1000).toFixed(1)} s, p90 ${(p90(engineMs) / 1000).toFixed(1)} s, slowest ${((sorted[sorted.length - 1] || 0) / 1000).toFixed(1)} s (budget p90 ${(BUDGET_MS[ENGINE] / 1000).toFixed(1)} s)`
         : 'engine: no feature is switched on for this engine, so users never wait for it',
     ];
+    // Not in the budget, as Lite's model load is not; a user's first answer after Chrome starts waits for it.
+    if (ENGINE === 'chrome' && loadMs) details.push(`warm-up before the timed answers: ${(loadMs / 1000).toFixed(1)} s (Chrome loading its model; not budgeted)`);
     // The answer card shows the headline and claims once they pass the checks that can run mid-stream.
     // Measured, not budgeted: the budget above is for the whole answer.
     const firsts = counted.filter((a) => a.firstMs).map((a) => a.firstMs);

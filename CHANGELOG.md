@@ -138,11 +138,12 @@ Not released yet.
 - The release gate can run the golden cases through that engine in branded Chrome
   (`--engine chrome --connect`, see `tools/ai-eval/README.md`). A run with the stand-in model, or with
   a `LanguageModel` that is not Chrome's own, never clears a release.
-- Chrome AI is asked for a short answer: a headline of at most 12 words and up to two claims of at
-  most 10 words each. In a release run on a computer that qualifies, its model wrote about 42
-  characters a second, so a full answer took 10 seconds at the median. Send to chat and the other
-  engines keep the full prompt. The release gate's Chrome run also lists when the answer card first
-  showed part of each answer.
+- Chrome AI is asked for a short answer on one line: a headline of at most 12 words and up to two
+  claims of at most 10 words each. In a release run on a computer that qualifies, its model wrote
+  about 42 characters a second, so a full answer took 10 seconds at the median. Send to chat and the
+  other engines keep the full prompt. The release gate's Chrome run asks one untimed answer first, so
+  Chrome's model load is not timed (as Lite's is not), and lists when the answer card first showed
+  part of each answer.
 - The layout and accessibility sweeps also open the answer card in Security (after a passive scan),
   Perf and Guide.
 - `npm run package` leaves out `desktop.ini`, which Windows writes into folders it shows. Packaging an

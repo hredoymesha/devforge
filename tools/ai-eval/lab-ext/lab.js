@@ -85,6 +85,14 @@ const lab = (() => {
     const r = await DFAIEngine.ask(c, { onView });
     return { id: c.id, answer: r.answer || null, ms: r.ms || 0, firstMs, tokens: 0, raw: r.raw || '', error: r.error || null, detail: r.detail || null, ...(r.trimmed ? { task: r.task } : {}) };
   }
+  // The first answer after Chrome starts also loads the model into memory (28.7 s against about 6 s
+  // in the release run of 2026-12-24). One answer before the timed ones takes that out of the budget,
+  // as Lite's model load is; the run reports how long it took.
+  async function warm(c) {
+    const t0 = performance.now();
+    const r = await DFAIEngine.ask(c);
+    return { ms: Math.round(performance.now() - t0), error: r.error || null };
+  }
 
   // A download has to start from a click, so the page offers one when Chrome can fetch the model.
   async function showState() {
@@ -103,6 +111,6 @@ const lab = (() => {
   }
   showState();
 
-  return { truths, snippets, gate, factsCards, chromeAI, ask, run: self.LAB_RUN, ready: true };
+  return { truths, snippets, gate, factsCards, chromeAI, ask, warm, run: self.LAB_RUN, ready: true };
 })();
 window.lab = lab;

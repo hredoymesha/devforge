@@ -448,6 +448,10 @@ test('Chrome AI gets the brief form: word caps and two claims; every other engin
     assert.match(brief, /"headline" \(one sentence of at most 12 words\)/, feature);
     assert.match(brief, /"claims" \(up to 2, each "text" at most 10 words/, feature);
     assert.doesNotMatch(brief, /up to 3/, feature);
+    // Line breaks and indents are tokens too: in the release run of 2026-12-24 the six slowest warm
+    // answers were all written over several lines.
+    assert.match(brief, /Write the JSON on one line, with no line breaks or indents\./, feature);
+    assert.doesNotMatch(plain, /on one line/, feature);
     for (const engine of [undefined, 'lite', 'standard', 'pro', 'provision', 'max', 'chat']) {
       assert.equal(T.prompt(t, { engine }).text, plain, feature + ' ' + engine);
       assert.deepEqual(T.schema(t, { engine }), T.schema(t), feature + ' ' + engine);
