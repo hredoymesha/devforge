@@ -124,7 +124,7 @@ test('route: the free question (ask) goes only to Chrome AI, Pro and Max, even i
   const every = Object.fromEntries(R.ENGINES.map((e) => [e, ['ask']]));
   const env = { chrome: 'available', gpu: strongGpu, deviceMemory: 32, liteOptIn: true, packs: Object.fromEntries(R.ENGINES.slice(1).map((p) => [p, { installed: true }])) };
   assert.deepEqual(R.route('ask', env, every).engines, ['chrome', 'pro', 'max']);
-  // The golden set has no free questions yet, so the release run could not switch it on.
+  // No real run has switched it on yet (its golden cases came with golden set v3).
   assert.deepEqual(R.route('ask', env).engines, []);
 });
 

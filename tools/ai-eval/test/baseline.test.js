@@ -45,7 +45,8 @@ test('a baseline from another golden set, or one without inputs, is not compared
 });
 
 test('the golden set says which version it is', () => {
-  assert.equal(built, 'golden set v2');
+  // v3 added the free-question cases, so v2 baselines are not compared with it.
+  assert.equal(built, 'golden set v3');
 });
 
 test('the input of a case is what this engine was asked: Chrome AI gets the brief form', () => {

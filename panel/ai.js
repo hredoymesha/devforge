@@ -315,11 +315,15 @@ registerTab('ai', 'AI', async (v) => {
     if (!handle) return askOut.append(h('div', { class: 'sev-info' }, 'Select an element first (Pick).'));
     askOut.append(DFAICard.open({ title: 'Ask: ' + q, task: () => DFAIEvidence.ask(handle, q), reveal: () => call('select', handle) }));
   };
+  // Ready-made questions about the whole page; they need no picked element.
+  const askPage = (question, task) =>
+    h('button', { type: 'button', on: { click: () => clear(askOut).append(DFAICard.open({ title: question, task })) } }, question);
   v.append(
     section(
       'Ask on this device',
-      h('div', { class: 'sev-info' }, 'Ask about the picked element. DevForge shows what it measured at once. An AI model on this computer can then explain it; DevForge checks each claim before it shows it. Nothing on the page changes.'),
+      h('div', { class: 'sev-info' }, 'Ask about the picked element, or choose a question about the whole page. DevForge shows what it measured at once. An AI model on this computer can then explain it; DevForge checks each claim before it shows it. Nothing on the page changes.'),
       h('form', { class: 'row ai-ask', on: { submit: ask } }, askQ, h('button', { id: 'ai-ask', type: 'submit' }, icon('ai', 13), ' Ask')),
+      h('div', { class: 'row ai-page-q', role: 'group', 'aria-label': 'Questions about the whole page' }, askPage('What performance issues exist on this page?', DFAIEvidence.pageperf), askPage('What are the slowest network requests?', DFAIEvidence.network)),
       askOut
     ),
     section(

@@ -5656,6 +5656,57 @@ async function main() {
       }));
       check('👍 on a question\'s answer stays pressed and is kept by the stored-data rule', kept.pressed === 'true' && kept.votes.length === 1 && kept.votes[0].vote === 'up' && kept.votes[0].engine === 'chrome' && kept.votes[0].verdict === 'blocked', JSON.stringify(kept));
       await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'ask')));
+
+      // Ready-made questions about the whole page: no picked element needed.
+      await panel.evaluate(() => (DF.state.h = null));
+      const pageQ = () =>
+        panel.evaluate(() => {
+          const g = document.querySelector('.ai-page-q');
+          return { label: g && g.getAttribute('aria-label'), buttons: g ? [...g.querySelectorAll('button')].map((b) => b.textContent) : [] };
+        });
+      const pq = await pageQ();
+      check('the Ask section offers two questions about the whole page', pq.label === 'Questions about the whole page' && JSON.stringify(pq.buttons) === JSON.stringify(['What performance issues exist on this page?', 'What are the slowest network requests?']), JSON.stringify(pq));
+      const clickQ = (label) => panel.evaluate((l) => [...document.querySelectorAll('.ai-page-q button')].find((b) => b.textContent === l).click(), label);
+      // A page with no request over the network (Chrome itself fetches the favicon, so the records are emptied here).
+      await panel.evaluate(() => {
+        window.__timings = window.readResourceTimings;
+        window.readResourceTimings = () => [];
+      });
+      await clickQ('What are the slowest network requests?');
+      await until(() => /No network requests measured/.test((document.querySelector('#ai-ask-answer .ai-facts, #ai-ask-answer .sev-error') || {}).textContent));
+      const none = await panel.evaluate(() => ({ text: document.querySelector('#ai-ask-answer').textContent, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
+      await panel.evaluate(() => (window.readResourceTimings = window.__timings));
+      check('slowest requests on a page that has fetched nothing says so in the card', none.cards === 1 && /No network requests measured on this page yet/.test(none.text), JSON.stringify(none));
+      await target.evaluate(() => fetch('/ai-evidence?session=s3cr3t-value#x').then((r) => r.text()));
+      const asked1 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      for (const [label, kind] of [['What performance issues exist on this page?', 'pageperf'], ['What are the slowest network requests?', 'network']]) {
+        await clickQ(label);
+        await until(() => /does not answer this yet/.test((document.querySelector('#ai-ask-answer .ai-status') || {}).textContent));
+        const q = await panel.evaluate(async (k) => {
+          const c = document.querySelector('#ai-ask-answer .ai-card');
+          const t = await DFAIEvidence[k]();
+          return { title: c.querySelector('.ai-title').textContent, facts: c.querySelector('.ai-facts').textContent, live: c.querySelector('.ai-status').textContent, t, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length };
+        }, kind);
+        const lines = q.t.evidence.map((e) => e.text);
+        check(kind + ': the card title is the question and its facts are what DevForge measured now', q.title === label && q.cards === 1 && q.t.feature === kind && lines.length > 0 && lines.every((x) => q.facts.includes(x)), JSON.stringify({ title: q.title, lines, facts: q.facts }).slice(0, 700));
+        if (kind === 'pageperf') check('pageperf: the facts are the Perf measurements of this page, rated', lines.some((x) => /^(FCP|TTFB) .*, rated (good|needs improvement|poor) \(good is /.test(x)), JSON.stringify(lines));
+        if (kind === 'network') check('network: the fetch the page made is listed by its path, without its query string or hash', lines.some((x) => x.startsWith('`/ai-evidence` (fetch, 127.0.0.1:')) && !q.facts.includes('s3cr3t') && !q.facts.includes('session='), JSON.stringify(lines));
+        check(kind + ': with no engine turned on for it, no prompt goes to the model', /On-device AI does not answer this yet/.test(q.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked1, q.live);
+      }
+      // Chrome allowed to answer one of them: DevForge's own facts as the reply are verified.
+      const netTask = await panel.evaluate(() => DFAIEvidence.network());
+      const netGood = G.factsCard(netTask);
+      check('the slowest-requests test answer passes the gate', G.check(netGood, netTask, gateEnv).verdict === 'verified', JSON.stringify(G.check(netGood, netTask, gateEnv).reasons));
+      await panel.evaluate(async (reply) => {
+        DFAIRouter.ENABLED.chrome.push('network');
+        window.__lm.reply = reply;
+        await chrome.storage.session.remove('aiAnswers');
+      }, chunks(netGood));
+      await clickQ('What are the slowest network requests?');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      const v3 = await panel.evaluate((t) => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, sent: window.__lm.log.prompts.map((p) => p.text), brief: DFAITasks.prompt(t, DFAIEngine.FORM).text }), netTask);
+      check('Chrome AI gets the slowest-requests prompt in its brief form and a grounded answer is verified', v3.sent.length === asked1 + 1 && v3.sent[asked1] === v3.brief && /^Verified · /.test(v3.verdict) && !v3.brief.includes('s3cr3t'), JSON.stringify(v3).slice(0, 500));
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'network')));
       check('asking changed nothing on the page', (await target.evaluate(() => document.body.innerHTML)) === before);
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();

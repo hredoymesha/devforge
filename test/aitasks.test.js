@@ -479,3 +479,85 @@ test('the brief form keeps the rest of the prompt: masking, the expert line and 
   assert.ok(expert.startsWith(T.prompt(a11y, { engine: 'chrome' }).text));
   assert.match(expert, /experienced web developer/);
 });
+
+test('pageperf: every measured metric, worst first, and the worst one is the key fact', () => {
+  const t = T.build('pageperf', vitals());
+  assert.equal(t.feature, 'pageperf');
+  assert.equal(t.question, 'What performance issues exist on this page?');
+  assert.deepEqual(
+    t.evidence.map((e) => e.text),
+    [
+      'LCP 3.81 s, rated poor (good is 2.50 s or less)',
+      'CLS 0.27, rated poor (good is 0.1 or less)',
+      'INP 420 ms, rated needs improvement (good is 200 ms or less)',
+      'TTFB 1.60 s, rated needs improvement (good is 800 ms or less)',
+      'FCP 900 ms, rated good (good is 1.80 s or less)',
+      'longest animation frame 380 ms; main script `https://shop.example/js/analytics.js` 290 ms',
+    ]
+  );
+  assert.deepEqual(t.required, [{ num: 3.81 }, { any: ['LCP'] }]);
+  assert.equal(ok({ headline: 'LCP of 3.81 s is the biggest issue.', claims: [{ text: 'CLS is 0.27.', kind: 'fact', evidence: ['E2'] }] }, t).verdict, 'verified');
+  assert.equal(ok({ headline: 'LCP of 2.5 s is the biggest issue.', claims: [] }, t).verdict, 'blocked');
+  // Saying all is fine misses the key fact.
+  assert.equal(ok({ headline: 'This page has no performance issues.', claims: [] }, t).verdict, 'blocked');
+  factsCardPasses(t);
+});
+
+test('pageperf: all good says so; nothing measured yet says what to do', () => {
+  const v = { lcp: { value: 1200, rating: 'good' }, cls: { value: 0, rating: 'good', sources: [] }, inp: null, fcp: { value: 700, rating: 'good' }, ttfb: null, loaf: { count: 0, worst: [] } };
+  const t = T.build('pageperf', v);
+  assert.equal(t.evidence[0].text, 'all 3 measured metrics are rated good');
+  assert.equal(t.evidence.length, 4);
+  assert.deepEqual(t.required, [{ any: ['good'] }]);
+  factsCardPasses(t);
+  assert.throws(() => T.build('pageperf', { lcp: null, cls: null, inp: null, fcp: null, ttfb: null }), /No performance measurements yet/);
+  assert.throws(() => T.build('pageperf', null), /No performance measurements yet/);
+});
+
+// What readResourceTimings() in panel/network.js returns, cut to the fields the task reads.
+const timings = () => [
+  { url: 'https://shop.example/app.css', initiatorType: 'link', duration: 120.4, transferSize: 9000 },
+  { url: 'https://cdn.shop.example/js/vendor.4f3a2.js', initiatorType: 'script', duration: 1240.2, transferSize: 184320 },
+  { url: 'https://shop.example/api/cart?session=abc123', initiatorType: 'fetch', duration: 820, transferSize: 2150 },
+  { url: 'data:image/png;base64,iVBORw0KGgo=', initiatorType: 'img', duration: 2000, transferSize: 0 },
+  { url: 'https://img.shop.example/hero.jpg?w=1600#top', initiatorType: 'img', duration: 640.7, transferSize: 0 },
+  { url: 'https://fonts.example/inter.woff2', initiatorType: 'css', duration: 300, transferSize: 48000 },
+  { url: 'https://shop.example/a.js', initiatorType: 'script', duration: 90, transferSize: 1000 },
+];
+
+test('network: the five slowest requests, slowest first, without query strings', () => {
+  const t = T.build('network', { requests: timings() });
+  assert.equal(t.feature, 'network');
+  assert.equal(t.question, 'What are the slowest network requests?');
+  assert.deepEqual(
+    t.evidence.map((e) => e.text),
+    [
+      '`/js/vendor.4f3a2.js` (script, cdn.shop.example): 1.24 s, 180 KB transferred',
+      '`/api/cart` (fetch, shop.example): 820 ms, 2.1 KB transferred',
+      '`/hero.jpg` (img, img.shop.example): 641 ms, transfer size not reported (cached, or another site that does not share it)',
+      '`/inter.woff2` (css, fonts.example): 300 ms, 47 KB transferred',
+      '`/app.css` (link, shop.example): 120 ms, 8.8 KB transferred',
+      '6 requests measured on this page; the 5 slowest are listed, slowest first',
+    ]
+  );
+  assert.deepEqual(t.required, [{ num: 1.24 }, { any: ['vendor.4f3a2.js'] }]);
+  const p = T.prompt(t).text;
+  assert.ok(!p.includes('abc123') && !p.includes('w=1600') && !p.includes('data:image'), 'no query string, hash or data address goes to the model');
+  assert.equal(ok({ headline: 'The slowest request is `vendor.4f3a2.js` at 1.24 s.', claims: [{ text: 'It transferred 180 KB.', kind: 'fact', evidence: ['E1'] }] }, t).verdict, 'verified');
+  assert.equal(ok({ headline: 'The slowest request is `vendor.4f3a2.js` at 2.4 s.', claims: [] }, t).verdict, 'blocked');
+  assert.equal(ok({ headline: 'The slowest request is `/api/cart` at 820 ms.', claims: [] }, t).verdict, 'blocked');
+  factsCardPasses(t);
+});
+
+test('network: a page address, a long path and no requests', () => {
+  const t = T.build('network', { requests: [{ url: 'https://shop.example/', initiatorType: 'iframe', duration: 500, transferSize: 300 }, { url: 'https://shop.example/' + 'a/'.repeat(40) + 'deep.js', initiatorType: 'script', duration: 40, transferSize: 100 }] });
+  assert.equal(t.evidence[0].text, '`/` (iframe, shop.example): 500 ms, 300 B transferred');
+  assert.deepEqual(t.required, [{ num: 500 }, { any: ['shop.example'] }]);
+  assert.match(t.evidence[1].text, /^`…[^`]{1,59}\/deep\.js` \(script/);
+  assert.equal(t.evidence[2].text, '2 requests measured on this page, slowest first');
+  const one = T.build('network', { requests: [{ url: 'https://shop.example/favicon.ico', initiatorType: 'other', duration: 6, transferSize: 309 }] });
+  assert.equal(one.evidence[1].text, '1 request measured on this page, slowest first');
+  factsCardPasses(t);
+  assert.throws(() => T.build('network', { requests: [] }), /No network requests measured/);
+  assert.throws(() => T.build('network', { requests: [{ url: 'chrome-extension://x/a.js', initiatorType: 'script', duration: 9 }] }), /No network requests measured/);
+});

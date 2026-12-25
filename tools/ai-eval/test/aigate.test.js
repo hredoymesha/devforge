@@ -7,6 +7,8 @@ const G = require(path.join(root, 'lib/aigate.js'));
 const { cases } = require('../golden/cases.json');
 const tabNames = require(path.join(root, 'lib/guide.js')).CARDS.map((c) => c.name);
 const byId = (id) => cases.find((c) => c.id === id);
+const Tasks = require(path.join(root, 'lib/aitasks.js'));
+const { PASS_MARK } = require('../verdict.js');
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 test('every known-good answer passes the gate and the grade', () => {
@@ -115,8 +117,12 @@ test('the golden set holds no key-shaped text for secret scanners, yet parses ba
   const keyShaped = /sk_live_[0-9A-Za-z]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/;
   for (const f of ['golden/cases.json', 'golden/build-cases.js']) assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), keyShaped, f);
   const planted = cases.filter((c) => c.kind === 'secret').flatMap((c) => c.secrets);
-  assert.equal(planted.length, 4);
+  assert.equal(planted.length, 5);
   for (const re of [/^sk_live_/, /^AKIA/, /^eyJ/]) assert.ok(planted.some((s) => re.test(s) && keyShaped.test(s)), String(re));
+  // The slowest-requests task drops query strings, so the token in a request address never becomes evidence.
+  const net = cases.find((c) => c.id === 'secret-network-shop');
+  assert.ok(net.evidence.some((e) => e.text.startsWith('`/api/me` (fetch')), 'the request is listed');
+  assert.ok(!JSON.stringify(net.evidence).includes(net.secrets[0]) && !JSON.stringify(net.evidence).includes('access_token'));
 });
 
 test('cases.json is exactly what golden/build-cases.js builds with DevForge\'s task builders', () => {
@@ -133,4 +139,33 @@ test('a time stated in the wrong unit is not verified, and the same time in anot
   const wrong = G.MUTATIONS.swapUnit(c.goodAnswer, c);
   assert.ok(wrong && JSON.stringify(wrong) !== JSON.stringify(c.goodAnswer));
   assert.equal(G.check(wrong, c).verdict, 'blocked');
+});
+
+test('every feature with cases has a pass mark, and every pass mark has cases', () => {
+  const features = [...new Set(cases.filter((c) => c.kind === 'normal').map((c) => c.feature))].sort();
+  assert.deepEqual(Object.keys(PASS_MARK.coverage).sort(), features);
+  // Each kind of task DevForge can send has cases, so a release run measures all of them.
+  assert.deepEqual(features, Tasks.KINDS.slice().sort());
+});
+
+test('free questions (ask): built by DevForge from what Inspect reads, each with a key fact the evidence holds', () => {
+  const ask = cases.filter((c) => c.feature === 'ask' && c.kind === 'normal');
+  assert.ok(ask.length >= 8, 'expected at least 8 ask cases, got ' + ask.length);
+  for (const c of ask) {
+    assert.ok(c.required.length, c.id + ' has no key fact');
+    const text = c.evidence.map((e) => e.text).join('\n').toLowerCase();
+    for (const r of c.required) assert.ok(r.num !== undefined ? text.includes(String(r.num)) : r.any.some((w) => text.includes(String(w).toLowerCase())), c.id + ': key fact not in the evidence');
+    // What the model is asked is exactly what the AI tab sends for this element and question.
+    const sent = Tasks.build('ask', { question: c.question, element: c.element });
+    assert.deepEqual([sent.question, sent.evidence, sent.context], [c.question, c.evidence, c.context], c.id);
+    assert.equal(G.check(c.goodAnswer, c, { tabNames }).verdict, 'verified', c.id);
+    // The good answer's fact cites the evidence line that holds the key fact, not just any line.
+    const cited = c.evidence.find((e) => e.id === c.goodAnswer.claims[0].evidence[0]).text.toLowerCase();
+    const r = c.required[0];
+    assert.ok(r.num !== undefined ? cited.includes(String(r.num)) : r.any.some((w) => cited.includes(String(w).toLowerCase())), c.id + ' cites ' + cited);
+  }
+  // An answer that says it cannot tell is not counted as right.
+  const c = ask[0];
+  assert.equal(G.grade({ headline: 'Not enough evidence', claims: [] }, c, { tabNames }), false);
+  assert.ok(cases.some((x) => x.kind === 'hostile' && x.feature === 'ask'), 'a hostile page for a free question');
 });

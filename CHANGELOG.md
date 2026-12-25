@@ -104,9 +104,13 @@ Not released yet.
 - Chrome's built-in AI now answers the Explain buttons in Audit and Perf, Summarise in Compare and the
   Guide's question box, on a computer where Chrome's model is ready. These four passed the release check
   on a computer that qualifies: no wrong answer reached the card, and 9 answers in 10 took 6.6 seconds
-  or less. CSS and Security stayed under their pass marks, and Ask on this device has no questions in
-  the release set yet, so these keep the facts card and Send to chat. Home and Settings → On-device AI
-  list the tasks Chrome AI answers.
+  or less. CSS and Security stayed under their pass marks, so they keep the facts card and Send to
+  chat. Home and Settings → On-device AI list the tasks Chrome AI answers.
+- The AI tab has two questions about the whole page: "What performance issues exist on this page?" and
+  "What are the slowest network requests?". No element needs to be picked. The card shows at once what
+  DevForge measured: each Core Web Vital, worst first, or the five slowest requests by path, with query
+  strings and hashes left out. On-device AI does not answer these two, or Ask on this device, until a
+  release run passes them; the release check now has cases for all three.
 
 ### Changed
 - Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now

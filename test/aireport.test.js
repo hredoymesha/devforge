@@ -181,3 +181,9 @@ test('AI status for Home and Settings: plain words, a tone that is not only colo
     assert.match(r.detail, /\.$/, JSON.stringify(r));
   }
 });
+
+test('every kind of AI task has a name for Home, Settings and saved feedback', () => {
+  const T = require('../lib/aitasks.js');
+  for (const k of T.KINDS) assert.ok(R.FEATURE_NAMES[k], k);
+  assert.deepEqual(Object.keys(R.FEATURE_NAMES).sort(), T.KINDS.slice().sort());
+});

@@ -53,7 +53,7 @@ const V = require('./verdict.js');
 let { built: GOLDEN, cases } = JSON.parse(fs.readFileSync(path.join(__dirname, 'golden/cases.json'), 'utf8'));
 if (ONLY.length) cases = cases.filter((c) => ONLY.includes(c.id));
 
-const PASS_MARK = { coverage: { css: 0.8, a11y: 0.7, security: 0.7, perf: 0.8, compare: 0.8, guide: 0.8 } };
+const { PASS_MARK } = V;
 // p90 per answer, counted only over the features that stay switched on for that engine. Lite: 90 s,
 // because on computers without a usable GPU it is an opt-in, slow helper for CSS explanations only.
 const BUDGET_MS = { fake: 50, lite: 90000, chrome: 8000 };

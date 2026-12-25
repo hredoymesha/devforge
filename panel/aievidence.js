@@ -28,4 +28,8 @@ const DFAIEvidence = {
   async ask(h, question) {
     return DFAITasks.build('ask', { question, element: await call('describe', h) });
   },
+  // The AI tab's ready-made questions about the whole page: what the Perf tab reads (vitals()) and the
+  // Resource Timing records the Network tab reads (readResourceTimings() in network.js), both read now.
+  pageperf: async () => DFAITasks.build('pageperf', await call('vitals')),
+  network: async () => DFAITasks.build('network', { requests: await exec(readResourceTimings, []) }),
 };

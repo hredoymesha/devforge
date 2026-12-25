@@ -3,6 +3,10 @@
  * the fake engine, a stand-in for Chrome's model, and a LanguageModel that is not Chrome's own never do.
  */
 
+// A feature is switched on for an engine only when this share of its cases was shown and right in
+// stage 6. Every kind of task DevForge sends has a mark and cases (test/aigate.test.js).
+const PASS_MARK = { coverage: { css: 0.8, a11y: 0.7, security: 0.7, perf: 0.8, compare: 0.8, guide: 0.8, ask: 0.8, pageperf: 0.8, network: 0.8 } };
+
 // Did a real model answer? For Chrome, the API on the lab page must also be the browser's own.
 function realEngine({ engine, answers, standIn, native }) {
   if (engine === 'fake' || !answers || !answers.length || standIn) return false;
@@ -25,4 +29,4 @@ function extensionId(key) {
   return [...hex].map((d) => String.fromCharCode(97 + parseInt(d, 16))).join('');
 }
 
-module.exports = { realEngine, verdictOf, extensionId };
+module.exports = { PASS_MARK, realEngine, verdictOf, extensionId };
