@@ -101,6 +101,12 @@ Not released yet.
   question about the same facts opens with the kept answer, checked again by the gate, and says "kept
   from earlier in this session"; Ask again asks the model afresh. A page that loads again, or a tab
   that closes, takes its answers with it, and "Clear temporary data now" removes them all.
+- Chrome's built-in AI now answers the Explain buttons in Audit and Perf, Summarise in Compare and the
+  Guide's question box, on a computer where Chrome's model is ready. These four passed the release check
+  on a computer that qualifies: no wrong answer reached the card, and 9 answers in 10 took 6.6 seconds
+  or less. CSS and Security stayed under their pass marks, and Ask on this device has no questions in
+  the release set yet, so these keep the facts card and Send to chat. Home and Settings → On-device AI
+  list the tasks Chrome AI answers.
 
 ### Changed
 - Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now

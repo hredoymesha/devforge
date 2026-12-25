@@ -5029,6 +5029,10 @@ async function main() {
           window.__copied.push(t);
         };
       });
+      const table = await panel.evaluate(() => DFAIRouter.ENABLED.chrome.slice());
+      check('the panel has the release table: Chrome AI answers Accessibility, Perf, Compare and the Guide, not CSS, Security or a free question', JSON.stringify(table) === JSON.stringify(['a11y', 'perf', 'compare', 'guide']), JSON.stringify(table));
+      // Each tab is checked first with no engine on for it, then with Chrome AI on.
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = []));
       // The open card, as text. `scope` is a selector for where the card should be.
       const card = (scope) =>
         panel.evaluate((scope) => {
@@ -5490,7 +5494,7 @@ async function main() {
       await panel.click('#ai-download');
       await until(() => /model is ready/.test(document.querySelector('#ai-note').textContent) && /Ready \(Chrome\)/.test(document.querySelector('#ai-state').textContent));
       const dl = await panel.evaluate(() => ({ note: document.querySelector('#ai-note').textContent, state: document.querySelector('#ai-state').textContent, barHidden: document.querySelector('#ai-progress').hidden, creates: window.__lm.log.create.map((x) => JSON.parse(x)), lm: window.__lm.state }));
-      check("Download starts Chrome's download from the click with a progress monitor, and the status becomes Ready (Chrome)", dl.creates.length === 1 && dl.creates[0].monitor === true && dl.lm === 'available' && dl.barHidden && /none has yet/.test(dl.state), JSON.stringify(dl).slice(0, 600));
+      check("Download starts Chrome's download from the click with a progress monitor, and the status becomes Ready (Chrome)", dl.creates.length === 1 && dl.creates[0].monitor === true && dl.lm === 'available' && dl.barHidden && /Answers: Accessibility, Perf, Compare, Guide\./.test(dl.state), JSON.stringify(dl).slice(0, 600));
 
       // Downloads off: no button, and the status says why.
       await panel.evaluate(() => (window.__lm.state = 'downloadable'));
