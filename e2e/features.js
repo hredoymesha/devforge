@@ -5030,7 +5030,7 @@ async function main() {
         };
       });
       const table = await panel.evaluate(() => DFAIRouter.ENABLED.chrome.slice());
-      check('the panel has the release table: Chrome AI answers Accessibility, Perf, Compare and the Guide, not CSS, Security or a free question', JSON.stringify(table) === JSON.stringify(['a11y', 'perf', 'compare', 'guide']), JSON.stringify(table));
+      check('the panel has the release table: Chrome AI answers Perf, Compare, the Guide, a free question and page performance, not CSS, Accessibility, Security or slowest requests', JSON.stringify(table) === JSON.stringify(['perf', 'compare', 'guide', 'ask', 'pageperf']), JSON.stringify(table));
       // Each tab is checked first with no engine on for it, then with Chrome AI on.
       await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = []));
       // The open card, as text. `scope` is a selector for where the card should be.
@@ -5494,7 +5494,7 @@ async function main() {
       await panel.click('#ai-download');
       await until(() => /model is ready/.test(document.querySelector('#ai-note').textContent) && /Ready \(Chrome\)/.test(document.querySelector('#ai-state').textContent));
       const dl = await panel.evaluate(() => ({ note: document.querySelector('#ai-note').textContent, state: document.querySelector('#ai-state').textContent, barHidden: document.querySelector('#ai-progress').hidden, creates: window.__lm.log.create.map((x) => JSON.parse(x)), lm: window.__lm.state }));
-      check("Download starts Chrome's download from the click with a progress monitor, and the status becomes Ready (Chrome)", dl.creates.length === 1 && dl.creates[0].monitor === true && dl.lm === 'available' && dl.barHidden && /Answers: Accessibility, Perf, Compare, Guide\./.test(dl.state), JSON.stringify(dl).slice(0, 600));
+      check("Download starts Chrome's download from the click with a progress monitor, and the status becomes Ready (Chrome)", dl.creates.length === 1 && dl.creates[0].monitor === true && dl.lm === 'available' && dl.barHidden && /Answers: Perf, Compare, Guide, Ask on this device, Page performance\./.test(dl.state), JSON.stringify(dl).slice(0, 600));
 
       // Downloads off: no button, and the status says why.
       await panel.evaluate(() => (window.__lm.state = 'downloadable'));
@@ -5582,6 +5582,10 @@ async function main() {
         DF.state.h = null;
         show('ai');
       });
+      // The release table lets Chrome AI answer free questions and page performance. Each question is
+      // checked first with no engine on for it, then with Chrome AI on.
+      const release = await panel.evaluate(() => DFAIRouter.ENABLED.chrome.slice());
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = []));
       await until(() => document.querySelector('#ai-ask-q'));
       const layout = await panel.evaluate(() => ({ heads: [...document.querySelectorAll('#view h2')].map((x) => x.textContent), button: document.querySelector('#ai-ask').textContent.trim(), label: document.querySelector('#ai-ask-q').getAttribute('aria-label') }));
       check('the AI tab opens with "Ask on this device" above the prompt builder', layout.heads[0] === 'Ask on this device' && layout.heads[1] === '1 · Build task' && layout.button === 'Ask' && !!layout.label, JSON.stringify(layout));
@@ -5706,7 +5710,35 @@ async function main() {
       await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
       const v3 = await panel.evaluate((t) => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, sent: window.__lm.log.prompts.map((p) => p.text), brief: DFAITasks.prompt(t, DFAIEngine.FORM).text }), netTask);
       check('Chrome AI gets the slowest-requests prompt in its brief form and a grounded answer is verified', v3.sent.length === asked1 + 1 && v3.sent[asked1] === v3.brief && /^Verified · /.test(v3.verdict) && !v3.brief.includes('s3cr3t'), JSON.stringify(v3).slice(0, 500));
-      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = DFAIRouter.ENABLED.chrome.filter((f) => f !== 'network')));
+      // With the release table, the page performance question goes to Chrome AI and the slowest requests do not.
+      const perfTask = await panel.evaluate(() => DFAIEvidence.pageperf());
+      await panel.evaluate(
+        async ({ reply, table }) => {
+          DFAIRouter.ENABLED.chrome = table;
+          window.__lm.reply = reply;
+          await chrome.storage.session.remove('aiAnswers');
+        },
+        { reply: chunks(G.factsCard(perfTask)), table: release }
+      );
+      await clickQ('What performance issues exist on this page?');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      const v4 = await panel.evaluate((t) => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, sent: window.__lm.log.prompts.map((p) => p.text), brief: DFAITasks.prompt(t, DFAIEngine.FORM).text }), perfTask);
+      check('with the release table, Chrome AI answers the page performance question and the answer is verified', v4.sent.length === asked1 + 2 && v4.sent[asked1 + 1] === v4.brief && /^Verified · /.test(v4.verdict), JSON.stringify(v4).slice(0, 500));
+      // A headline that calls a metric rated good a problem is blocked in the panel too.
+      const calledBad = G.MUTATIONS.goodCalledBad(G.factsCard(perfTask), perfTask);
+      check('this page has a metric rated good to call a problem', !!calledBad, JSON.stringify(perfTask.evidence));
+      if (calledBad) {
+        await panel.evaluate(nextReply, chunks(calledBad));
+        await clickQ('What performance issues exist on this page?');
+        await until(() => /^Blocked/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+        const v6 = await panel.evaluate(() => (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent);
+        check('a page-performance headline that calls a good metric a problem is blocked', /^Blocked: /.test(v6), v6 + ' | ' + calledBad.headline);
+      }
+      const asked2 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      await clickQ('What are the slowest network requests?');
+      await until(() => /does not answer this yet/.test((document.querySelector('#ai-ask-answer .ai-status') || {}).textContent));
+      const v5 = await panel.evaluate(() => ({ live: (document.querySelector('#ai-ask-answer .ai-status') || {}).textContent, sent: window.__lm.log.prompts.length }));
+      check('with the release table, the slowest requests keep the facts card and no prompt goes to the model', /On-device AI does not answer this yet/.test(v5.live) && v5.sent === asked2, JSON.stringify(v5));
       check('asking changed nothing on the page', (await target.evaluate(() => document.body.innerHTML)) === before);
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();

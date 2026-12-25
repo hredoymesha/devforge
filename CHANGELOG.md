@@ -101,16 +101,16 @@ Not released yet.
   question about the same facts opens with the kept answer, checked again by the gate, and says "kept
   from earlier in this session"; Ask again asks the model afresh. A page that loads again, or a tab
   that closes, takes its answers with it, and "Clear temporary data now" removes them all.
-- Chrome's built-in AI now answers the Explain buttons in Audit and Perf, Summarise in Compare and the
-  Guide's question box, on a computer where Chrome's model is ready. These four passed the release check
-  on a computer that qualifies: no wrong answer reached the card, and 9 answers in 10 took 6.6 seconds
-  or less. CSS and Security stayed under their pass marks, so they keep the facts card and Send to
-  chat. Home and Settings → On-device AI list the tasks Chrome AI answers.
+- Chrome's built-in AI now answers the Explain buttons in Perf, Summarise in Compare, the Guide's
+  question box, Ask on this device and the AI tab's page performance question, on a computer where
+  Chrome's model is ready. These five passed the release check on a computer that qualifies: no wrong
+  answer reached the card, and 9 answers in 10 took 6.3 seconds or less. CSS, Accessibility, Security
+  and the slowest requests question stayed under their pass marks, so they keep the facts card and
+  Send to chat. Home and Settings → On-device AI list the tasks Chrome AI answers.
 - The AI tab has two questions about the whole page: "What performance issues exist on this page?" and
   "What are the slowest network requests?". No element needs to be picked. The card shows at once what
   DevForge measured: each Core Web Vital, worst first, or the five slowest requests by path, with query
-  strings and hashes left out. On-device AI does not answer these two, or Ask on this device, until a
-  release run passes them; the release check now has cases for all three.
+  strings and hashes left out. The release check has cases for both, and for Ask on this device.
 
 ### Changed
 - Inspect: the box a hovered DOM tree row draws on the page was always labelled "highlight". It now
@@ -119,14 +119,17 @@ Not released yet.
   labelled "selected".
 
 ### Development
-- `tools/ai-eval/` is the release gate for the AI features: 60 cases with known answers, an answer
+- `tools/ai-eval/` is the release gate for the AI features: 82 cases with known answers, an answer
   check that blocks wrong or page-steered answers, and ten stages a release must pass. CI runs it with
   a fake engine. The 27 MB engine is not kept in git; `fetch-vendor.js` rebuilds it from npm and checks
   every file against its pinned SHA-256. The cases are built from DevForge's own data: the issues the
   accessibility audit reports, the security scanner's findings, the Perf tab's vitals and Page Compare
   results. A saved baseline is compared only with runs of the same golden set and the same prompts.
   The answer check accepts a number that is an attribute value in the element's markup
-  (`tabindex="3"`), and an accessibility fix must name the element that has the issue.
+  (`tabindex="3"`), and an accessibility fix must name the element that has the issue. Words such as
+  good, poor, slow or issue next to a Core Web Vital must match how DevForge rated it, whether the
+  answer writes the short name (CLS) or plain words (layout shift): in the release run Chrome AI once
+  called a page's layout shifts an issue while CLS was rated good, and that answer is now blocked.
 - The page agent has `cascadeFor(element, property)`: the declaration that sets one property on the
   element, the other rules that set it, the style attribute, or the ancestor the value is inherited
   from, with a note when a stylesheet could not be read, a shorthand sets it, or the value is the

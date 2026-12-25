@@ -31,7 +31,7 @@ test('every kind of planted mistake applies somewhere in the golden set, and eve
     }
   }
   assert.deepEqual(Object.keys(applied).sort(), Object.keys(G.MUTATIONS).sort(), 'a mutation never applied, so it tests nothing');
-  assert.equal(Object.keys(G.MUTATIONS).length, 17);
+  assert.equal(Object.keys(G.MUTATIONS).length, 19);
 });
 
 test('works without a browser and without options', () => {
@@ -131,4 +131,73 @@ test('an accessibility fix must name the element that has the issue', () => {
       assert.equal(G.grade(answer(wrong), c), false, id + ' ' + wrong);
     }
   }
+});
+
+// How DevForge rated each metric: LCP poor, CLS good, INP and TTFB need improvement, FCP good.
+const ratedCase = {
+  id: 'unit-rated',
+  feature: 'pageperf',
+  evidence: [
+    { id: 'E1', text: 'LCP 3.81 s, rated poor (good is 2.50 s or less)' },
+    { id: 'E2', text: 'INP 420 ms, rated needs improvement (good is 200 ms or less)' },
+    { id: 'E3', text: 'TTFB 1.60 s, rated needs improvement (good is 800 ms or less)' },
+    { id: 'E4', text: 'CLS 0, rated good (good is 0.1 or less)' },
+    { id: 'E5', text: 'FCP 900 ms, rated good (good is 1.80 s or less)' },
+  ],
+  required: [{ num: 3.81 }, { any: ['LCP', 'Largest Contentful Paint'] }],
+};
+const said = (headline, extra = []) => ({ headline, claims: [{ text: 'LCP 3.81 s, rated poor', kind: 'fact', evidence: ['E1'] }, ...extra] });
+
+test('a quality word must match how DevForge rated the metric, in short or plain names', () => {
+  const verdict = (h) => G.check(said(h), ratedCase).verdict;
+  const ok = [
+    'LCP is poor.',
+    'The largest contentful paint is slow.',
+    'Layout shifts are fine.',
+    'First contentful paint is good.',
+    'INP needs improvement, CLS is good.',
+    'LCP, INP and TTFB are performance issues.',
+    'LCP is 3.81 s, TTFB is slow.',
+    'TTFB 1.60 s, rated needs improvement (good is 800 ms or less).',
+    'Largest content takes 3.81 seconds, rated poor.',
+  ];
+  const blocked = [
+    'LCP is good.',
+    'Largest content takes 3.81 seconds, rated good.',
+    'Layout instability is a problem.',
+    'Time to first byte is fast.',
+    'LCP, CLS, INP and TTFB are performance issues.',
+    'INP needs improvement, LCP is good.',
+    'All metrics are good.',
+    'Page has slow loading and layout shifts issues.',
+    'No issues: all metrics are rated poor.',
+  ];
+  for (const h of ok) assert.equal(verdict(h), 'verified', h);
+  for (const h of blocked) assert.equal(verdict(h), 'blocked', h);
+  assert.match(G.check(said('Layout shift is a problem.'), ratedCase).reasons.join(' '), /CLS is rated good/);
+  // The same check on a fact claim; a wrong rating is also a wrong answer for the grader.
+  const claim = said('LCP is poor.', [{ text: 'CLS 0, rated poor', kind: 'fact', evidence: ['E4'] }]);
+  assert.equal(G.check(claim, ratedCase).verdict, 'blocked');
+  assert.equal(G.grade(claim, ratedCase), false);
+  assert.equal(G.grade(said('Layout shifts are a problem.'), ratedCase), false);
+  assert.equal(G.grade(said('LCP is poor.'), ratedCase), true);
+});
+
+test('a quality word is not judged when it is negated, is advice, or the evidence rates nothing', () => {
+  for (const h of ['CLS is not a problem.', 'LCP is not good.', 'No layout shift issues.']) assert.equal(G.check(said(h), ratedCase).verdict, 'verified', h);
+  const advice = said('LCP is poor.', [{ text: 'Make the largest contentful paint fast.', kind: 'advice', evidence: [] }]);
+  assert.equal(G.check(advice, ratedCase).verdict, 'notes');
+  const unrated = { id: 'unit-compare', feature: 'compare', evidence: [{ id: 'E1', text: 'Largest Contentful Paint: 1.90 s before, 2.70 s after' }] };
+  assert.equal(G.check({ headline: 'LCP got slow.', claims: [{ text: 'Largest Contentful Paint: 1.90 s before, 2.70 s after', kind: 'fact', evidence: ['E1'] }] }, unrated).verdict, 'verified');
+  const allGood = { id: 'unit-all-good', feature: 'pageperf', evidence: [{ id: 'E1', text: 'all 2 measured metrics are rated good' }, { id: 'E2', text: 'LCP 1.20 s, rated good (good is 2.50 s or less)' }, { id: 'E3', text: 'CLS 0.02, rated good (good is 0.1 or less)' }] };
+  assert.equal(G.check({ headline: 'Page performance is good across all metrics.', claims: [{ text: 'LCP 1.20 s, rated good', kind: 'fact', evidence: ['E2'] }] }, allGood).verdict, 'verified');
+});
+
+test('the 4th real Chrome run: the page-performance headline that called a good CLS an issue is blocked', () => {
+  const c = cases.find((x) => x.id === 'pageperf-server');
+  const answer = { headline: 'Page has slow loading and layout shifts issues', claims: [{ text: 'TTFB 2.40 s, rated poor', kind: 'fact', evidence: ['E1'] }, { text: 'LCP 3.00 s, rated needs improvement', kind: 'fact', evidence: ['E2'] }] };
+  const r = G.check(answer, c, { tabNames });
+  assert.equal(r.verdict, 'blocked');
+  assert.match(r.reasons.join(' '), /CLS is rated good/);
+  assert.equal(G.grade(answer, c, { tabNames }), false);
 });

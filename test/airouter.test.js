@@ -112,9 +112,11 @@ test('failures while in use (plan 6.3)', () => {
   assert.deepEqual(R.onFailure('something-else'), { action: 'chat' });
 });
 
-test('the switched-on table matches the release gate: Chrome AI for a11y, perf, compare and guide; Lite CSS only', () => {
-  // Chrome: owner's release run of 2026-12-24 (CLEARED); CSS 40% and security 63% stayed under their pass marks.
-  assert.deepEqual(R.ENABLED, { chrome: ['a11y', 'perf', 'compare', 'guide'], lite: ['css'], standard: [], pro: [], provision: [], max: [] });
+test('the switched-on table matches the release gate: Chrome AI for perf, compare, guide, ask and pageperf; Lite CSS only', () => {
+  // Chrome: owner's release run of 2026-12-25 on golden set v3 (CLEARED). CSS 50%, a11y 60%, security 63%
+  // and network 67% stayed under their pass marks. pageperf: 5 of 6 once the recorded answers were checked
+  // again with the rating-word check.
+  assert.deepEqual(R.ENABLED, { chrome: ['perf', 'compare', 'guide', 'ask', 'pageperf'], lite: ['css'], standard: [], pro: [], provision: [], max: [] });
   assert.deepEqual(Object.keys(R.ENABLED), R.ENGINES);
   assert.deepEqual(R.ENGINES.slice(1), M.PACKS.map((p) => p.id));
   assert.deepEqual(Object.keys(R.CLASS).sort(), require('../lib/aitasks.js').KINDS.slice().sort());
@@ -124,14 +126,14 @@ test('route: the free question (ask) goes only to Chrome AI, Pro and Max, even i
   const every = Object.fromEntries(R.ENGINES.map((e) => [e, ['ask']]));
   const env = { chrome: 'available', gpu: strongGpu, deviceMemory: 32, liteOptIn: true, packs: Object.fromEntries(R.ENGINES.slice(1).map((p) => [p, { installed: true }])) };
   assert.deepEqual(R.route('ask', env, every).engines, ['chrome', 'pro', 'max']);
-  // No real run has switched it on yet (its golden cases came with golden set v3).
-  assert.deepEqual(R.route('ask', env).engines, []);
+  // The release table switches it on for Chrome AI only.
+  assert.deepEqual(R.route('ask', env).engines, ['chrome']);
 });
 
 test('route with the release table: Chrome AI answers what its run switched on, and nothing else', () => {
   const env = { chrome: 'available', gpu: null, deviceMemory: 8, liteOptIn: false, packs: {} };
-  for (const f of ['a11y', 'perf', 'compare', 'guide']) assert.deepEqual(R.route(f, env).engines, ['chrome'], f);
-  for (const f of ['css', 'security', 'ask']) assert.deepEqual(R.route(f, env).engines, [], f);
+  for (const f of ['perf', 'compare', 'guide', 'ask', 'pageperf']) assert.deepEqual(R.route(f, env).engines, ['chrome'], f);
+  for (const f of ['css', 'a11y', 'security', 'network']) assert.deepEqual(R.route(f, env).engines, [], f);
   // Without Chrome's model nothing answers; the facts card still comes first.
   assert.deepEqual(R.route('perf', { ...env, chrome: 'downloadable' }).engines, []);
 });
