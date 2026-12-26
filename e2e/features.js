@@ -5897,6 +5897,154 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- a card or list kept from before a reload never picks another element ---------- */
+    if (run('StaleHandle')) {
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      const until = (f, arg, ms = 15000) => panel.waitForFunction(f, arg, { timeout: ms }).catch(() => {});
+      const pickNote = () =>
+        panel.evaluate(async () => {
+          for (const s of ['main', 'body', '#lead']) await call('selectBySelector', s);
+          const d = await call('selectBySelector', 'p.note');
+          DF.state.h = d.h;
+          DF.state.info = d;
+          return { h: d.h, sel: d.selectors[0].selector };
+        });
+      const reload = async () => {
+        await target.reload();
+        await until(() => !DF.state.h && /^Page navigated/.test(document.querySelector('#status-text').textContent), undefined, 10000);
+      };
+
+      // The AI tab's card is about the page before the reload, so it goes at once, not on the next tab change.
+      await pickNote();
+      await panel.evaluate(() => show('ai'));
+      await until(() => document.querySelector('.ai-page-q button'));
+      await panel.evaluate(() => [...document.querySelectorAll('.ai-page-q button')].find((b) => /slowest network/.test(b.textContent)).click());
+      await until(() => document.querySelector('#ai-ask-answer .ai-card'));
+      await reload();
+      const aiLeft = await panel.evaluate(() => ({ tab: DF.state.tab, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
+      check('after a reload the AI tab drops its old card at once', aiLeft.tab === 'ai' && aiLeft.cards === 0, JSON.stringify(aiLeft));
+
+      // A CSS answer card kept on screen: "Show the element" must not pick another element of the new page.
+      const before = await pickNote();
+      await panel.evaluate(() => show('css'));
+      await until(() => document.querySelector('#view .css-explain'));
+      await panel.evaluate(() => document.querySelector('#view .css-explain').click());
+      await until(() => [...document.querySelectorAll('#view .ai-card button')].some((b) => b.textContent === 'Evidence'));
+      await reload();
+      // The user picks things on the new page (Pick works from any tab); the paragraph comes last.
+      await panel.evaluate(async () => {
+        for (const s of ['img', 'button', 'main', 'body', '#lead', 'html', 'p.note']) await call('selectBySelector', s);
+      });
+      const shown = await panel.evaluate(async () => {
+        const real = window.call;
+        let got = { asked: false };
+        window.call = async (...a) => {
+          if (a[0] !== 'select') return real(...a);
+          got = { asked: true };
+          try {
+            const r = await real(...a);
+            got.sel = r.selectors[0].selector;
+            return r;
+          } catch (e) {
+            got.refused = e.message;
+            throw e;
+          }
+        };
+        try {
+          [...document.querySelectorAll('#view .ai-card button')].find((b) => b.textContent === 'Evidence').click();
+          await new Promise((r) => setTimeout(r, 200));
+          const b = [...document.querySelectorAll('#view .ai-card button')].find((x) => /Show the element/.test(x.textContent));
+          if (!b) return { missing: true };
+          b.click();
+          await new Promise((r) => setTimeout(r, 1500));
+          return { ...got, toast: document.querySelector('#toast').textContent };
+        } finally {
+          window.call = real;
+        }
+      });
+      check(
+        "after a reload, an old card's \"Show the element\" does not pick another element, and says to pick again",
+        shown.asked && !shown.sel && /Re-select/.test(shown.refused || '') && /Re-select/.test(shown.toast || ''),
+        JSON.stringify({ before, shown })
+      );
+      const direct = await panel.evaluate(async (h) => {
+        try {
+          return 'picked ' + (await call('select', h)).selectors[0].selector;
+        } catch (e) {
+          return 'refused: ' + e.message;
+        }
+      }, before.h);
+      check('a handle from the page before the reload names nothing on the new page', /^refused: .*Re-select/.test(direct), direct);
+
+      // Perf: an element that is gone is said in a message, not left as an error in the panel.
+      // Clicked as the panel wires its buttons (guard reports a refusal).
+      const perf = await panel.evaluate(async (h) => {
+        await Promise.resolve(guard(selectAndShow(h))()).catch(() => {});
+        return { toast: document.querySelector('#toast').textContent, h: DF.state.h };
+      }, before.h);
+      check('Perf: showing an element from before the reload says to pick again and selects nothing', /Re-select/.test(perf.toast) && !perf.h, JSON.stringify(perf));
+      // A real pick on the page still reaches the panel with the new handle form.
+      await panel.evaluate(() => call('startPick'));
+      // Earlier blocks can leave the window smaller, so the paragraph is brought into view before the click.
+      await target.locator('p.note').scrollIntoViewIfNeeded();
+      const box = await target.locator('p.note').boundingBox();
+      await target.mouse.click(box.x + 5, box.y + box.height / 2);
+      await until(() => DF.state.h, undefined, 5000);
+      const picked = await panel.evaluate(async () => ({ h: DF.state.h, agent: await call('selectedHandle'), sel: DF.state.info && DF.state.info.selectors[0].selector, status: document.querySelector('#status-text').textContent, tabId: DF.state.tabId }));
+      await panel.evaluate(() => call('stopPick')).catch(() => {});
+      check('a real pick on the page is taken by the panel', !!picked.h && picked.h === picked.agent && picked.sel === 'p.note', JSON.stringify(picked));
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
+    /* ---------- DevForge open in two windows: each panel's Pick and Builder modes still work ---------- */
+    if (run('TwoPanels')) {
+      const url = `http://127.0.0.1:${fx.demo.port}/ai-evidence`;
+      const a = await openPanel(env, url);
+      const b = await openPanel(env, url);
+      const modeOn = (id) =>
+        env.sw.evaluate(async (t) => (await chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => ({ picking: !!(window.__DF && window.__DF.kit.state.picking), placing: !!(window.__DF && window.__DF.builderState().placing) }) }))[0].result, id);
+      const settle = () => a.panel.waitForTimeout(1000);
+      await b.panel.evaluate(() => call('ping'));
+
+      await a.panel.evaluate(() => call('startPick'));
+      await settle();
+      const pickOn = await modeOn(a.tabId);
+      check('with a second panel open, Pick stays on', pickOn.picking, JSON.stringify(pickOn));
+      await a.target.bringToFront();
+      const box = await a.target.locator('p.note').boundingBox();
+      await a.target.mouse.click(box.x + 5, box.y + box.height / 2);
+      await a.panel.waitForFunction(() => DF.state.h, null, { timeout: 5000 }).catch(() => {});
+      const picked = await a.panel.evaluate(() => DF.state.info && DF.state.info.selectors[0].selector);
+      check('with a second panel open, a click on the page picks the element', picked === 'p.note', String(picked));
+      check('the other panel is left alone', (await b.panel.evaluate(() => DF.state.h)) == null);
+
+      await a.panel.evaluate(() => call('builderStartPlacing', builderSpec(DFSections.byId('faq'))));
+      await settle();
+      const placeOn = await modeOn(a.tabId);
+      check('with a second panel open, Builder placing stays on', placeOn.placing, JSON.stringify(placeOn));
+      await a.panel.evaluate(() => call('builderStopPlacing'));
+
+      // Closing the panel still ends Pick, though another DevForge panel stays open; also after a reload,
+      // when the panel needs a new port into the new document.
+      await a.target.reload();
+      await a.panel.waitForTimeout(800);
+      await a.panel.evaluate(() => call('startPick'));
+      await settle();
+      const wasOn = (await modeOn(a.tabId)).picking;
+      await a.panel.goto('about:blank');
+      let off = false;
+      for (let i = 0; i < 30 && !off; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        off = (await modeOn(a.tabId)).picking === false;
+      }
+      check('Pick still ends when its panel closes while another panel stays open', wasOn && off, JSON.stringify({ wasOn, off }));
+      await a.panel.close();
+      await b.panel.close();
+      await a.target.close();
+      await b.target.close();
+    }
+
     /* ---------- an in-page #link or pushState is not a reload ---------- */
     console.log('\nPanel: in-page navigation');
     if (run('InPageNav')) {

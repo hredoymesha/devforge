@@ -6,12 +6,12 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 46; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 47; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
     picking: false,
-    pickPort: null, // open while picking; the panel closing drops it
+    pickWatch: null, // set while picking: ends it when the panel goes away
     overlay: null,
     hoverBox: null,
     boxed: null, // {el, label, kind} currently outlined by the overlay box
@@ -259,6 +259,9 @@
   // element registry (stable handles across calls)
   const handles = new Map(); // handle -> WeakRef(element)
   const handleIds = new WeakMap(); // element -> handle (no expando on page nodes)
+  // Each copy of the agent marks its handles, so a handle kept from before a reload or from another tab
+  // names nothing here instead of whatever element got the same number.
+  const handleMark = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => (b % 36).toString(36)).join('');
   let handleSeq = 1,
     sinceSweep = 0;
   function sweepHandles() {
@@ -270,7 +273,7 @@
   function handleOf(el) {
     let id = handleIds.get(el);
     if (!id) {
-      id = 'h' + handleSeq++;
+      id = 'h' + handleSeq++ + '-' + handleMark;
       handleIds.set(el, id);
     }
     if (!handles.has(id)) handles.set(id, new WeakRef(el));
@@ -412,6 +415,38 @@
       e.stopImmediatePropagation();
     }
   };
+  /*
+   * The panel working on this tab holds a port into it, opened from the panel with chrome.tabs.connect so it
+   * reaches this tab only. (A port opened from here would reach every open DevForge panel, and a panel for
+   * another tab, in another window, would close it.) Pick mode and the Builder's modes swallow the page's
+   * clicks, so they end when the last such port drops: the panel closed, or the page went into the
+   * back/forward cache.
+   */
+  const panelPorts = new Set();
+  const panelWatchers = new Set();
+  const watchPanel = (fn) => {
+    panelWatchers.add(fn);
+    return fn;
+  };
+  const unwatchPanel = (fn) => panelWatchers.delete(fn);
+  const onPanelConnect = (port) => {
+    if (port.name !== 'df-panel' || !port.sender || port.sender.id !== chrome.runtime.id) return port.disconnect();
+    panelPorts.add(port);
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
+      panelPorts.delete(port);
+      if (panelPorts.size) return;
+      for (const fn of [...panelWatchers]) {
+        panelWatchers.delete(fn);
+        safe(fn);
+      }
+    });
+  };
+  try {
+    chrome.runtime.onConnect.addListener(onPanelConnect);
+  } catch (_) {
+    /* the extension was reloaded: Esc and the panel's buttons still end the modes */
+  }
   function startPick() {
     if (state.picking) return { ok: true };
     state.picking = true;
@@ -420,19 +455,10 @@
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey, true);
     blockers.forEach((n) => document.addEventListener(n, blockEv, true));
-    // Pick mode swallows the page's mouse events. If the panel is closed while it is on, nothing else
-    // would turn it off. The panel keeps this port open (panel/boot.js), so when the panel goes away
-    // the port drops and picking stops.
-    try {
-      state.pickPort = chrome.runtime.connect({ name: 'df-pick' });
-      state.pickPort.onDisconnect.addListener(() => {
-        void chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
-        state.pickPort = null;
-        if (state.picking) stopPick();
-      });
-    } catch (_) {
-      /* the extension was reloaded: Esc still ends picking */
-    }
+    state.pickWatch = watchPanel(() => {
+      state.pickWatch = null;
+      if (state.picking) stopPick();
+    });
     return { ok: true };
   }
   // A page kept in the back/forward cache loses the port to the panel. Picking ends before that, so it is
@@ -442,15 +468,8 @@
   });
   function stopPick() {
     state.picking = false;
-    if (state.pickPort) {
-      const port = state.pickPort;
-      state.pickPort = null;
-      try {
-        port.disconnect();
-      } catch (_) {
-        /* already closed */
-      }
-    }
+    if (state.pickWatch) unwatchPanel(state.pickWatch);
+    state.pickWatch = null;
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('keydown', onKey, true);
@@ -4426,6 +4445,8 @@
           ? '#text'
           : String(el && dom.nodeName(el)),
     onDestroy: (fn) => destroyHooks.push(fn),
+    watchPanel,
+    unwatchPanel,
   };
   // Our own nodes should never show up in audits, mutation logs or exports.
   kit.isOwn = (n) => {
@@ -4517,6 +4538,10 @@
     destroy: () => {
       for (const fn of destroyHooks.splice(0)) safe(fn);
       stopPick();
+      panelWatchers.clear();
+      safe(() => chrome.runtime.onConnect.removeListener(onPanelConnect));
+      for (const port of panelPorts) safe(() => port.disconnect());
+      panelPorts.clear();
       record(false);
       WORKFLOW.cancelled = true;
       safe(resetAll);

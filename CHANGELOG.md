@@ -14,6 +14,16 @@ Not released yet.
 - AI release gate: the lab extension could not be switched on again, or reloaded, after a run. Chrome
   refuses an unpacked extension with a folder whose name starts with `_`, and the kit wrote its run
   files to `lab-ext/_data/`. They now go to `data/`, and a run removes the old folder.
+- Panel: after a reload, a card or list still on screen could pick the wrong element. "Show the element
+  on the page" on an AI answer card, or an element link on the Perf tab, picked whatever element of the
+  new page had the same number (`button.close` instead of `p.note` in the test). The page agent now
+  marks its element handles with a random tag of its own, so a handle from before a reload, or from
+  another tab, names nothing and the panel says to pick the element again. The AI tab's answer card
+  also goes as soon as the page reloads, not on the next tab change. Page agent version 47.
+- Panel: with DevForge open in two windows, Pick and the Builder's place, drag and edit modes turned
+  off at once, so a click on the page picked nothing. The page held one port that reached every open
+  DevForge panel, and the panel for the other window closed it. The panel now opens the port into its
+  own tab, so each window's modes work, and a mode still ends when its panel closes.
 - AI answers: "TTFB 1.60 s, rated poor" passed the check when DevForge had rated TTFB "needs
   improvement", because the check only told good from not good. A "rated …" phrase must now use the
   same word DevForge gave. Plain words such as "slow" or "an issue" still only need to match good or

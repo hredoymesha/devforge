@@ -245,18 +245,12 @@
     document.removeEventListener('keydown', onKey, true);
     BLOCKED.forEach((n) => document.removeEventListener(n, swallow, true));
     hideLine();
-    if (p && p.port) {
-      try {
-        p.port.disconnect();
-      } catch (_) {
-        /* already closed */
-      }
-    }
+    if (p) closePort(p.port);
     return { placing: false };
   }
 
   // Starts placing: the next real click on the page puts the section there. Esc cancels. Like pick
-  // mode it holds a port to the panel, so closing the panel ends it.
+  // mode it ends when the panel goes away.
   function builderStartPlacing(spec, opts = {}) {
     checkSpec(spec);
     if (st.items.size >= MAX_ITEMS) throw new Error('There are already ' + MAX_ITEMS + ' sections on this page. Remove some first.');
@@ -270,16 +264,10 @@
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey, true);
     BLOCKED.forEach((n) => document.addEventListener(n, swallow, true));
-    try {
-      const port = chrome.runtime.connect({ name: 'df-pick' });
-      st.placing.port = port;
-      port.onDisconnect.addListener(() => {
-        void chrome.runtime.lastError;
-        if (st.placing && st.placing.port === port) stopPlacing();
-      });
-    } catch (_) {
-      /* the extension was reloaded: Esc still ends placing */
-    }
+    const p = st.placing;
+    p.port = panelPort(() => {
+      if (st.placing === p) stopPlacing();
+    });
     return { placing: true };
   }
 
@@ -1179,25 +1167,13 @@
     ['dragstart', onArrangeNative],
     ['selectstart', onArrangeNative],
   ];
-  // Holds a port to the panel, as pick mode does, so closing the panel ends the mode.
+  // Ends a mode when the panel goes away, as pick mode does (agent.js). Returns a token for closePort.
   function panelPort(onClose) {
-    try {
-      const port = chrome.runtime.connect({ name: 'df-pick' });
-      port.onDisconnect.addListener(() => {
-        void chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
-        onClose(port);
-      });
-      return port;
-    } catch (_) {
-      return null; // the extension was reloaded: the panel's button still ends it
-    }
+    const w = DF.kit.watchPanel(() => onClose(w));
+    return w;
   }
-  const closePort = (port) => {
-    try {
-      if (port) port.disconnect();
-    } catch (_) {
-      /* already closed */
-    }
+  const closePort = (w) => {
+    if (w) DF.kit.unwatchPanel(w);
   };
   function builderStartArrange() {
     if (st.placing) stopPlacing();

@@ -806,7 +806,7 @@ async function main() {
         DF.state.h = null;
       });
       const before = await panel.evaluate(() => DF.state.tab);
-      await env.sw.evaluate(() => chrome.runtime.sendMessage({ type: 'df:selected', handle: 'h1' }).catch(() => {}));
+      await env.sw.evaluate(() => chrome.runtime.sendMessage({ type: 'df:selected', handle: 'h1-aaaaaaaa' }).catch(() => {}));
       await env.sw.evaluate(() => chrome.runtime.sendMessage({ type: 'df:command', command: 'rm -rf' }).catch(() => {}));
       await env.sw.evaluate(() => chrome.runtime.sendMessage({ type: 'df:selected', handle: '<img onerror=alert(1)>' }).catch(() => {}));
       await env.sw.evaluate(() => chrome.runtime.sendMessage('just a string').catch(() => {}));

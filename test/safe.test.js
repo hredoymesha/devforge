@@ -90,22 +90,22 @@ test('the panel only accepts well-formed messages from the expected sender', () 
   const tab = { id: 7 };
   const ok = (m, sender, active = 7) => S.checkPanelMessage(m, sender, own, active);
   // content script in the active tab
-  assert.deepEqual(ok({ type: 'df:selected', handle: 'h12' }, { id: own, tab }), { type: 'df:selected', handle: 'h12' });
+  assert.deepEqual(ok({ type: 'df:selected', handle: 'h12-k3x9a0qz' }, { id: own, tab }), { type: 'df:selected', handle: 'h12-k3x9a0qz' });
   assert.deepEqual(ok({ type: 'df:pick-cancelled' }, { id: own, tab }), { type: 'df:pick-cancelled' });
   // service worker (no tab) for commands
   assert.deepEqual(ok({ type: 'df:command', command: 'pick' }, { id: own }), { type: 'df:command', command: 'pick' });
   // wrong sender id, missing sender, wrong tab, tab where none is allowed
-  assert.equal(ok({ type: 'df:selected', handle: 'h1' }, { id: 'other', tab }), null);
-  assert.equal(ok({ type: 'df:selected', handle: 'h1' }, undefined), null);
-  assert.equal(ok({ type: 'df:selected', handle: 'h1' }, { id: own, tab: { id: 8 } }), null);
-  assert.equal(ok({ type: 'df:selected', handle: 'h1' }, { id: own }), null, 'a selection must come from a tab');
+  assert.equal(ok({ type: 'df:selected', handle: 'h1-k3x9a0qz' }, { id: 'other', tab }), null);
+  assert.equal(ok({ type: 'df:selected', handle: 'h1-k3x9a0qz' }, undefined), null);
+  assert.equal(ok({ type: 'df:selected', handle: 'h1-k3x9a0qz' }, { id: own, tab: { id: 8 } }), null);
+  assert.equal(ok({ type: 'df:selected', handle: 'h1-k3x9a0qz' }, { id: own }), null, 'a selection must come from a tab');
   assert.equal(ok({ type: 'df:command', command: 'pick' }, { id: own, tab }), null, 'a content script cannot issue panel commands');
   // malformed payloads
-  for (const bad of [null, undefined, 'x', 5, {}, { type: 5 }, { type: 'df:unknown' }, { type: 'df:selected' }, { type: 'df:selected', handle: '<img onerror=1>' }, { type: 'df:selected', handle: 'h' }, { type: 'df:selected', handle: 'h1234567890123' }, { type: 'df:selected', handle: { toString: () => 'h1' } }, { type: 'df:command', command: 'delete-everything' }, { type: 'df:command' }])
+  for (const bad of [null, undefined, 'x', 5, {}, { type: 5 }, { type: 'df:unknown' }, { type: 'df:selected' }, { type: 'df:selected', handle: '<img onerror=1>' }, { type: 'df:selected', handle: 'h' }, { type: 'df:selected', handle: 'h1234567890123-k3x9a0qz' }, { type: 'df:selected', handle: 'h12' }, { type: 'df:selected', handle: 'h12-k3x9' }, { type: 'df:selected', handle: 'h12-K3X9A0QZ' }, { type: 'df:selected', handle: 'h12-k3x9a0qz0' }, { type: 'df:selected', handle: { toString: () => 'h1' } }, { type: 'df:command', command: 'delete-everything' }, { type: 'df:command' }])
     assert.equal(ok(bad, { id: own, tab }), null, JSON.stringify(bad));
   assert.equal(ok({ type: 'df:command', command: '__proto__' }, { id: own }), null);
   // extra fields are dropped from the normalised message
-  assert.deepEqual(ok({ type: 'df:selected', handle: 'h3', evil: 1 }, { id: own, tab }), { type: 'df:selected', handle: 'h3' });
+  assert.deepEqual(ok({ type: 'df:selected', handle: 'h3-k3x9a0qz', evil: 1 }, { id: own, tab }), { type: 'df:selected', handle: 'h3-k3x9a0qz' });
 });
 
 test('Builder messages: only from the active tab, with a well-formed section id', () => {

@@ -66,7 +66,7 @@ const AGENT_FILES = [
   'agent/pagesnap.js',
 ];
 // Bump whenever the agent API changes so pages holding an older copy get a fresh one.
-const AGENT_VERSION = 46;
+const AGENT_VERSION = 47;
 
 // Records what lib/stored.js left out of the saved data and tells the user once per new note.
 function noteIgnored(list) {
@@ -295,6 +295,24 @@ async function injectAgent() {
   await exec(null, [], 'ISOLATED', AGENT_FILES);
   agentReady.add(DF.state.tabId);
 }
+// A port into each tab this panel has worked on. The page agent ends pick mode and the Builder's modes when
+// it drops, which is when the panel closes. It is opened from here, with chrome.tabs.connect, so it reaches
+// that one tab: a port opened by the page would reach every open DevForge panel. Chrome closes it when the
+// page navigates, and the next call opens a new one.
+const pageLinks = new Map(); // tab id -> port
+function linkPage(tabId) {
+  if (tabId == null || pageLinks.has(tabId)) return;
+  try {
+    const port = chrome.tabs.connect(tabId, { name: 'df-panel', frameId: 0 });
+    pageLinks.set(tabId, port);
+    port.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
+      if (pageLinks.get(tabId) === port) pageLinks.delete(tabId);
+    });
+  } catch (_) {
+    /* the tab closed */
+  }
+}
 async function call(name, ...args) {
   let r = await exec(invokeAgent, [name, args, AGENT_VERSION]);
   if (r && r.missing) {
@@ -306,6 +324,7 @@ async function call(name, ...args) {
   if (!r) throw new Error('No response from the page (it may have navigated). Try again.');
   if (!r.ok) throw new Error(r.e);
   if (typeof r.t === 'number' && !navPending.has(DF.state.tabId)) docOrigin.set(DF.state.tabId, r.t);
+  linkPage(DF.state.tabId);
   return r.v;
 }
 const ensureAgent = () => call('ping');

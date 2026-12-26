@@ -520,18 +520,6 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-/* ---------- pick mode ends when this panel closes ---------- */
-// While the page agent is picking it holds a port to the panel. Accepting it (for the tab this panel
-// works on, from this extension only) is all that is needed: the port drops when the panel does, and
-// the agent then stops picking. Any other port is closed at once.
-chrome.runtime.onConnect.addListener((port) => {
-  // Chrome closes the port with an error when the page goes into the back/forward cache or the tab
-  // closes. Reading it here is what keeps it off the extension's error list.
-  port.onDisconnect.addListener(() => void chrome.runtime.lastError);
-  const ok = port.name === 'df-pick' && port.sender && port.sender.id === chrome.runtime.id && port.sender.tab && port.sender.tab.id === DF.state.tabId;
-  if (!ok) port.disconnect();
-});
-
 /* ---------- messages from the page agent / background ---------- */
 function runCommand(command) {
   chrome.storage.session.remove('pendingCommand').catch(() => {});
@@ -561,6 +549,8 @@ function resetSelection(why) {
   DF.state.h = null;
   DF.state.info = null;
   DF.state.xray = false;
+  // The AI tab's card was about the page left behind; it goes now, also while it is on screen.
+  if (DF.state.aiAsk.card) DF.state.aiAsk.card.remove();
   DF.state.aiAsk.spec = DF.state.aiAsk.card = null;
   treeSel = null;
   if (why) status(why, 'note');
