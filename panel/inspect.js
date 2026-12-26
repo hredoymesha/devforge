@@ -706,6 +706,17 @@ registerTab('inspect', 'Inspect', async (v) => {
       DF.state.xray = (await call('xray', xrayBox.checked)).on;
     })
   );
+  const kept = DF.state.inspSearch;
+  const modeSel = h(
+    'select',
+    { id: 'insp-mode', 'aria-label': 'Search mode', on: { change: (e) => (kept.mode = e.target.value) } },
+    h('option', { value: 'text' }, 'text/tag/class'),
+    h('option', { value: 'css' }, 'CSS → list'),
+    h('option', { value: 'xpath' }, 'XPath → list'),
+    h('option', { value: 'select-css' }, 'CSS → select'),
+    h('option', { value: 'select-xpath' }, 'XPath → select')
+  );
+  modeSel.value = kept.mode;
   v.append(
     h(
       'div',
@@ -715,17 +726,10 @@ registerTab('inspect', 'Inspect', async (v) => {
         class: 'grow',
         placeholder: 'Text, selector or XPath…',
         'aria-label': 'Search',
-        on: { keydown: (e) => e.key === 'Enter' && inspectSearch() },
+        value: kept.q,
+        on: { keydown: (e) => e.key === 'Enter' && inspectSearch(), input: (e) => (kept.q = e.target.value) },
       }),
-      h(
-        'select',
-        { id: 'insp-mode', 'aria-label': 'Search mode' },
-        h('option', { value: 'text' }, 'text/tag/class'),
-        h('option', { value: 'css' }, 'CSS → list'),
-        h('option', { value: 'xpath' }, 'XPath → list'),
-        h('option', { value: 'select-css' }, 'CSS → select'),
-        h('option', { value: 'select-xpath' }, 'XPath → select')
-      ),
+      modeSel,
       h('button', { on: { click: inspectSearch } }, 'Go'),
       h('label', { title: 'Outline every element on the page to debug layout' }, xrayBox, ' X-ray')
     ),

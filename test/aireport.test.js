@@ -187,3 +187,37 @@ test('every kind of AI task has a name for Home, Settings and saved feedback', (
   for (const k of T.KINDS) assert.ok(R.FEATURE_NAMES[k], k);
   assert.deepEqual(Object.keys(R.FEATURE_NAMES).sort(), T.KINDS.slice().sort());
 });
+
+test('an evidence id the model wrote into a claim is left out of the shown text; the cite buttons stay', () => {
+  const ids = ['E1', 'E2', 'E3'];
+  assert.equal(R.uncite('LCP 632 ms, rated good (E2)', ids), 'LCP 632 ms, rated good');
+  assert.equal(R.uncite('LCP 632 ms, rated good (E2).', ids), 'LCP 632 ms, rated good.');
+  assert.equal(R.uncite('Font size is 32px [E3] and weight 600 (E2, E3)', ids), 'Font size is 32px and weight 600');
+  assert.equal(R.uncite('LCP (E1 and E2) is 632 ms', ids), 'LCP is 632 ms');
+  // Not this task's evidence, or not an id at all: the text stays as written.
+  assert.equal(R.uncite('Grid areas (E9) are named', ids), 'Grid areas (E9) are named');
+  assert.equal(R.uncite('Heading (level 1) is big', ids), 'Heading (level 1) is big');
+  assert.equal(R.uncite('E2 shows the time', ids), 'E2 shows the time');
+  // A claim that is only a cite keeps it, so the line is never empty.
+  assert.equal(R.uncite('(E2)', ids), '(E2)');
+  assert.equal(R.uncite(undefined, ids), '');
+});
+
+test('text in backticks is shown as code; an unpaired backtick stays as it is', () => {
+  assert.deepEqual(R.ticks('`/devforge/assets/css/style.css` (link, hredoymesha.github.io): 242 ms'), [
+    { text: '/devforge/assets/css/style.css', code: true },
+    { text: ' (link, hredoymesha.github.io): 242 ms', code: false },
+  ]);
+  assert.deepEqual(R.ticks('selected element: `html > body > h1` (<h1>)'), [
+    { text: 'selected element: ', code: false },
+    { text: 'html > body > h1', code: true },
+    { text: ' (<h1>)', code: false },
+  ]);
+  assert.deepEqual(R.ticks('no code here'), [{ text: 'no code here', code: false }]);
+  assert.deepEqual(R.ticks('one ` alone'), [{ text: 'one ` alone', code: false }]);
+  assert.deepEqual(R.ticks('a `` b'), [{ text: 'a `` b', code: false }]);
+  assert.deepEqual(R.ticks(''), []);
+  // Joined back, the parts give the text without the backticks of each pair.
+  const s = 'x `a` y `b` z `c';
+  assert.equal(R.ticks(s).map((p) => p.text).join(''), 'x a y b z `c');
+});

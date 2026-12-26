@@ -25,14 +25,19 @@ async function mirrorTabOpen() {
   const made = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: t.windowId, index: t.index + 1 });
   return made.id;
 }
-function mirrorTabLoad(tabId, url, timeoutMs) {
+// Under load Chrome can drop the first address sent to a tab it has just made: the tab stays "unloaded"
+// with no address and never loads. So every retryMs a tab that is not loading and still has no web
+// address is sent it again.
+function mirrorTabLoad(tabId, url, timeoutMs, retryMs = 1000) {
   return new Promise((resolve, reject) => {
     let done = false;
     let timer = 0;
+    let retry = 0;
     const finish = (err) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearInterval(retry);
       chrome.tabs.onUpdated.removeListener(onUpdated);
       chrome.tabs.onRemoved.removeListener(onRemoved);
       if (err) reject(err);
@@ -48,6 +53,14 @@ function mirrorTabLoad(tabId, url, timeoutMs) {
     chrome.tabs.onUpdated.addListener(onUpdated);
     chrome.tabs.onRemoved.addListener(onRemoved);
     chrome.tabs.update(tabId, { url }).catch(finish);
+    retry = setInterval(() => {
+      chrome.tabs.get(tabId).then(
+        (t) => {
+          if (!done && t.status !== 'loading' && !/^https?:/.test(t.pendingUrl || t.url || '')) chrome.tabs.update(tabId, { url }).catch(() => {});
+        },
+        () => {}
+      );
+    }, retryMs);
   });
 }
 const inTab = async (tabId, func, args = []) => {

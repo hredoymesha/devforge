@@ -304,20 +304,33 @@ registerTab('ai', 'AI', async (v) => {
   };
   // Ask on this device: a read-only question about the picked element. The card shows what Inspect read
   // at once; an on-device model answers only when the router lets it, and the gate checks every claim.
+  // The question and the last card stay while the panel is open. A card still asking when the user
+  // left was stopped by leaving, so it is opened again (a kept answer is used if there is one).
+  const kept = DF.state.aiAsk;
   const askOut = h('div', { id: 'ai-ask-answer' });
-  const askQ = h('input', { id: 'ai-ask-q', class: 'grow', type: 'search', placeholder: 'Why is it so wide?', 'aria-label': 'Question about the picked element', maxlength: 300 });
+  const askQ = h('input', { id: 'ai-ask-q', class: 'grow', type: 'search', placeholder: 'Why is it so wide?', 'aria-label': 'Question about the picked element', maxlength: 300, value: kept.q, on: { input: () => (kept.q = askQ.value) } });
+  const openCard = (spec) => {
+    kept.spec = spec;
+    kept.card = DFAICard.open(spec);
+    clear(askOut).append(kept.card);
+  };
+  if (kept.card) {
+    if (kept.busy) openCard(kept.spec);
+    else askOut.append(kept.card);
+  }
+  onLeave(() => (kept.busy = !!kept.card && kept.card.dataset.busy === 'true'));
   const ask = (e) => {
     e.preventDefault();
     const q = askQ.value.trim();
     const handle = DF.state.h;
     clear(askOut);
+    kept.spec = kept.card = null;
     if (!q) return askOut.append(h('div', { class: 'sev-info' }, 'Type a question first.'));
     if (!handle) return askOut.append(h('div', { class: 'sev-info' }, 'Select an element first (Pick).'));
-    askOut.append(DFAICard.open({ title: 'Ask: ' + q, task: () => DFAIEvidence.ask(handle, q), reveal: () => call('select', handle) }));
+    openCard({ title: 'Ask: ' + q, task: () => DFAIEvidence.ask(handle, q), reveal: () => call('select', handle) });
   };
   // Ready-made questions about the whole page; they need no picked element.
-  const askPage = (question, task) =>
-    h('button', { type: 'button', on: { click: () => clear(askOut).append(DFAICard.open({ title: question, task })) } }, question);
+  const askPage = (question, task) => h('button', { type: 'button', on: { click: () => openCard({ title: question, task }) } }, question);
   v.append(
     section(
       'Ask on this device',

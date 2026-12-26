@@ -2,7 +2,8 @@
  * The answer card. It shows DevForge's own measured facts at once, then asks an on-device engine when
  * one is turned on for this kind of question, and shows the answer only as far as the gate verified it.
  * With no engine, "Send to chat" gives the same grounded prompt to a chat site, and a reply pasted back
- * goes through the same gate. Everything is text: links and Markdown in an answer are never rendered.
+ * goes through the same gate. Everything is text: links and Markdown in an answer are never rendered;
+ * only a pair of backticks is drawn as code, as DevForge writes addresses and selectors in its evidence.
  */
 const DFAICard = (() => {
   // On-device engines the card can ask, by router id. DevForge Engine packs join in M5.
@@ -35,6 +36,9 @@ const DFAICard = (() => {
     return { setting, chrome: st.state, message: st.message };
   }
 
+  // Text with each pair of backticks drawn as code. Text nodes only, so nothing in it can become markup.
+  const rich = (text) => DFAIReport.ticks(text).map((p) => (p.code ? h('code', null, p.text) : p.text));
+
   const mark = (status) => {
     const m = DFAIReport.MARKS[status];
     return h('span', { class: 'ai-mark ai-' + status }, m.icon + ' ' + m.label);
@@ -49,7 +53,8 @@ const DFAICard = (() => {
       { class: opts.struck ? 'ai-struck' : null },
       mark(c.status),
       ' ',
-      h('span', { class: c.status === 'unchecked' ? 'ai-text ai-unchecked' : 'ai-text' }, c.text),
+      // "(E2)" in the sentence would repeat the E2 button next to it.
+      h('span', { class: c.status === 'unchecked' ? 'ai-text ai-unchecked' : 'ai-text' }, rich(DFAIReport.uncite(c.text, ids))),
       ids.map((id) =>
         h(
           'button',
@@ -62,7 +67,7 @@ const DFAICard = (() => {
                 const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
                 e.currentTarget.setAttribute('aria-expanded', String(open));
                 ev.hidden = !open;
-                clear(ev).append(open ? task.evidence.find((x) => x.id === id).text : '');
+                clear(ev).append(...(open ? rich(task.evidence.find((x) => x.id === id).text) : []));
               },
             },
           },
@@ -80,8 +85,8 @@ const DFAICard = (() => {
       'div',
       { class: 'ai-facts' },
       h('div', { class: 'ai-sub' }, 'What DevForge measured'),
-      h('p', { class: 'ai-headline' }, f.headline),
-      f.claims.length ? h('ul', { class: 'ai-list' }, f.claims.map((c) => h('li', null, c.text))) : ''
+      h('p', { class: 'ai-headline' }, rich(f.headline)),
+      f.claims.length ? h('ul', { class: 'ai-list' }, f.claims.map((c) => h('li', null, rich(c.text)))) : ''
     );
   }
 
@@ -93,7 +98,7 @@ const DFAICard = (() => {
       return h(
         'div',
         { class: 'ai-answer' },
-        h('p', { class: 'ai-headline' }, answer.headline),
+        h('p', { class: 'ai-headline' }, rich(answer.headline)),
         result.claims.length ? h('ul', { class: 'ai-list' }, result.claims.map((c, i) => claimItem(byText(c, i), task))) : '',
         answer.fix ? h('div', { class: 'mono ai-fix' }, `${answer.fix.selector}: ${answer.fix.attribute}="${answer.fix.value}"`) : ''
       );
@@ -130,6 +135,10 @@ const DFAICard = (() => {
     const extra = h('div');
     const buttons = h('div', { class: 'row ai-buttons' });
     root.append(h('div', { class: 'ai-title' }, spec.title), facts, live, body, verdict, prov, note, buttons, extra);
+    // data-busy: still reading the evidence or asking, so not finished. The AI tab opens such a card
+    // again when the user comes back to it.
+    root.dataset.busy = 'true';
+    const settle = () => delete root.dataset.busy;
 
     let task = null;
     let got = null; // { engine, answer, result, ms, masked, trimmed, raw, sent, rounds, path, slow, kept }
@@ -143,6 +152,7 @@ const DFAICard = (() => {
     const setLive = (...kids) => clear(live).append(...kids);
 
     function finish(r) {
+      settle();
       got = r;
       clear(body);
       if (r.answer) {
@@ -163,6 +173,7 @@ const DFAICard = (() => {
     }
 
     function failed(r) {
+      settle();
       clear(body).append(h('div', { class: 'ai-answer sev-warn' }, DFAIEngine.MESSAGES[r.error] || DFAIEngine.MESSAGES.failed, r.detail ? ' (' + r.detail + ')' : ''));
       clear(note).append(...triedLine(r.path));
     }
@@ -200,6 +211,7 @@ const DFAICard = (() => {
       clear(body);
       drawButtons();
       ctrl = new AbortController();
+      root.dataset.busy = 'true';
       onLeave(() => ctrl && ctrl.abort());
       const env = gateEnv();
       const out = await DFAIRun.run({
@@ -249,6 +261,7 @@ const DFAICard = (() => {
       run++;
       if (ctrl) ctrl.abort();
       ctrl = null;
+      settle();
       setLive('');
       clear(note);
       const rd = DFAIStream.reader();
@@ -359,7 +372,7 @@ const DFAICard = (() => {
             h(
               'div',
               { class: 'ai-evlist' },
-              h('ul', { class: 'ai-list' }, task.evidence.map((x) => h('li', null, h('b', null, x.id + ' '), x.text))),
+              h('ul', { class: 'ai-list' }, task.evidence.map((x) => h('li', null, h('b', null, x.id + ' '), rich(x.text)))),
               spec.reveal ? h('button', { on: { click: spec.reveal } }, 'Show the element on the page') : ''
             )
           ),
@@ -404,10 +417,12 @@ const DFAICard = (() => {
         // Settings → AI, Explanation level: only the wording asked of the model changes, never the facts.
         if (task && DF.state.settings.aiLevel === 'expert') task = { ...task, level: 'expert' };
       } catch (e) {
+        settle();
         clear(facts).append(h('div', { class: 'sev-error' }, e.message || String(e)));
         return;
       }
       if (!task) {
+        settle();
         clear(facts).append(h('div', { class: 'sev-info' }, 'DevForge has no measurement for this yet.'));
         return;
       }
@@ -419,13 +434,20 @@ const DFAICard = (() => {
         cacheTab = DF.state.tabId;
         cacheKey = DFAICache.key({ tabId: cacheTab, origin: DFAICache.origin(DF.state.url), task, engines });
         const k = await keptAnswer();
-        return k ? finish(k) : ask();
+        if (k) return finish(k);
+        // A card taken off the panel while the evidence was read (the user went to another tab) does
+        // not start the model; it stays busy and is asked when shown again.
+        return root.isConnected ? ask() : undefined;
       }
+      settle();
       // Only engines this build can run count: a pack the router knows of is no answer before M5 ships it.
       const runnable = Object.fromEntries(Object.entries(DFAIRouter.ENABLED).filter(([id]) => ENGINES[id]));
       const why = DFAIReport.noEngine(task.feature, env, runnable);
       setLive(h('span', { class: 'sev-info' }, (DFAIReport.NO_ENGINE[why] || DFAIEngine.MESSAGES[why] || "Chrome's built-in AI could not be checked.") + ' Send to chat asks a chat site you use instead.'));
-    })().catch((e) => setLive(h('span', { class: 'sev-error' }, e.message || String(e))));
+    })().catch((e) => {
+      settle();
+      setLive(h('span', { class: 'sev-error' }, e.message || String(e)));
+    });
 
     return root;
   }

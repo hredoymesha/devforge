@@ -13,6 +13,10 @@ const DF = {
     // Sites DevForge worked on, most recent first (lib/siteaccess.js). Only web origins.
     siteLog: [],
     lastSite: null,
+    // Kept while the panel is open, so switching tabs does not lose them. The answer card goes when
+    // the page navigates (resetSelection); typed text stays.
+    inspSearch: { q: '', mode: 'text' },
+    aiAsk: { q: '', spec: null, card: null, busy: false },
     settings: {
       theme: 'system',
       density: 'comfortable', // 'comfortable' | 'compact'

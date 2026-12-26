@@ -561,6 +561,7 @@ function resetSelection(why) {
   DF.state.h = null;
   DF.state.info = null;
   DF.state.xray = false;
+  DF.state.aiAsk.spec = DF.state.aiAsk.card = null;
   treeSel = null;
   if (why) status(why, 'note');
 }

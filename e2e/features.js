@@ -12,6 +12,8 @@ const { execFileSync } = require('node:child_process');
 const { startFixtures } = require('./fixtures.js');
 const { splitReports } = require('./violations.js');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+// Evidence text as the answer card shows it: each pair of backticks is drawn as code.
+const shownText = (x) => String(x).replace(/`([^`\n]+)`/g, '$1');
 
 function loadPlaywright() {
   for (const id of ['playwright', process.env.PLAYWRIGHT_MODULE, '/opt/node-tools/node_modules/playwright']) {
@@ -3039,7 +3041,9 @@ async function main() {
       const read = (p) => (names.includes(p) ? execFileSync('unzip', ['-p', built, p]).toString() : '');
       const first = read('site/' + host + '/app/index.html');
       const second = read('site/' + host + '/app/second.html');
-      check('with the option the page is copied as its script built it, and the link it added is followed', /^Copied 2 pages /.test(msg) && first.includes('<h1>Built by script</h1>') && first.includes('href="second.html"') && second.includes('Second, built by script'), msg + ' ' + names.join(' '));
+      // On a failure, say why a page was not rendered, as the report records it.
+      const reasons = ((r) => (r ? JSON.parse(r).items.filter((x) => x.reason).map((x) => x.url + ': ' + x.reason) : []))(read('_devforge/report.json'));
+      check('with the option the page is copied as its script built it, and the link it added is followed', /^Copied 2 pages /.test(msg) && first.includes('<h1>Built by script</h1>') && first.includes('href="second.html"') && second.includes('Second, built by script'), msg + ' ' + reasons.join(' | ') + ' ' + names.join(' '));
       check('the copies hold no scripts, so they do not change when opened', first && second && !/<script/i.test(first) && !/<script/i.test(second), first.slice(0, 300));
       const rep = JSON.parse(execFileSync('unzip', ['-p', built, '_devforge/report.json']).toString());
       check('the report and README say the scripts ran', rep.summary.scriptsRan === true && rep.summary.counts.rendered === 2 && /copied as it looked after its scripts ran/.test(execFileSync('unzip', ['-p', built, 'README.md']).toString()), JSON.stringify(rep.summary.counts));
@@ -4661,7 +4665,7 @@ async function main() {
       const G = require('../lib/aigate.js');
       const gateEnv = { tabNames: require('../lib/guide.js').CARDS.map((c) => c.name) };
       check('the test answers are what the gate says they are', [good, factOnly, wrong].map((a) => G.check(a, task, gateEnv).verdict).join() === 'notes,verified,blocked');
-      check("with no engine turned on, the card shows DevForge's measured facts and says why there is no AI answer", /What DevForge measured/.test(r.facts) && r.facts.includes(golden.evidence[1].text) && /On-device AI does not answer this yet/.test(r.live), JSON.stringify(r));
+      check("with no engine turned on, the card shows DevForge's measured facts and says why there is no AI answer", /What DevForge measured/.test(r.facts) && r.facts.includes(shownText(golden.evidence[1].text)) && /On-device AI does not answer this yet/.test(r.live), JSON.stringify(r));
       check('the model is not asked when the router has no engine for the task', (await panel.evaluate(() => window.__lm.log.prompts.length)) === 0);
       check('before any answer there is no Checks or vote button', JSON.stringify(r.buttons) === JSON.stringify(['Evidence', 'Send to chat', 'Save this case']), r.buttons.join(','));
 
@@ -4727,7 +4731,7 @@ async function main() {
         return { rows, cite: cite.textContent, expanded: cite.getAttribute('aria-expanded'), ev: cite.parentElement.querySelector('.ai-ev').textContent };
       });
       check('Checks lists each check the gate ran, all passed', checks.rows.length === 7 && checks.rows.every((x) => x[1] === '✓ passed'), JSON.stringify(checks.rows));
-      check("a claim's evidence id shows that evidence", checks.cite === 'E2' && checks.expanded === 'true' && checks.ev === golden.evidence[1].text, JSON.stringify(checks));
+      check("a claim's evidence id shows that evidence", checks.cite === 'E2' && checks.expanded === 'true' && checks.ev === shownText(golden.evidence[1].text), JSON.stringify(checks));
 
       // 👍/👎 are kept in this browser only; the same vote again takes it back.
       const votes = await panel.evaluate(async () => {
@@ -5196,7 +5200,7 @@ async function main() {
         return { afterButtons: !!c && c.previousElementSibling && c.previousElementSibling.matches('.row') && !!c.previousElementSibling.querySelector('button[aria-expanded="true"]') };
       }, secScope);
       check('the card opens inside its finding, right under the buttons', secSpot.afterButtons, JSON.stringify(secSpot));
-      check("the card shows the finding's title, evidence, severity and status", r.title === 'Explain: ' + secTask.evidence[0].text.replace(/^security finding: /, '') && secTask.evidence.every((e) => r.facts.includes(e.text)), JSON.stringify({ r, ev: secTask.evidence.map((e) => e.text) }));
+      check("the card shows the finding's title, evidence, severity and status", r.title === 'Explain: ' + secTask.evidence[0].text.replace(/^security finding: /, '') && secTask.evidence.every((e) => r.facts.includes(shownText(e.text))), JSON.stringify({ r, ev: secTask.evidence.map((e) => e.text) }));
       check('with no engine turned on for security, no prompt goes to the model', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked0, r.live);
       const secCopied = await copyOnly(secScope);
       check('Send to chat copies the prompt built from the same finding', secCopied === (await panel.evaluate((t) => DFAITasks.prompt(t).text, secTask)), String(secCopied).slice(0, 300));
@@ -5615,7 +5619,7 @@ async function main() {
       });
       const ev = r.t.evidence.map((e) => e.text);
       check('Enter asks; the card title is the question', r.title === 'Ask: Why is this heading so dark?', r.title);
-      check('the facts are the picked element as Inspect reads it: selector, size, font and colour, background, role, text', ev[0].startsWith('selected element: `' + r.info.selectors[0].selector + '` (<h1>)') && ev.some((x) => x.includes('text colour rgb(10, 20, 30)')) && ev.some((x) => x.startsWith('size ' + r.info.box.width + ' × ')) && ev.some((x) => x.includes('role heading')) && ev.some((x) => x === 'text: "Our shop"') && ev.every((x) => r.facts.includes(x)), JSON.stringify({ ev, facts: r.facts }).slice(0, 900));
+      check('the facts are the picked element as Inspect reads it: selector, size, font and colour, background, role, text', ev[0].startsWith('selected element: `' + r.info.selectors[0].selector + '` (<h1>)') && ev.some((x) => x.includes('text colour rgb(10, 20, 30)')) && ev.some((x) => x.startsWith('size ' + r.info.box.width + ' × ')) && ev.some((x) => x.includes('role heading')) && ev.some((x) => x === 'text: "Our shop"') && ev.every((x) => r.facts.includes(shownText(x))), JSON.stringify({ ev, facts: r.facts }).slice(0, 900));
       check('with no engine turned on for questions, no prompt goes to the model and the card says so', /On-device AI does not answer this yet/.test(r.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked0, r.live);
       const copied = await panel.evaluate(async () => {
         const c = document.querySelector('#ai-ask-answer .ai-card');
@@ -5692,14 +5696,27 @@ async function main() {
           return { title: c.querySelector('.ai-title').textContent, facts: c.querySelector('.ai-facts').textContent, live: c.querySelector('.ai-status').textContent, t, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length };
         }, kind);
         const lines = q.t.evidence.map((e) => e.text);
-        check(kind + ': the card title is the question and its facts are what DevForge measured now', q.title === label && q.cards === 1 && q.t.feature === kind && lines.length > 0 && lines.every((x) => q.facts.includes(x)), JSON.stringify({ title: q.title, lines, facts: q.facts }).slice(0, 700));
+        check(kind + ': the card title is the question and its facts are what DevForge measured now', q.title === label && q.cards === 1 && q.t.feature === kind && lines.length > 0 && lines.every((x) => q.facts.includes(shownText(x))), JSON.stringify({ title: q.title, lines, facts: q.facts }).slice(0, 700));
         if (kind === 'pageperf') check('pageperf: the facts are the Perf measurements of this page, rated', lines.some((x) => /^(FCP|TTFB) .*, rated (good|needs improvement|poor) \(good is /.test(x)), JSON.stringify(lines));
-        if (kind === 'network') check('network: the fetch the page made is listed by its path, without its query string or hash', lines.some((x) => x.startsWith('`/ai-evidence` (fetch, 127.0.0.1:')) && !q.facts.includes('s3cr3t') && !q.facts.includes('session='), JSON.stringify(lines));
+        if (kind === 'network') {
+          check('network: the fetch the page made is listed by its path, without its query string or hash', lines.some((x) => x.startsWith('`/ai-evidence` (fetch, 127.0.0.1:')) && !q.facts.includes('s3cr3t') && !q.facts.includes('session='), JSON.stringify(lines));
+          // The path is drawn as code, not as text between backticks; so is it under Evidence.
+          const shown = await panel.evaluate(async () => {
+            const c = document.querySelector('#ai-ask-answer .ai-card');
+            const facts = c.querySelector('.ai-facts');
+            [...c.querySelectorAll('.ai-buttons button')].find((b) => b.textContent === 'Evidence').click();
+            await new Promise((r) => setTimeout(r, 50));
+            const ev = c.querySelector('.ai-evlist');
+            return { codes: [...facts.querySelectorAll('code')].map((x) => x.textContent), ticks: facts.textContent.includes('`'), evCodes: ev ? [...ev.querySelectorAll('code')].map((x) => x.textContent) : null, evTicks: ev ? ev.textContent.includes('`') : null };
+          });
+          check('network: the paths in the facts and under Evidence are shown as code, with no backticks left', shown.codes.includes('/ai-evidence') && !shown.ticks && (shown.evCodes || []).includes('/ai-evidence') && shown.evTicks === false, JSON.stringify(shown));
+        }
         check(kind + ': with no engine turned on for it, no prompt goes to the model', /On-device AI does not answer this yet/.test(q.live) && (await panel.evaluate(() => window.__lm.log.prompts.length)) === asked1, q.live);
       }
       // Chrome allowed to answer one of them: DevForge's own facts as the reply are verified.
       const netTask = await panel.evaluate(() => DFAIEvidence.network());
-      const netGood = G.factsCard(netTask);
+      // The model also writes the evidence ids into its sentences, as Chrome's model sometimes does.
+      const netGood = ((f) => ({ ...f, claims: f.claims.map((c) => ({ ...c, text: c.text + ' (' + c.evidence.join(', ') + ')' })) }))(G.factsCard(netTask));
       check('the slowest-requests test answer passes the gate', G.check(netGood, netTask, gateEnv).verdict === 'verified', JSON.stringify(G.check(netGood, netTask, gateEnv).reasons));
       await panel.evaluate(async (reply) => {
         DFAIRouter.ENABLED.chrome.push('network');
@@ -5710,6 +5727,13 @@ async function main() {
       await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
       const v3 = await panel.evaluate((t) => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, sent: window.__lm.log.prompts.map((p) => p.text), brief: DFAITasks.prompt(t, DFAIEngine.FORM).text }), netTask);
       check('Chrome AI gets the slowest-requests prompt in its brief form and a grounded answer is verified', v3.sent.length === asked1 + 1 && v3.sent[asked1] === v3.brief && /^Verified · /.test(v3.verdict) && !v3.brief.includes('s3cr3t'), JSON.stringify(v3).slice(0, 500));
+      const cited = await panel.evaluate(() => {
+        const a = document.querySelector('#ai-ask-answer .ai-answer');
+        const claims = [...a.querySelectorAll('li')].map((li) => ({ text: li.querySelector('.ai-text').textContent, cites: [...li.querySelectorAll('.ai-cite')].map((b) => b.textContent) }));
+        return { claims, codes: [...a.querySelectorAll('.ai-headline code, .ai-text code')].map((x) => x.textContent), ticks: a.textContent.includes('`') };
+      });
+      check('an evidence id written into a claim is not shown twice: the sentence drops it and its button stays', cited.claims.length > 0 && cited.claims.every((c) => !/\(E\d/.test(c.text) && c.cites.length > 0), JSON.stringify(cited));
+      check("the answer's paths are shown as code too, with no backticks left", cited.codes.includes('/ai-evidence') && !cited.ticks, JSON.stringify(cited));
       // With the release table, the page performance question goes to Chrome AI and the slowest requests do not.
       const perfTask = await panel.evaluate(() => DFAIEvidence.pageperf());
       await panel.evaluate(
@@ -5740,6 +5764,134 @@ async function main() {
       const v5 = await panel.evaluate(() => ({ live: (document.querySelector('#ai-ask-answer .ai-status') || {}).textContent, sent: window.__lm.log.prompts.length }));
       check('with the release table, the slowest requests keep the facts card and no prompt goes to the model', /On-device AI does not answer this yet/.test(v5.live) && v5.sent === asked2, JSON.stringify(v5));
       check('asking changed nothing on the page', (await target.evaluate(() => document.body.innerHTML)) === before);
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- switching tabs keeps what was typed and the last answer ---------- */
+    console.log('\nPanel: state kept across tab switches');
+    if (run('TabState')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const G = require('../lib/aigate.js');
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`, { initScript: installFakeLM });
+      const until = (f, arg, ms = 15000) => panel.waitForFunction(f, arg, { timeout: ms }).catch(() => {});
+      const chunks = (a) => {
+        const t = JSON.stringify(a);
+        const out = [];
+        for (let i = 0; i < t.length; i += 40) out.push(t.slice(i, i + 40));
+        return out;
+      };
+      const away = async (to, back) => {
+        await panel.evaluate((t) => show(t), to);
+        await until((t) => document.querySelector('#tabs [aria-selected="true"]').dataset.id === t, to);
+        await panel.evaluate((t) => show(t), back);
+      };
+      // Inspect: the search text and its mode stay when the user goes to another tab and comes back.
+      await panel.evaluate(() => show('inspect'));
+      await until(() => document.querySelector('#insp-q'));
+      await panel.fill('#insp-q', 'h1.lead');
+      await panel.selectOption('#insp-mode', 'css');
+      await away('css', 'inspect');
+      await until(() => document.querySelector('#insp-q'));
+      const insp = await panel.evaluate(() => ({ q: document.querySelector('#insp-q').value, mode: document.querySelector('#insp-mode').value }));
+      check('Inspect keeps its search text and mode after another tab', insp.q === 'h1.lead' && insp.mode === 'css', JSON.stringify(insp));
+
+      // AI tab: the question and its finished answer stay, and the model is not asked again.
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#lead');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        DFAIRouter.ENABLED.chrome = ['ask'];
+        await chrome.storage.session.remove('aiAnswers');
+        show('ai');
+      });
+      await until(() => document.querySelector('#ai-ask-q'));
+      const q = 'Why is this heading so dark?';
+      const askTask = await panel.evaluate((q) => DFAIEvidence.ask(DF.state.h, q), q);
+      await panel.evaluate((reply) => (window.__lm.reply = reply), chunks(G.factsCard(askTask)));
+      await panel.fill('#ai-ask-q', q);
+      await panel.click('#ai-ask');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      const asked = await panel.evaluate(() => {
+        document.querySelector('#ai-ask-answer .ai-card').dataset.e2eMark = 'same';
+        return window.__lm.log.prompts.length;
+      });
+      await away('inspect', 'ai');
+      await until(() => document.querySelector('#ai-ask-answer .ai-card'), undefined, 5000);
+      const ai = await panel.evaluate(() => ({ q: document.querySelector('#ai-ask-q').value, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length, title: (document.querySelector('#ai-ask-answer .ai-title') || {}).textContent, verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, prompts: window.__lm.log.prompts.length, same: (document.querySelector('#ai-ask-answer .ai-card') || { dataset: {} }).dataset.e2eMark === 'same' }));
+      check('the AI tab keeps the question and its verified answer after another tab, without asking the model again', ai.q === q && ai.cards === 1 && ai.title === 'Ask: ' + q && /^Verified/.test(ai.verdict) && ai.prompts === asked && ai.same, JSON.stringify({ ai, asked }));
+      const citeWorks = await panel.evaluate(async () => {
+        const b = document.querySelector('#ai-ask-answer .ai-cite');
+        b.click();
+        await new Promise((r) => setTimeout(r, 50));
+        return b.getAttribute('aria-expanded') === 'true' && !!b.closest('li').querySelector('.ai-ev').textContent;
+      });
+      check("the kept answer's buttons still work", citeWorks);
+
+      // A question still being answered when the user leaves is asked again on return, not left stopped.
+      await panel.evaluate(async (reply) => {
+        window.__lm.reply = reply;
+        window.__lm.chunkMs = 150;
+        await chrome.storage.session.remove('aiAnswers');
+      }, chunks(G.factsCard(askTask)));
+      await panel.click('#ai-ask');
+      await until(() => /Asking/.test((document.querySelector('#ai-ask-answer .ai-status') || {}).textContent));
+      await away('inspect', 'ai');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent), undefined, 30000);
+      const again = await panel.evaluate(() => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, text: document.querySelector('#ai-ask-answer').textContent, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
+      await panel.evaluate(() => (window.__lm.chunkMs = 5));
+      check('an answer cut short by leaving the tab is asked for again on return', again.cards === 1 && /^Verified/.test(again.verdict) && !/Stopped\./.test(again.text), JSON.stringify(again).slice(0, 400));
+      // The same question again shows the answer kept for it; "Ask again" cut short by leaving is not left stopped either.
+      await panel.click('#ai-ask');
+      await until(() => /kept from earlier/.test((document.querySelector('#ai-ask-answer .ai-prov') || {}).textContent));
+      await panel.evaluate(() => (window.__lm.chunkMs = 150));
+      await panel.evaluate(() => [...document.querySelectorAll('#ai-ask-answer .ai-buttons button')].find((b) => b.textContent === 'Ask again').click());
+      await until(() => /Asking/.test((document.querySelector('#ai-ask-answer .ai-status') || {}).textContent));
+      await away('inspect', 'ai');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent), undefined, 30000);
+      const again2 = await panel.evaluate(() => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, text: document.querySelector('#ai-ask-answer').textContent }));
+      await panel.evaluate(() => (window.__lm.chunkMs = 5));
+      check('"Ask again" cut short by leaving the tab is not left stopped', /^Verified/.test(again2.verdict) && !/Stopped\./.test(again2.text), JSON.stringify(again2).slice(0, 400));
+
+      // Leaving while DevForge is still reading the evidence: the model is not started for a card that is
+      // no longer shown, and the question is asked when the user comes back.
+      await panel.evaluate(async () => {
+        window.__evAsk = DFAIEvidence.ask;
+        DFAIEvidence.ask = async (...a) => {
+          await new Promise((r) => setTimeout(r, 800));
+          return window.__evAsk(...a);
+        };
+        await chrome.storage.session.remove('aiAnswers');
+      });
+      const asked3 = await panel.evaluate(() => window.__lm.log.prompts.length);
+      await panel.click('#ai-ask');
+      await panel.evaluate(() => show('inspect'));
+      await new Promise((r) => setTimeout(r, 1500));
+      const hidden = await panel.evaluate(() => window.__lm.log.prompts.length);
+      await panel.evaluate(() => show('ai'));
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent), undefined, 30000);
+      const early = await panel.evaluate(() => ({ verdict: (document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent, text: document.querySelector('#ai-ask-answer').textContent, prompts: window.__lm.log.prompts.length }));
+      await panel.evaluate(() => (DFAIEvidence.ask = window.__evAsk));
+      check('leaving while the evidence is read: no prompt while away, and the answer comes on return', hidden === asked3 && early.prompts === asked3 + 1 && /^Verified/.test(early.verdict) && !/Stopped\./.test(early.text), JSON.stringify({ asked3, hidden, early }).slice(0, 400));
+
+      // A whole-page question's card stays too.
+      await panel.evaluate(() => (DFAIRouter.ENABLED.chrome = []));
+      await panel.evaluate(() => [...document.querySelectorAll('.ai-page-q button')].find((b) => /slowest network/.test(b.textContent)).click());
+      await until(() => /does not answer this yet/.test((document.querySelector('#ai-ask-answer .ai-status') || {}).textContent));
+      await panel.evaluate(() => (document.querySelector('#ai-ask-answer .ai-card').dataset.e2eMark = 'page'));
+      await away('perf', 'ai');
+      await until(() => document.querySelector('#ai-ask-answer .ai-card'), undefined, 5000);
+      const pageQ = await panel.evaluate(() => ({ title: (document.querySelector('#ai-ask-answer .ai-title') || {}).textContent, same: (document.querySelector('#ai-ask-answer .ai-card') || { dataset: {} }).dataset.e2eMark === 'page' }));
+      check("a whole-page question's card stays after another tab", pageQ.title === 'What are the slowest network requests?' && pageQ.same, JSON.stringify(pageQ));
+
+      // A new page: the answer was about the old page, so it goes; the typed question stays.
+      await target.reload();
+      await until(() => !DF.state.h, undefined, 10000);
+      await away('inspect', 'ai');
+      await until(() => document.querySelector('#ai-ask-q'));
+      const nav = await panel.evaluate(() => ({ q: document.querySelector('#ai-ask-q').value, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length }));
+      check('after the page navigates, the old answer is gone and the typed question stays', nav.cards === 0 && nav.q === q, JSON.stringify(nav));
       check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();

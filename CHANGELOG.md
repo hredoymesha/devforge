@@ -51,6 +51,10 @@ Not released yet.
 - Audit: on a panel narrower than 500 px the Issue column got 40 to 70 px and its text broke every few
   letters. Each issue is now a block there: severity and rule on one line, the issue under them across
   the panel, then Select and Explain.
+- Site: with "Let each page's scripts run first", Chrome on a busy computer sometimes dropped the first
+  address sent to the background tab it had just opened (13 loads in 150 in one test). The page then
+  waited 20 seconds and was copied without running its scripts. DevForge now sends the address again
+  every second until the tab starts loading it.
 
 ### Added
 - CSS: each declaration in Matched rules has an Explain button. It opens a card with what DevForge
@@ -117,6 +121,12 @@ Not released yet.
   names the element and its size the way pick mode does (`p 330×48`, `div#menu 240×600`). The boxes
   from Audit's "Show" and the Perf LCP element get the same label. A selected element is still
   labelled "selected".
+- Answer cards: an evidence id the model writes into a sentence, such as "(E2)", is left out of the
+  sentence, since the E2 button beside it already shows that evidence. Addresses and selectors that
+  DevForge writes between backticks are shown as code, without the backticks.
+- Inspect keeps its search text and mode, and the AI tab its question and last answer, when you go to
+  another tab and come back. An answer still being written when you left is asked for again when you
+  return. When the page navigates the answer goes, since it was about the old page; the question stays.
 
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 82 cases with known answers, an answer

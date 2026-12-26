@@ -149,3 +149,122 @@ test('indexHtml: page titles and addresses are escaped, links are encoded paths'
   assert.ok(!html.includes('<script>'));
   assert.ok(html.includes('2 pages in this copy.'));
 });
+
+// panel/mirror.js runs in the side panel; its background-tab wait is taken out and run with a stand-in
+// for chrome.tabs. Under load Chrome can drop the first address sent to a tab it has just made: the tab
+// stays "unloaded" with no address and never loads (seen 13 times in 150 on a busy machine).
+function tabLoader() {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'panel', 'mirror.js'), 'utf8');
+  const start = src.indexOf('function mirrorTabLoad(');
+  assert.ok(start >= 0, 'mirrorTabLoad not found in panel/mirror.js');
+  const code = src.slice(start, src.indexOf('\n}\n', start) + 2);
+  // Repeating timers are counted, and unref'd so one left running fails the test instead of hanging it.
+  const live = new Set();
+  const load = (chrome) =>
+    require('node:vm').runInNewContext('(' + code + ')', {
+      chrome,
+      setTimeout,
+      clearTimeout,
+      setInterval: (fn, ms) => {
+        const t = setInterval(fn, ms);
+        t.unref();
+        live.add(t);
+        return t;
+      },
+      clearInterval: (t) => {
+        live.delete(t);
+        clearInterval(t);
+      },
+      Promise,
+      Math,
+      Error,
+    });
+  load.live = live;
+  return load;
+}
+function fakeTabs({ dropFirst = 0, redirectTo = null, start = { status: 'unloaded' }, delay = 5 } = {}) {
+  const listeners = { updated: [], removed: [] };
+  const tab = { id: 7, ...start };
+  const updates = [];
+  const fire = (info) => listeners.updated.slice().forEach((f) => f(7, info, { ...tab }));
+  const chrome = {
+    tabs: {
+      onUpdated: { addListener: (f) => listeners.updated.push(f), removeListener: (f) => (listeners.updated = listeners.updated.filter((x) => x !== f)) },
+      onRemoved: { addListener: (f) => listeners.removed.push(f), removeListener: (f) => (listeners.removed = listeners.removed.filter((x) => x !== f)) },
+      get: async () => ({ ...tab }),
+      update: async (id, { url }) => {
+        updates.push(url);
+        if (updates.length <= dropFirst) return { ...tab };
+        setTimeout(() => {
+          Object.assign(tab, { status: 'loading', url });
+          fire({ status: 'loading' });
+          setTimeout(() => {
+            Object.assign(tab, { status: 'complete', url: redirectTo || url });
+            fire({ status: 'complete' });
+          }, 10);
+        }, delay);
+        return { ...tab };
+      },
+    },
+  };
+  return { chrome, updates, close: () => listeners.removed.slice().forEach((f) => f(7)) };
+}
+
+test('background tab: a page that loads at once is asked for once', async () => {
+  const f = fakeTabs();
+  const load = tabLoader();
+  await load(f.chrome)(7, 'http://site.test/a', 1000, 20);
+  assert.equal(load.live.size, 0, 'the resend timer stops when the page has loaded');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(f.updates, ['http://site.test/a']);
+});
+
+test('background tab: an address Chrome dropped is sent again until the page starts loading', async () => {
+  const f = fakeTabs({ dropFirst: 2 });
+  await tabLoader()(f.chrome)(7, 'http://site.test/a', 1000, 20);
+  assert.equal(f.updates.length, 3);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(f.updates.length, 3, 'nothing is sent once the page has loaded');
+});
+
+test('background tab: a page that redirects is not asked for again', async () => {
+  const f = fakeTabs({ redirectTo: 'http://site.test/a/' });
+  await tabLoader()(f.chrome)(7, 'http://site.test/a', 1000, 20);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(f.updates, ['http://site.test/a']);
+});
+
+test('background tab: the time limit still ends the wait, and nothing is sent after it', async () => {
+  const f = fakeTabs({ dropFirst: 1000 });
+  const load = tabLoader();
+  await assert.rejects(load(f.chrome)(7, 'http://site.test/a', 150, 20), /timed out/);
+  assert.equal(load.live.size, 0, 'the resend timer stops at the time limit');
+  const n = f.updates.length;
+  assert.ok(n > 1 && n < 20, String(n));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(f.updates.length, n);
+});
+
+test('background tab: closing the tab ends the wait with "tab closed"', async () => {
+  const f = fakeTabs({ dropFirst: 1000 });
+  const load = tabLoader();
+  const p = load(f.chrome)(7, 'http://site.test/a', 1000, 20);
+  setTimeout(f.close, 30);
+  await assert.rejects(p, /tab closed/);
+  assert.equal(load.live.size, 0, 'the resend timer stops when the tab closes');
+  const n = f.updates.length;
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(f.updates.length, n);
+});
+
+test('background tab: a tab that still shows the last page is not sent the next address twice while it starts', async () => {
+  const f = fakeTabs({ start: { status: 'complete', url: 'http://site.test/prev' }, delay: 90 });
+  await tabLoader()(f.chrome)(7, 'http://site.test/a', 1000, 20);
+  assert.deepEqual(f.updates, ['http://site.test/a']);
+});
+
+test('background tab: a tab already loading before its address shows is not sent it again', async () => {
+  const f = fakeTabs({ start: { status: 'loading' }, delay: 90 });
+  await tabLoader()(f.chrome)(7, 'http://site.test/a', 1000, 20);
+  assert.deepEqual(f.updates, ['http://site.test/a']);
+});
