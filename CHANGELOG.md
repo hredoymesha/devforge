@@ -14,6 +14,10 @@ Not released yet.
 - AI release gate: the lab extension could not be switched on again, or reloaded, after a run. Chrome
   refuses an unpacked extension with a folder whose name starts with `_`, and the kit wrote its run
   files to `lab-ext/_data/`. They now go to `data/`, and a run removes the old folder.
+- AI answers: "TTFB 1.60 s, rated poor" passed the check when DevForge had rated TTFB "needs
+  improvement", because the check only told good from not good. A "rated …" phrase must now use the
+  same word DevForge gave. Plain words such as "slow" or "an issue" still only need to match good or
+  not good. Found by the release gate's random double-mistake round, which failed about one run in 28.
 - Inspect: an element with Bootstrap utility classes such as `fw-semibold lh-1 text-balance` was
   labelled "Tailwind-style utility classes", because any class starting with `text-` or `bg-` counted
   as Tailwind. Only class names one framework has now count for it. Names both have (`flex`, `mb-3`,

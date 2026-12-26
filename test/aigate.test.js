@@ -193,6 +193,28 @@ test('a quality word is not judged when it is negated, is advice, or the evidenc
   assert.equal(G.check({ headline: 'Page performance is good across all metrics.', claims: [{ text: 'LCP 1.20 s, rated good', kind: 'fact', evidence: ['E2'] }] }, allGood).verdict, 'verified');
 });
 
+test('"rated" with a rating word must name the same rating DevForge gave', () => {
+  const verdict = (h) => G.check(said(h), ratedCase).verdict;
+  for (const h of ['TTFB 1.60 s, rated poor.', 'LCP 3.81 s, rated needs improvement.', 'INP and TTFB are rated poor.', 'Largest content takes 3.81 seconds, rated good.']) assert.equal(verdict(h), 'blocked', h);
+  for (const h of ['TTFB 1.60 s, rated needs improvement.', 'INP and TTFB are rated needs improvement.', 'TTFB is poor.', 'INP is slow, LCP is rated poor.', 'CLS is not rated poor.']) assert.equal(verdict(h), 'verified', h);
+  assert.match(G.check(said('TTFB 1.60 s, rated poor.'), ratedCase).reasons.join(' '), /TTFB is rated needs improvement, not poor/);
+  const claim = said('LCP is poor.', [{ text: 'INP 420 ms, rated poor', kind: 'fact', evidence: ['E2'] }]);
+  assert.equal(G.check(claim, ratedCase).verdict, 'blocked');
+  assert.equal(G.grade(claim, ratedCase), false);
+});
+
+test('swapping a rating twice (needs improvement, good, poor) is still caught on every golden case', () => {
+  let changed = 0;
+  for (const c of cases) {
+    const once = G.MUTATIONS.swapRating(c.goodAnswer, c);
+    const twice = once && G.MUTATIONS.swapRating(once, c);
+    if (!twice || JSON.stringify(twice) === JSON.stringify(c.goodAnswer)) continue;
+    changed++;
+    assert.equal(G.check(twice, c, { tabNames }).verdict, 'blocked', c.id);
+  }
+  assert.ok(changed >= 3, String(changed));
+});
+
 test('the 4th real Chrome run: the page-performance headline that called a good CLS an issue is blocked', () => {
   const c = cases.find((x) => x.id === 'pageperf-server');
   const answer = { headline: 'Page has slow loading and layout shifts issues', claims: [{ text: 'TTFB 2.40 s, rated poor', kind: 'fact', evidence: ['E1'] }, { text: 'LCP 3.00 s, rated needs improvement', kind: 'fact', evidence: ['E2'] }] };
