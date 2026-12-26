@@ -53,7 +53,7 @@ const security = {
 };
 
 module.exports = [
-  { ignores: ['node_modules/**', 'backups/**', 'lib/acorn.js', 'lib/beautifier.min.js', 'scratch/**', 'scratchpad/**', 'dist/**', 'coverage/**', '0 Info/**', 'tools/ai-eval/engine-ext/vendor/**', 'tools/ai-eval/lab-ext/_data/**', 'tools/ai-eval/engine-ext/_data/**'] },
+  { ignores: ['node_modules/**', 'backups/**', 'lib/acorn.js', 'lib/beautifier.min.js', 'scratch/**', 'scratchpad/**', 'dist/**', 'coverage/**', '0 Info/**', 'tools/ai-eval/engine-ext/vendor/**', 'tools/ai-eval/lab-ext/data/**', 'tools/ai-eval/engine-ext/data/**'] },
   js.configs.recommended,
   {
     // Every extension page script and library: classic scripts in the panel's shared scope.

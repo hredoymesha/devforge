@@ -5897,6 +5897,158 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- an in-page #link or pushState is not a reload ---------- */
+    console.log('\nPanel: in-page navigation');
+    if (run('InPageNav')) {
+      const { installFakeLM } = require('./fakelm.js');
+      const G = require('../lib/aigate.js');
+      // A second panel, as in another window, works on another tab and must not drop this tab's answers.
+      const other = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/`);
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`, { initScript: installFakeLM });
+      const until = (f, arg, ms = 15000) => panel.waitForFunction(f, arg, { timeout: ms }).catch(() => {});
+      const settle = () => new Promise((r) => setTimeout(r, 1500));
+      await target.evaluate(() => {
+        const a = document.createElement('a');
+        a.id = 'df-jump';
+        a.href = '#df-far';
+        a.textContent = 'jump';
+        const far = document.createElement('h2');
+        far.id = 'df-far';
+        far.style.marginTop = '3000px';
+        far.textContent = 'far';
+        document.body.prepend(a);
+        document.body.append(far);
+      });
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', '#lead');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        DFAIRouter.ENABLED.chrome = ['ask'];
+        await chrome.storage.session.remove('aiAnswers');
+        show('ai');
+      });
+      await until(() => document.querySelector('#ai-ask-q'));
+      const q = 'Why is this heading so dark?';
+      const askTask = await panel.evaluate((q) => DFAIEvidence.ask(DF.state.h, q), q);
+      await panel.evaluate((reply) => (window.__lm.reply = [JSON.stringify(reply)]), G.factsCard(askTask));
+      await panel.fill('#ai-ask-q', q);
+      await panel.click('#ai-ask');
+      await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      await panel.evaluate(() => (document.querySelector('#ai-ask-answer .ai-card').dataset.e2eMark = 'kept'));
+      const h0 = await panel.evaluate(() => DF.state.h);
+      const kept = () =>
+        panel.evaluate(async (h0) => {
+          const store = (await chrome.storage.session.get('aiAnswers')).aiAnswers;
+          const card = DF.state.aiAsk.card;
+          return {
+            h: DF.state.h === h0,
+            notice: /Page navigated/.test(document.querySelector('#status-text').textContent),
+            card: !!card && card.dataset.e2eMark === 'kept',
+            answers: store ? Object.keys(store.items || store).length : 0,
+          };
+        }, h0);
+      const ok = (k) => k.h && !k.notice && k.card && k.answers > 0;
+      await target.click('#df-jump');
+      await settle();
+      const k1 = await kept();
+      const keptEntry = await panel.evaluate(async () => Object.values((await chrome.storage.session.get('aiAnswers')).aiAnswers || {})[0]);
+      check('a click on an in-page #link keeps the selection, the AI card and the kept answers, with no navigation notice', ok(k1) && /#df-far$/.test(target.url()), JSON.stringify(k1));
+      await target.click('#df-jump');
+      await settle();
+      const k2 = await kept();
+      check('the same #link clicked again (Chrome sends no address) keeps them too', ok(k2), JSON.stringify(k2));
+      await target.evaluate(() => (location.hash = 'lead'));
+      await settle();
+      const k3 = await kept();
+      check('a script that sets location.hash keeps them too', ok(k3), JSON.stringify(k3));
+      await panel.evaluate(() => show('inspect'));
+      await until(() => document.querySelector('#insp-q'));
+      await panel.evaluate(() => show('ai'));
+      await until(() => document.querySelector('#ai-ask-answer .ai-card'), undefined, 5000);
+      const shown = await panel.evaluate(() => (document.querySelector('#ai-ask-answer .ai-card') || { dataset: {} }).dataset.e2eMark);
+      check('after the #link the AI tab still shows the same answer', shown === 'kept', String(shown));
+
+      // A real reload is still a new page.
+      await target.reload();
+      await until(() => !DF.state.h && /Page navigated/.test(document.querySelector('#status-text').textContent), undefined, 10000);
+      const re = await panel.evaluate(async () => ({ h: DF.state.h, status: document.querySelector('#status-text').textContent, card: !!DF.state.aiAsk.card, store: (await chrome.storage.session.get('aiAnswers')).aiAnswers }));
+      const left = (st) => (st ? Object.keys(st.items || st).length : 0);
+      check('a reload still clears the selection and shows the navigation notice', !re.h && /Page navigated/.test(re.status), JSON.stringify(re).slice(0, 300));
+      check("a reload drops the AI card and the tab's kept answers", !re.card && left(re.store) === 0, JSON.stringify(re).slice(0, 300));
+
+      // An app that changes its address with pushState keeps the document: the answer was about the old
+      // view and goes, but the picked element is still there, so it stays picked.
+      const askAgain = async () => {
+        await panel.evaluate(async () => {
+          const d = await call('selectBySelector', '#lead');
+          DF.state.h = d.h;
+          DF.state.info = d;
+          status('');
+          show('ai');
+        });
+        await until(() => document.querySelector('#ai-ask-q'));
+        await panel.click('#ai-ask');
+        await until(() => /^Verified/.test((document.querySelector('#ai-ask-answer .ai-verdict') || {}).textContent));
+      };
+      await askAgain();
+      await target.evaluate(() => history.pushState({}, '', '/ai-evidence/other-view'));
+      await until(() => /without loading again/.test(document.querySelector('#status-text').textContent), undefined, 10000);
+      const spa = await panel.evaluate(async () => ({ h: DF.state.h, status: document.querySelector('#status-text').textContent, card: !!DF.state.aiAsk.card, store: (await chrome.storage.session.get('aiAnswers')).aiAnswers }));
+      check('pushState in a single-page app keeps the picked element and says the page did not load again', !!spa.h && /without loading again/.test(spa.status) && !/reload/.test(spa.status), JSON.stringify(spa).slice(0, 300));
+      check('pushState drops the answer about the old view', !spa.card && left(spa.store) === 0, JSON.stringify(spa).slice(0, 300));
+
+      // A plain link to another address is a new page as well.
+      await target.evaluate(() => history.replaceState({}, '', '/ai-evidence'));
+      await settle();
+      await panel.evaluate(() => status(''));
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/ai-evidence?next=1`);
+      await until(() => !DF.state.h && /Page navigated/.test(document.querySelector('#status-text').textContent), undefined, 10000);
+      const nx = await panel.evaluate(() => ({ h: DF.state.h, status: document.querySelector('#status-text').textContent }));
+      check('a link to another address clears the selection with the navigation notice', !nx.h && /Page navigated/.test(nx.status), JSON.stringify(nx));
+
+      // A reload still loading when the user switches tabs is settled then, as a new page: its answers go.
+      await target.goto(`http://127.0.0.1:${fx.vuln.port}/pc-slow`);
+      await panel.evaluate(async (entry) => {
+        await call('selectBySelector', 'h1');
+        await chrome.storage.session.set({ aiAnswers: { 'e2e-slow': { ...entry, tabId: DF.state.tabId } } });
+      }, keptEntry);
+      const reloading = target.reload();
+      await new Promise((r) => setTimeout(r, 300));
+      const away = await env.ctx.newPage();
+      await reloading;
+      await new Promise((r) => setTimeout(r, 1500));
+      const slow = await panel.evaluate(async () => Object.keys((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}));
+      await away.close();
+      check('a reload interrupted by a tab switch still drops the reloaded tab\'s answers', !!keptEntry && slow.length === 0, JSON.stringify(slow));
+
+      // A call into the new page that lands while the reload is being settled must not make it look
+      // like the old page. The call is made at the worst moment: just before the page is asked.
+      await panel.evaluate(async (entry) => {
+        await call('selectBySelector', 'h1');
+        await chrome.storage.session.set({ aiAnswers: { 'e2e-race': { ...entry, tabId: DF.state.tabId } } });
+        const plain = exec;
+        window.__plainExec = plain;
+        window.exec = async (f, ...rest) => {
+          if (!window.__raced && /performance\.timeOrigin\)?$/.test(String(f).trim())) {
+            window.__raced = true;
+            await call('selectBySelector', 'h1');
+          }
+          return plain(f, ...rest);
+        };
+      }, keptEntry);
+      await target.reload();
+      await new Promise((r) => setTimeout(r, 1500));
+      const race = await panel.evaluate(async () => {
+        window.exec = window.__plainExec;
+        return { raced: !!window.__raced, keys: Object.keys((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}) };
+      });
+      check('a call into the new page during the reload does not keep the old page\'s answers', race.raced && race.keys.length === 0, JSON.stringify(race));
+      check('no Trusted Types refusals or panel errors', (await panel.evaluate(() => (window.__ttv || []).length)) === 0 && errors.length === 0, errors.join(' | '));
+      await other.panel.close();
+      await target.close();
+      await panel.close();
+    }
+
     /* ---------- long tables: the header stays on top while scrolling ---------- */
     console.log('\nTables: sticky header');
     if (run('Tables')) {

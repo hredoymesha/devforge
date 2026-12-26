@@ -89,12 +89,16 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
 (async () => {
   const started = new Date();
   const labDir = path.join(__dirname, 'lab-ext');
-  fs.mkdirSync(path.join(labDir, '_data'), { recursive: true });
-  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js', 'secprobe.js', 'exportguard.js', 'guide.js', 'contrast.js', 'aitasks.js', 'aistream.js', 'modelpacks.js', 'airouter.js', 'aireport.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, '_data', f));
-  fs.copyFileSync(path.join(ROOT, 'panel/aiengine.js'), path.join(labDir, '_data/aiengine.js'));
+  const engDir = path.join(__dirname, 'engine-ext');
+  // Chrome will not reload an extension with a name that starts with "_" in it; older kits wrote _data.
+  fs.rmSync(path.join(labDir, '_data'), { recursive: true, force: true });
+  fs.rmSync(path.join(engDir, '_data'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(labDir, 'data'), { recursive: true });
+  for (const f of ['aigate.js', 'aisnippets.js', 'aipreview.js', 'secprobe.js', 'exportguard.js', 'guide.js', 'contrast.js', 'aitasks.js', 'aistream.js', 'modelpacks.js', 'airouter.js', 'aireport.js']) fs.copyFileSync(path.join(ROOT, 'lib', f), path.join(labDir, 'data', f));
+  fs.copyFileSync(path.join(ROOT, 'panel/aiengine.js'), path.join(labDir, 'data/aiengine.js'));
   // With --connect the lab is loaded by hand; this stamp proves Chrome runs the copy written just now.
   const runId = crypto.randomBytes(8).toString('hex');
-  fs.writeFileSync(path.join(labDir, '_data/run.js'), `self.LAB_RUN = '${runId}';\n`);
+  fs.writeFileSync(path.join(labDir, 'data/run.js'), `self.LAB_RUN = '${runId}';\n`);
 
   // ---------- Stage 1: package integrity ----------
   {
@@ -135,7 +139,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
   }
 
   // ---------- Stages 2 to 4 need the browser lab ----------
-  fs.writeFileSync(path.join(labDir, '_data/cases.json'), JSON.stringify(cases));
+  fs.writeFileSync(path.join(labDir, 'data/cases.json'), JSON.stringify(cases));
   // The lab stays open until the report is written; every gate verdict below comes from Chrome.
   const labId = V.extensionId(JSON.parse(fs.readFileSync(path.join(labDir, 'manifest.json'), 'utf8')).key);
   const labRun = CONNECT ? { ctx: (await playwright.chromium.connectOverCDP(CONNECT)).contexts()[0], id: labId } : await launch(labDir);
@@ -280,9 +284,8 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
       else if (!native) object(5, "LanguageModel on the lab page is not Chrome's own", 'release not cleared');
     }
   } else if (ENGINE === 'lite') {
-    const engDir = path.join(__dirname, 'engine-ext');
-    fs.mkdirSync(path.join(engDir, '_data'), { recursive: true });
-    fs.writeFileSync(path.join(engDir, '_data/jobs.json'), JSON.stringify(cases.map((c) => ({ id: c.id, system: SYSTEM, prompt: prompts[c.id], schema: Tasks.schema(c, form), maxNew: 220 }))));
+    fs.mkdirSync(path.join(engDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(engDir, 'data/jobs.json'), JSON.stringify(cases.map((c) => ({ id: c.id, system: SYSTEM, prompt: prompts[c.id], schema: Tasks.schema(c, form), maxNew: 220 }))));
     const res = await withExtension(engDir, async (ctx, id) => {
       const page = await ctx.newPage();
       await page.goto(`chrome-extension://${id}/engine.html`);

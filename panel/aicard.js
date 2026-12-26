@@ -20,11 +20,21 @@ const DFAICard = (() => {
     if (now === was) return;
     await chrome.storage.session.set({ [ANSWERS_KEY]: now }).catch(() => {});
   }
-  // A page that loads again, or a tab that closes, takes its kept answers with it.
+  // A page that loads again, or a tab that closes, takes its kept answers with it. For the tab DevForge
+  // works on, boot.js decides, as it asks the page whether it is the same document. A tab that a panel
+  // in another window works on is dropped here only for another address: an in-page #link keeps it,
+  // and its own panel handles a reload.
+  const dropTab = (id) => keep((s) => DFAICache.dropTab(s, id));
+  const seen = new Map(); // tab id -> the last address this panel saw for it
   chrome.tabs.onUpdated.addListener((id, ch) => {
-    if (ch.status === 'loading') keep((s) => DFAICache.dropTab(s, id));
+    const nav = DFTabNav.kind(seen.get(id) || '', ch);
+    if (ch.url) seen.set(id, ch.url);
+    if (nav === 'page' && id !== DF.state.tabId) dropTab(id);
   });
-  chrome.tabs.onRemoved.addListener((id) => keep((s) => DFAICache.dropTab(s, id)));
+  chrome.tabs.onRemoved.addListener((id) => {
+    seen.delete(id);
+    dropTab(id);
+  });
 
   const strictness = () => (DFAIReport.STRICTNESS.includes(DF.state.settings.aiStrictness) ? DF.state.settings.aiStrictness : 'balanced');
   const gateEnv = () => ({ tabNames: DFGuide.CARDS.map((c) => c.name), cssSupports: (p, v) => CSS.supports(p, v) });
@@ -488,5 +498,5 @@ const DFAICard = (() => {
     return DFAIReport.aiStatus(await engineEnv(), { downloads: DF.state.settings.aiDownloads !== false, saveData });
   }
 
-  return { open, button, ENGINES, engineEnv, status };
+  return { open, button, ENGINES, engineEnv, status, dropTab };
 })();

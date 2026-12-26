@@ -40,7 +40,7 @@ with a profile kept only for this (Chrome 136 and later allow remote debugging o
    `chrome --remote-debugging-port=9222 --user-data-dir=<an empty folder>`. Never use your daily profile.
 2. In that Chrome, open `chrome://extensions`, switch on Developer mode, Load unpacked, and pick this
    kit's `lab-ext/` folder. Its id is always `gigbckbdobhakikegbammoipleefccch` (the manifest has a key).
-3. Run `node run.js --engine fake` once, so `lab-ext/_data/` exists, then open
+3. Run `node run.js --engine fake` once, so `lab-ext/data/` exists, then open
    `chrome-extension://gigbckbdobhakikegbammoipleefccch/lab.html`. It shows Chrome's AI status; if it says
    downloadable, click "Download Chrome's model" and wait for it to finish.
 4. Run `node run.js --engine chrome --connect http://127.0.0.1:9222`.
@@ -79,7 +79,7 @@ for the maintainer.
 | `../../lib/aigate.js` | DevForge's answer gate (verdicts: verified, verified with notes, blocked, abstain), the grader, the facts card and the planted mistakes. The release check loads it from the checkout under test, in Node and in the lab page |
 | `../../lib/aisnippets.js` | DevForge's vetted CSS snippets and broken variants for the preview check |
 | `../../lib/aitasks.js` | DevForge's task builders: the evidence, the prompt and the answer schema for each feature. `run.js` takes the prompt and schema from here |
-| `lab-ext/` | extension with DevForge's exact page policy; re-measures colours, runs the gate and preview checks in Chrome, and asks Chrome's model through `../../panel/aiengine.js`. `run.js` copies the DevForge files it needs into `lab-ext/_data/` on every run |
+| `lab-ext/` | extension with DevForge's exact page policy; re-measures colours, runs the gate and preview checks in Chrome, and asks Chrome's model through `../../panel/aiengine.js`. `run.js` copies the DevForge files it needs into `lab-ext/data/` on every run |
 | `verdict.js` | the verdict rules, including what counts as a real engine, and the lab's fixed extension id |
 | `engine-ext/` | extension with the 5.1 engine policy (`'wasm-unsafe-eval'`, Trusted Types on, one thread); runs Transformers.js with JSON-schema constrained output. `vendor/PATCHES.md` lists the changes to vendored files; `vendor/vendor-hashes.json` pins them |
 | `fetch-vendor.js` | rebuilds the engine files in `engine-ext/vendor/` from npm and checks them against the pins |

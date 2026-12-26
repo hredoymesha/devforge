@@ -14,7 +14,7 @@ const EXTENSION = ['manifest.json', 'background.js', 'sidepanel.html', 'sidepane
 // '0 Info' holds local plans and notes; it is git-ignored and never shipped.
 const SKIP_DIRS = new Set(['node_modules', '.git', 'release-out', 'dist', 'build', 'coverage', '0 Info']);
 // Files the AI release gate downloads or writes when it runs (see tools/ai-eval/.gitignore).
-const SKIP_PATHS = new Set(['tools/ai-eval/report', 'tools/ai-eval/lab-ext/_data', 'tools/ai-eval/engine-ext/_data', 'tools/ai-eval/engine-ext/vendor/ort', 'tools/ai-eval/engine-ext/vendor/transformers.min.js', 'tools/ai-eval/engine-ext/vendor/tjsso.js']);
+const SKIP_PATHS = new Set(['tools/ai-eval/report', 'tools/ai-eval/lab-ext/data', 'tools/ai-eval/engine-ext/data', 'tools/ai-eval/engine-ext/vendor/ort', 'tools/ai-eval/engine-ext/vendor/transformers.min.js', 'tools/ai-eval/engine-ext/vendor/tjsso.js']);
 // Windows and macOS write the last three into folders they show; .gitignore lists them too.
 const SKIP_FILE = /\.(zip|crx|pem|log|bak)$|^\.env|^\.DS_Store$|^Thumbs\.db$|^desktop\.ini$/i;
 const STAMP = new Date(2026, 0, 1, 0, 0, 0); // local fields, so the DOS time is the same everywhere

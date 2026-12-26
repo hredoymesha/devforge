@@ -565,7 +565,7 @@ function resetSelection(why) {
   treeSel = null;
   if (why) status(why, 'note');
 }
-async function restoreSelection() {
+async function restoreSelection(quiet) {
   // Only asks an agent that is already running; never injects into tabs we haven't used.
   try {
     const hnd = await exec(() =>
@@ -575,7 +575,7 @@ async function restoreSelection() {
       const d = await call('select', hnd);
       DF.state.h = d.h;
       DF.state.info = d;
-      status('Selected ' + d.selectors[0].selector, 'ok');
+      if (!quiet) status('Selected ' + d.selectors[0].selector, 'ok');
     }
   } catch (_) {
     /* restricted page or no access: nothing to restore */
@@ -584,6 +584,14 @@ async function restoreSelection() {
 const SELECTION_TABS = ['inspect', 'css', 'export', 'recreate'];
 chrome.tabs.onActivated.addListener(async () => {
   resetSelection();
+  // A load still unsettled on the tab behind can no longer be asked about; take it as a new page.
+  for (const [id, p] of navPending) {
+    if (p.kind !== 'unknown') continue;
+    docOrigin.delete(id);
+    DFAICard.dropTab(id);
+  }
+  navPending.clear();
+  hashStep = false;
   // The line named the part on the tab left behind; other messages (an export still running) stay.
   if (/^Selected /.test($('#status-text').textContent)) status('');
   try {
@@ -595,16 +603,61 @@ chrome.tabs.onActivated.addListener(async () => {
   if (SELECTION_TABS.includes(DF.state.tab) || DF.tabs.find((t) => t.id === DF.state.tab).perTab)
     show(DF.state.tab);
 });
-chrome.tabs.onUpdated.addListener((id, ch) => {
+const NAVIGATED = 'Page navigated: selection cleared. Live edits and capture were reset by the reload.';
+function pageChanged(id, quiet) {
+  agentReady.delete(id);
+  DFAICard.dropTab(id);
+  resetSelection(quiet ? '' : NAVIGATED);
+}
+// When a load that may have brought a new document completes, the page is asked: the same time origin
+// means the same document. Returns false when nothing on the page changed.
+async function settleNav(id, { kind: was, mark }, before) {
+  let now = null;
+  try {
+    if (DF.state.tabId === id) now = await exec(() => performance.timeOrigin);
+  } catch (_) {
+    /* restricted page or no access: take it as a new page */
+  }
+  // Compared with the origin noted before the load ended: a call into the new page made meanwhile must
+  // not make it look like the old one.
+  const same = now !== null && now === before;
+  // A tab that has said something since the load began (Builder: "the page went to another address")
+  // keeps its message, also when it comes while the selection is being restored.
+  const quiet = () => statusCount !== mark;
+  if (!same) {
+    if (now === null) docOrigin.delete(id);
+    else docOrigin.set(id, now);
+    if (was === 'unknown') pageChanged(id);
+    else if (!quiet()) status(NAVIGATED, 'note');
+    return true;
+  }
+  if (was === 'unknown') return false;
+  // pushState in a single-page app: the answers were about the old view, but the element may still be there.
+  await restoreSelection(true);
+  if (!quiet()) status('The page changed its address without loading again; the selection was kept if the element is still there.', 'note');
+  return true;
+}
+let hashStep = false;
+chrome.tabs.onUpdated.addListener(async (id, ch) => {
   if (id !== DF.state.tabId) return;
-  if (ch.status === 'loading') {
-    agentReady.delete(id);
-    resetSelection(
-      'Page navigated: selection cleared. Live edits and capture were reset by the reload.'
-    );
+  const nav = DFTabNav.kind(DF.state.url, ch);
+  if (ch.url) DF.state.url = ch.url;
+  if (nav !== 'none') hashStep = nav === 'hash';
+  // An in-page #link keeps the document, so the selection, live edits and answers all stay.
+  // A pushState already seen in this load has cleared the selection, so it must be restored at the end.
+  if (nav === 'unknown' && docOrigin.has(id)) navPending.set(id, navPending.get(id) || { kind: nav, mark: statusCount });
+  else if (nav === 'unknown' || nav === 'page') {
+    const ask = docOrigin.has(id);
+    pageChanged(id, ask);
+    if (ask) navPending.set(id, { kind: 'page', mark: statusCount });
   }
   if (ch.title) $('#target').textContent = ch.title.slice(0, 80);
-  if (ch.status === 'complete' && DF.state.tab === 'inspect') show('inspect');
+  if (ch.status !== 'complete') return;
+  const was = navPending.get(id);
+  const before = docOrigin.get(id);
+  navPending.delete(id);
+  const changed = was ? await settleNav(id, was, before) : !hashStep;
+  if (changed && DF.state.tab === 'inspect') show('inspect');
 });
 
 (async () => {

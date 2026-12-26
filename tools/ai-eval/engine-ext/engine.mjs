@@ -1,11 +1,11 @@
-// Answers every job in _data/jobs.json with the packaged engine, one at a time, single-threaded,
+// Answers every job in data/jobs.json with the packaged engine, one at a time, single-threaded,
 // constrained to the job's JSON schema. Results go to window.__results for the runner to collect.
 const q = new URLSearchParams(location.search);
 const MODEL = q.get('m') || 'onnx-community/Qwen3-0.6B-ONNX';
 const DTYPE = q.get('d') || 'quantized';
 window.__results = [];
 try {
-  const jobs = await (await fetch('_data/jobs.json')).json();
+  const jobs = await (await fetch('data/jobs.json')).json();
   const { AutoTokenizer, AutoModelForCausalLM, env } = await import('./vendor/transformers.min.js');
   const { StructuredOutputProcessor } = await import('./vendor/tjsso.js');
   env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL('vendor/ort/');

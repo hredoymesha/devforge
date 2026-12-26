@@ -77,7 +77,7 @@ test('the source ZIP leaves out installs, builds, archives and secrets', { skip:
 
 test('the AI release gate keeps its downloaded engine, run data and reports out of git and the source ZIP', { skip: !hasUnzip }, () => {
   const gate = path.join(root, 'tools/ai-eval');
-  const probes = ['report/probe/report.md', 'lab-ext/_data/probe.json', 'engine-ext/_data/probe.json', 'engine-ext/vendor/ort/probe.wasm', 'engine-ext/vendor/transformers.min.js', 'engine-ext/vendor/tjsso.js'];
+  const probes = ['report/probe/report.md', 'lab-ext/data/probe.json', 'engine-ext/data/probe.json', 'engine-ext/vendor/ort/probe.wasm', 'engine-ext/vendor/transformers.min.js', 'engine-ext/vendor/tjsso.js'];
   const made = [];
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'devforge-pkg-'));
   try {
@@ -90,7 +90,7 @@ test('the AI release gate keeps its downloaded engine, run data and reports out 
     }
     run(out);
     const list = names(path.join(out, `DevForge-${version}-source.zip`));
-    const generated = /^devforge\/tools\/ai-eval\/(report\/|lab-ext\/_data\/|engine-ext\/_data\/|engine-ext\/vendor\/(ort\/|transformers\.min\.js$|tjsso\.js$))/;
+    const generated = /^devforge\/tools\/ai-eval\/(report\/|lab-ext\/data\/|engine-ext\/data\/|engine-ext\/vendor\/(ort\/|transformers\.min\.js$|tjsso\.js$))/;
     assert.deepEqual(list.filter((n) => generated.test(n)), []);
     for (const keep of ['run.js', 'fetch-vendor.js', 'engine-ext/vendor/PATCHES.md', 'engine-ext/vendor/vendor-hashes.json', 'golden/cases.json']) assert.ok(list.includes('devforge/tools/ai-eval/' + keep), keep);
     if (fs.existsSync(path.join(root, '.git'))) {

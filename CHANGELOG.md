@@ -5,6 +5,15 @@
 Not released yet.
 
 ### Fixed
+- Panel: a click on an in-page link such as a heading's `#why-devforge` anchor was taken for a reload.
+  The panel said "Page navigated … reset by the reload", cleared the selection and dropped the AI
+  answer, though the page had not loaded again (Chrome reports these steps as a page load). A change
+  of the `#part` now keeps everything. When Chrome sends no address (a reload, or the same `#link`
+  again), the panel asks the page whether it is still the same document. After `history.pushState` in
+  a single-page app the answers go, but the picked element stays picked if it is still there.
+- AI release gate: the lab extension could not be switched on again, or reloaded, after a run. Chrome
+  refuses an unpacked extension with a folder whose name starts with `_`, and the kit wrote its run
+  files to `lab-ext/_data/`. They now go to `data/`, and a run removes the old folder.
 - Inspect: an element with Bootstrap utility classes such as `fw-semibold lh-1 text-balance` was
   labelled "Tailwind-style utility classes", because any class starting with `text-` or `bg-` counted
   as Tailwind. Only class names one framework has now count for it. Names both have (`flex`, `mb-3`,

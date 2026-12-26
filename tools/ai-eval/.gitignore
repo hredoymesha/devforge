@@ -1,6 +1,6 @@
 report/
-lab-ext/_data/
-engine-ext/_data/
+lab-ext/data/
+engine-ext/data/
 # Rebuilt from npm by fetch-vendor.js; only PATCHES.md and vendor-hashes.json are kept in git.
 engine-ext/vendor/ort/
 engine-ext/vendor/transformers.min.js

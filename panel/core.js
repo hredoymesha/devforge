@@ -155,7 +155,9 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastT);
   toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
+let statusCount = 0; // how many messages the line has shown, so a late one can tell if it would cover another
 function status(msg, kind) {
+  statusCount++;
   const s = $('#status');
   $('#status-text').textContent = msg || '';
   s.className = kind || '';
@@ -277,12 +279,18 @@ async function invokeAgent(name, args, version) {
   if (typeof df[name] !== 'function') return { ok: false, e: 'Unknown page call: ' + name };
   try {
     const v = await df[name](...args);
-    return { ok: true, v: v === undefined ? null : v };
+    // The document's time origin tells a same-document step (an in-page #link, pushState) from a new page.
+    return { ok: true, v: v === undefined ? null : v, t: performance.timeOrigin };
   } catch (e) {
     return { ok: false, e: e && e.message ? e.message : String(e) };
   }
 }
 const agentReady = new Set(); // tab ids where the agent is known to be injected
+// Per tab: the time origin of the document the agent last answered from. Not noted while a load that may
+// have brought a new document is being settled (boot.js), so a call into the new page cannot pass for
+// the old one.
+const docOrigin = new Map();
+const navPending = new Map(); // tab id -> { kind: 'unknown' or 'page', mark: statusCount then }, until the load completes
 async function injectAgent() {
   await exec(null, [], 'ISOLATED', AGENT_FILES);
   agentReady.add(DF.state.tabId);
@@ -297,6 +305,7 @@ async function call(name, ...args) {
   }
   if (!r) throw new Error('No response from the page (it may have navigated). Try again.');
   if (!r.ok) throw new Error(r.e);
+  if (typeof r.t === 'number' && !navPending.has(DF.state.tabId)) docOrigin.set(DF.state.tabId, r.t);
   return r.v;
 }
 const ensureAgent = () => call('ping');
