@@ -6141,7 +6141,77 @@ async function main() {
       panel = await openWith({ command: 'pick', windowId: win, age: 20000 });
       check('a command left from long ago does not start Pick', (await picking()) === false);
       await panel.close();
+      // The page still holds an element picked before the panel was closed. Showing it again must not cover
+      // the Pick line.
+      await env.sw.evaluate(async (t) => chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => { window.__DF.selectBySelector('p.note', 'css'); } }), tabId);
+      panel = await openWith({ command: 'pick', windowId: win });
+      const promptLine = await panel.textContent('#status-text');
+      check('the Pick shortcut line is not covered by the element the page kept', (await picking()) === true && /^Click an element on the page/.test(promptLine), promptLine);
+      await panel.evaluate(() => call('stopPick'));
+      await panel.close();
       await env.sw.evaluate(() => chrome.storage.local.remove('settings'));
+      await target.close();
+    }
+
+    /* ---------- Esc in the panel ends Pick and Builder placing ---------- */
+    if (run('PanelEsc')) {
+      const { panel, target, tabId } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      // A shortcut or a click in the panel leaves the keyboard in the panel, not on the page.
+      const modes = () => env.sw.evaluate(async (t) => (await chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => ({ picking: !!(window.__DF && window.__DF.kit.state.picking), placing: !!(window.__DF && window.__DF.builderState().placing) }) }))[0].result, tabId);
+      const line = () => panel.textContent('#status-text');
+      await panel.bringToFront();
+      await panel.click('#btn-pick');
+      await panel.waitForTimeout(500);
+      check('Pick from the panel button is on', (await modes()).picking === true);
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(600);
+      check('Esc pressed in the panel ends Pick and says so', (await modes()).picking === false && /^Picking cancelled/.test(await line()), (await line()) + ' ' + JSON.stringify(await modes()));
+      // The command palette is closed first; Pick stays on until the next Esc.
+      await panel.click('#btn-pick');
+      await panel.waitForTimeout(500);
+      await panel.keyboard.press('Control+k');
+      await panel.waitForTimeout(200);
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(400);
+      check('Esc closes the command palette first and leaves Pick on', (await modes()).picking === true && (await panel.evaluate(() => document.querySelector('#palette').hidden)) === true);
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(600);
+      check('the next Esc ends Pick', (await modes()).picking === false);
+      // Builder: "Place on page" was clicked in the panel, so Esc comes to the panel.
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card[data-section="hero"]', { timeout: 10000 });
+      await panel.click('.build-card[data-section="hero"] >> text=Place on page');
+      await panel.waitForTimeout(600);
+      check('Builder placing is on', (await modes()).placing === true);
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(600);
+      check('Esc pressed in the panel ends placing, adds nothing and says so', (await modes()).placing === false && (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 0 && /^Placing cancelled/.test(await line()), (await line()) + ' ' + JSON.stringify(await modes()));
+      // With nothing going on, Esc leaves the line alone.
+      await panel.evaluate(() => status('kept line'));
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(400);
+      check('Esc with no Pick or placing changes nothing', (await line()) === 'kept line');
+      // A pick finished on the page needs no Esc: a later Esc in the panel says nothing.
+      await panel.click('#btn-pick');
+      await panel.waitForTimeout(500);
+      // Clicked without bringing the page to the front: beside a real side panel no tab changes, and a tab
+      // change would end the mode by itself.
+      await target.click('p.note');
+      await panel.waitForFunction(() => /^Selected /.test(document.querySelector('#status-text').textContent), null, { timeout: 5000 }).catch(() => {});
+      const picked = await line();
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(400);
+      check('after a pick on the page, Esc in the panel leaves the "Selected" line', /^Selected /.test(picked) && (await line()) === picked, picked + ' / ' + (await line()));
+      // A reload ends Pick with the old page; a later Esc has nothing to end.
+      await panel.click('#btn-pick');
+      await panel.waitForTimeout(500);
+      await target.reload();
+      await panel.waitForFunction(() => /^Page navigated/.test(document.querySelector('#status-text').textContent), null, { timeout: 8000 }).catch(() => {});
+      const navLine = await line();
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(500);
+      check('after a reload, Esc in the panel leaves the line alone', /^Page navigated/.test(navLine) && (await line()) === navLine, navLine + ' / ' + (await line()));
+      await panel.close();
       await target.close();
     }
 

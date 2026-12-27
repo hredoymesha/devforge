@@ -470,8 +470,10 @@ palIn.addEventListener('keydown', (e) => {
     e.preventDefault();
     runPal(palItems[palSel]);
   }
-  else if (e.key === 'Escape') closePal();
-  else if (e.key === 'Tab') e.preventDefault(); // keep focus inside the dialog
+  else if (e.key === 'Escape') {
+    e.preventDefault();
+    closePal();
+  } else if (e.key === 'Tab') e.preventDefault(); // keep focus inside the dialog
 });
 pal.addEventListener('click', (e) => {
   if (e.target === pal) closePal();
@@ -502,6 +504,11 @@ const comboOf = (e) =>
     .filter(Boolean)
     .join('+');
 document.addEventListener('keydown', (e) => {
+  // The palette and menus use Esc first.
+  if (e.key === 'Escape' && pageMode && !e.defaultPrevented) {
+    e.preventDefault();
+    return guard(endPageMode)();
+  }
   if (e.target.matches && e.target.matches('input[readonly]')) return;
   const combo = comboOf(e);
   if (combo === 'Ctrl+K') {
@@ -533,6 +540,8 @@ chrome.runtime.onMessage.addListener((raw, sender) => {
   // Anything that is not exactly one of the expected shapes from the expected sender is dropped.
   const m = DFSafe.checkPanelMessage(raw, sender, chrome.runtime.id, DF.state.tabId);
   if (!m) return;
+  // Pick or placing ended on the page itself.
+  if (m.type === 'df:selected' || m.type === 'df:pick-cancelled' || (m.type === 'df:builder' && ['inserted', 'cancelled', 'failed'].includes(m.event))) pageMode = null;
   if (m.type === 'df:selected') {
     call('select', m.handle)
       .then((d) => {
@@ -549,6 +558,7 @@ chrome.runtime.onMessage.addListener((raw, sender) => {
 
 /* ---------- tab/page changes invalidate selection ---------- */
 function resetSelection(why) {
+  pageMode = null;
   DF.state.h = null;
   DF.state.info = null;
   DF.state.xray = false;

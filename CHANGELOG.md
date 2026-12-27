@@ -34,6 +34,13 @@ Not released yet.
   and nothing was picked. The clean-up of temporary data, which runs each time the panel opens unless
   Settings say otherwise, could empty session storage before the panel read the command there. The
   command is now read first.
+- Panel: Esc did not cancel Pick or the Builder's "Place on page" when they were started from the panel
+  or with the Pick shortcut, though the panel said "Esc cancels". Only the page listened for Esc, and
+  the keyboard was still in the panel. The panel now passes Esc on; the command palette still closes
+  first.
+- Panel: when the Pick shortcut opened the panel on a page with an element already picked, the line
+  showed that element ("Selected ...") instead of the Pick prompt. The selection shown again no
+  longer covers a newer message.
 - AI answers and CSS: "Show the element on the page" only drew the box. An element below the fold
   stayed out of sight, nothing was said, and the panel kept the earlier selection. It now selects the
   element, scrolls it into view and says "Selected …", as the element links on the Perf tab do.

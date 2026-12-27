@@ -635,9 +635,28 @@ function needsSelection() {
     h('button', { class: 'primary', on: { click: startPick } }, '⌖ Pick an element')
   );
 }
+// Pick and Builder placing listen for Esc on the page, but a shortcut or a click in the panel leaves the
+// keyboard in the panel. While one of them is on ('pick' or 'place'), the panel passes Esc on.
+let pageMode = null;
+// Noted before the call: a click on the page can be reported before the call's answer arrives.
 async function startPick() {
-  await call('startPick');
+  pageMode = 'pick';
+  await call('startPick').catch((e) => {
+    pageMode = null;
+    throw e;
+  });
   status('Click an element on the page. Esc cancels.');
+}
+async function endPageMode() {
+  const mode = pageMode;
+  pageMode = null;
+  if (mode === 'pick') {
+    await call('stopPick');
+    status('Picking cancelled');
+  } else if (mode === 'place') {
+    await call('builderStopPlacing');
+    status('Placing cancelled');
+  }
 }
 
 // Save to workspace

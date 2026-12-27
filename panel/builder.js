@@ -145,7 +145,12 @@ registerTab('build', 'Builder', async (v) => {
 
   async function placeOnPage(s) {
     try {
-      await call('builderStartPlacing', await specFor(s), { where: B.where });
+      const spec = await specFor(s);
+      pageMode = 'place';
+      await call('builderStartPlacing', spec, { where: B.where }).catch((e) => {
+        pageMode = null;
+        throw e;
+      });
       await twNote(s);
       stateLine.textContent = 'Move the mouse over the page. A blue line shows where "' + s.name + '" will go. Click to place it, or press Esc to cancel.';
       status('Click on the page to place the section. Esc cancels.');
@@ -592,7 +597,11 @@ registerTab('build', 'Builder', async (v) => {
         guard(async () => {
           const spec = builderSavedSpec(r.value);
           if (where === 'click') {
-            await call('builderStartPlacing', spec, { where: B.where });
+            pageMode = 'place';
+            await call('builderStartPlacing', spec, { where: B.where }).catch((e) => {
+              pageMode = null;
+              throw e;
+            });
             status('Click on the page where ' + r.value.name + ' should go. Esc cancels.');
           } else {
             await call('builderInsert', spec, {});

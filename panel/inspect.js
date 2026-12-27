@@ -385,10 +385,10 @@ function nodeRow(n, depth) {
   wrap.append(row, kids);
   return wrap;
 }
-function setSelection(d, row) {
+function setSelection(d, row, quiet) {
   DF.state.h = d.h;
   DF.state.info = d;
-  if (d.selectors && d.selectors[0]) status('Selected ' + d.selectors[0].selector, 'ok');
+  if (!quiet && d.selectors && d.selectors[0]) status('Selected ' + d.selectors[0].selector, 'ok');
   if (treeSel) treeSel.classList.remove('sel');
   if (row) {
     row.classList.add('sel');
@@ -662,6 +662,8 @@ async function inspectSearch() {
   }
 }
 registerTab('inspect', 'Inspect', async (v) => {
+  // A line written while the tab is drawn, such as the Pick prompt, is newer than a selection shown again.
+  const mark = statusCount;
   if (!DF.state.settings.onboarded)
     v.append(
       h(
@@ -760,7 +762,7 @@ registerTab('inspect', 'Inspect', async (v) => {
     tree.append(h('div', { class: 't-txt' }, '<html>'), holder);
     holder.append(...top.map((n) => nodeRow(n, 0)));
     const sel = await call('selectedHandle');
-    if (sel && !DF.state.info) setSelection(await call('select', sel));
+    if (sel && !DF.state.info) setSelection(await call('select', sel), null, statusCount !== mark);
     else if (DF.state.info) renderDetails();
     const pi = await call('pageInfo');
     tree.before(
