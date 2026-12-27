@@ -2,16 +2,6 @@
 // (which scripts block the main thread) and a frame-rate profiler. Data comes from agent/vitals.js.
 const RATING_LABEL = { good: 'Good', ni: 'Needs work', poor: 'Poor' };
 
-function selectAndShow(hnd) {
-  return async () => {
-    if (!hnd) return toast('That element is no longer in the page.');
-    const d = await call('select', hnd);
-    DF.state.h = d.h;
-    DF.state.info = d;
-    await call('highlight', hnd);
-    toast('Selected ' + d.selectors[0].selector);
-  };
-}
 const elLink = (el) =>
   el
     ? h(

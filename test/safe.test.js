@@ -100,6 +100,9 @@ test('the panel only accepts well-formed messages from the expected sender', () 
   assert.equal(ok({ type: 'df:selected', handle: 'h1-k3x9a0qz' }, { id: own, tab: { id: 8 } }), null);
   assert.equal(ok({ type: 'df:selected', handle: 'h1-k3x9a0qz' }, { id: own }), null, 'a selection must come from a tab');
   assert.equal(ok({ type: 'df:command', command: 'pick' }, { id: own, tab }), null, 'a content script cannot issue panel commands');
+  assert.deepEqual(ok({ type: 'df:command', command: 'pick', windowId: 17 }, { id: own }), { type: 'df:command', command: 'pick', windowId: 17 }, 'the window a command is for is kept');
+  assert.deepEqual(ok({ type: 'df:command', command: 'pick', windowId: null }, { id: own }), { type: 'df:command', command: 'pick' });
+  for (const windowId of ['17', -1, 1.5, NaN, Infinity, {}, [17]]) assert.equal(ok({ type: 'df:command', command: 'pick', windowId }, { id: own }), null, 'bad window ' + String(windowId));
   // malformed payloads
   for (const bad of [null, undefined, 'x', 5, {}, { type: 5 }, { type: 'df:unknown' }, { type: 'df:selected' }, { type: 'df:selected', handle: '<img onerror=1>' }, { type: 'df:selected', handle: 'h' }, { type: 'df:selected', handle: 'h1234567890123-k3x9a0qz' }, { type: 'df:selected', handle: 'h12' }, { type: 'df:selected', handle: 'h12-k3x9' }, { type: 'df:selected', handle: 'h12-K3X9A0QZ' }, { type: 'df:selected', handle: 'h12-k3x9a0qz0' }, { type: 'df:selected', handle: { toString: () => 'h1' } }, { type: 'df:command', command: 'delete-everything' }, { type: 'df:command' }])
     assert.equal(ok(bad, { id: own, tab }), null, JSON.stringify(bad));

@@ -47,7 +47,7 @@ async function homeGlance(box) {
     // In limited mode the page in front can be allowed with one click. The click is the request, so
     // nothing is granted by a page or by a timer.
     // Read the tab without activeTab(), which also changes the page DevForge is working on.
-    const tab = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).then((list) => list[0] || null, () => null);
+    const tab = await frontTab().catch(() => null);
     const origin = tab ? DFSiteAccess.originOf(tab.url) : null;
     const offered = s.allowAllSites === false && origin && !(s.siteAllowlist || []).includes(origin);
     return card(

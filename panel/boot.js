@@ -521,7 +521,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ---------- messages from the page agent / background ---------- */
-function runCommand(command) {
+async function runCommand(command, windowId) {
+  // A shortcut or menu click in another window is for the panel there; its waiting copy stays for it.
+  const own = await ownWindow();
+  if (windowId != null && own != null && windowId !== own) return;
   chrome.storage.session.remove('pendingCommand').catch(() => {});
   if (command === 'pick') guard(pickNow)();
   else if (command === 'inspect-context') guard(inspectContextTarget)();
@@ -540,7 +543,7 @@ chrome.runtime.onMessage.addListener((raw, sender) => {
       })
       .catch((e) => status(e.message, 'err'));
   } else if (m.type === 'df:pick-cancelled') status('Picking cancelled');
-  else if (m.type === 'df:command') runCommand(m.command);
+  else if (m.type === 'df:command') runCommand(m.command, m.windowId);
   else if (m.type === 'df:builder') builderMessage(m);
 });
 
@@ -572,7 +575,10 @@ async function restoreSelection(quiet) {
   }
 }
 const SELECTION_TABS = ['inspect', 'css', 'export', 'recreate'];
-chrome.tabs.onActivated.addListener(async () => {
+chrome.tabs.onActivated.addListener(async ({ windowId }) => {
+  // A tab chosen in another window is that window's business; this panel stays on its own tab.
+  const own = await ownWindow();
+  if (own != null && windowId !== own) return;
   resetSelection();
   // A load still unsettled on the tab behind can no longer be asked about; take it as a new page.
   for (const [id, p] of navPending) {
@@ -671,6 +677,12 @@ chrome.tabs.onUpdated.addListener(async (id, ch) => {
   applyTheme();
   DFStore.setIssueHandler(noteIgnored);
   await DFKeep.initSalt().catch(() => {});
+  // A shortcut or context-menu click may have opened the panel just now. Its command is read before
+  // the clean-up below, which empties session storage, and only if it is fresh.
+  const parked = await chrome.storage.session.get('pendingCommand').then(
+    ({ pendingCommand: p }) => (p && Date.now() - p.at < 10000 ? p : null),
+    () => null
+  );
   DFKeep.autoRun(DF.state.settings).catch(() => {});
   try {
     await activeTab();
@@ -681,11 +693,5 @@ chrome.tabs.onUpdated.addListener(async (id, ch) => {
   const start = DF.state.settings.startTab === 'last' && DF.tabs.some((t) => t.id === last) ? last : 'home';
   // Start-up waits on storage and the page; a tab picked in the meantime (a click, a shortcut) wins.
   if (!DF.state.tab) show(start);
-  // A shortcut or context-menu click may have opened the panel just now.
-  try {
-    const { pendingCommand: p } = await chrome.storage.session.get('pendingCommand');
-    if (p && Date.now() - p.at < 10000) runCommand(p.command);
-  } catch (_) {
-    /* no pending command */
-  }
+  if (parked) await runCommand(parked.command, parked.windowId);
 })();

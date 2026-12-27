@@ -24,6 +24,19 @@ Not released yet.
   off at once, so a click on the page picked nothing. The page held one port that reached every open
   DevForge panel, and the panel for the other window closed it. The panel now opens the port into its
   own tab, so each window's modes work, and a mode still ends when its panel closes.
+- Panel: with DevForge open in two windows, opening or switching a tab in one window moved the other
+  window's panel onto that tab. Its selection was cleared with a "Page navigated" note, the AI answer
+  went, and its next action ran on the other window's page. Each panel now works on the tab in front
+  in its own window, whichever window was used last, and tab changes in other windows leave it alone.
+  The Pick shortcut and "Inspect with DevForge" now reach only the panel in the window they were used
+  in; before, the other window's panel started picking too.
+- Panel: when the Pick shortcut or "Inspect with DevForge" opened the panel, the command could be lost
+  and nothing was picked. The clean-up of temporary data, which runs each time the panel opens unless
+  Settings say otherwise, could empty session storage before the panel read the command there. The
+  command is now read first.
+- AI answers and CSS: "Show the element on the page" only drew the box. An element below the fold
+  stayed out of sight, nothing was said, and the panel kept the earlier selection. It now selects the
+  element, scrolls it into view and says "Selected …", as the element links on the Perf tab do.
 - AI answers: "TTFB 1.60 s, rated poor" passed the check when DevForge had rated TTFB "needs
   improvement", because the check only told good from not good. A "rated …" phrase must now use the
   same word DevForge gave. Plain words such as "slow" or "an issue" still only need to match good or

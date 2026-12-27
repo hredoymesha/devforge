@@ -25,12 +25,13 @@ chrome.runtime.onInstalled.addListener(() => {
 /*
  * The panel may not be running yet when a command arrives (it is opened by the very same gesture),
  * so a plain runtime message would usually be lost. The command is parked in session storage, where
- * the panel picks it up on boot, and also broadcast for a panel that is already open.
+ * the panel picks it up on boot, and also broadcast for a panel that is already open. Each window has
+ * its own panel, so the command names the window it came from.
  */
-function handOver(command) {
-  const pending = { command, at: Date.now() };
+function handOver(command, windowId) {
+  const pending = { command, at: Date.now(), windowId };
   chrome.storage.session.set({ pendingCommand: pending }).catch(() => {});
-  chrome.runtime.sendMessage({ type: 'df:command', command }).catch(() => {
+  chrome.runtime.sendMessage({ type: 'df:command', command, windowId }).catch(() => {
     /* no panel listening yet: it will read pendingCommand when it starts */
   });
 }
@@ -45,11 +46,11 @@ function openPanel(tab) {
 chrome.commands.onCommand.addListener((command, tab) => {
   if (command !== 'pick-element') return;
   openPanel(tab);
-  handOver('pick');
+  handOver('pick', tab && tab.windowId);
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== MENU_INSPECT) return;
   openPanel(tab);
-  handOver('inspect-context');
+  handOver('inspect-context', tab && tab.windowId);
 });

@@ -486,7 +486,7 @@ function explainButton(prop) {
     () => ({
       title: 'Explain ' + prop,
       task: () => DFAIEvidence.css(handle, prop),
-      reveal: () => call('select', handle),
+      reveal: selectAndShow(handle),
     }),
     (card, b) => b.closest('.card').append(card),
     { class: 'css-explain', 'aria-label': 'Explain ' + prop }

@@ -789,7 +789,11 @@ async function main() {
       const allowed = await panel.evaluate(() => exec(() => 1).then(() => 'ran', (e) => e.message));
       check('switched off: a listed site works again', allowed === 'ran', allowed);
       await panel.check('#set-allsites');
-      check('the setting survives a reload of the panel', (await panel.evaluate(async () => (await chrome.storage.local.get('settings')).settings.allowAllSites)) === true);
+      // The change is saved a moment after the click.
+      const saved = await panel
+        .waitForFunction(async () => ((await chrome.storage.local.get('settings')).settings || {}).allowAllSites === true, null, { timeout: 5000 })
+        .then(() => true, () => false);
+      check('the setting survives a reload of the panel', saved);
       await target.close();
       await panel.close();
     }
@@ -6043,6 +6047,165 @@ async function main() {
       await b.panel.close();
       await a.target.close();
       await b.target.close();
+    }
+
+    /* ---------- "Show the element" brings the element into view and says what it selected ---------- */
+    if (run('RevealShow')) {
+      const { panel, target, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      const until = (f, ms = 15000) => panel.waitForFunction(f, undefined, { timeout: ms }).catch(() => {});
+      // The paragraph sits far below the first screen, as on a long page.
+      await target.evaluate(() => {
+        const gap = document.createElement('div');
+        gap.style.height = '4000px';
+        document.querySelector('p.note').before(gap);
+      });
+      const pickNote = () =>
+        panel.evaluate(async () => {
+          const d = await call('selectBySelector', 'p.note');
+          DF.state.h = d.h;
+          DF.state.info = d;
+        });
+      const showFrom = async (box) => {
+        await until((b) => [...document.querySelectorAll(b + ' .ai-card button')].some((x) => x.textContent === 'Evidence'));
+        await panel.evaluate((b) => [...document.querySelectorAll(b + ' .ai-card button')].find((x) => x.textContent === 'Evidence').click(), box);
+        await until((b) => [...document.querySelectorAll(b + ' .ai-card button')].some((x) => /Show the element/.test(x.textContent)));
+        // Something else is selected meanwhile, and the page is back at the top.
+        await panel.evaluate(async () => {
+          const d = await call('selectBySelector', 'h1');
+          DF.state.h = d.h;
+          DF.state.info = d;
+          document.querySelector('#toast').textContent = '';
+        });
+        await target.evaluate(() => window.scrollTo(0, 0));
+        await panel.evaluate((b) => [...document.querySelectorAll(b + ' .ai-card button')].find((x) => /Show the element/.test(x.textContent)).click(), box);
+        await panel.waitForTimeout(1200);
+        const top = await target.evaluate(() => {
+          const r = document.querySelector('p.note').getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight };
+        });
+        const ui = await panel.evaluate(() => ({ toast: document.querySelector('#toast').textContent, sel: DF.state.info && DF.state.info.selectors[0].selector }));
+        return { ...top, ...ui };
+      };
+
+      // Older Chrome scrolls it to the bottom edge and rounds it a pixel past it; it is still in sight.
+      const onScreen = (r) => r.top >= 0 && (r.top + r.bottom) / 2 < r.vh;
+
+      await pickNote();
+      await panel.evaluate(() => show('css'));
+      await until(() => document.querySelector('#view .css-explain'));
+      await panel.evaluate(() => document.querySelector('#view .css-explain').click());
+      const css = await showFrom('#view');
+      check('CSS card: "Show the element" scrolls the page to it', onScreen(css), JSON.stringify(css));
+      check('CSS card: "Show the element" selects it and says so', css.sel === 'p.note' && /^Selected p\.note/.test(css.toast), JSON.stringify(css));
+
+      await pickNote();
+      await panel.evaluate(() => show('ai'));
+      await until(() => document.querySelector('#ai-ask-q'));
+      await panel.fill('#ai-ask-q', 'Why is this paragraph grey?');
+      await panel.click('#ai-ask');
+      const ask = await showFrom('#ai-ask-answer');
+      check('AI tab: "Show the element" on an answer scrolls the page to it', onScreen(ask), JSON.stringify(ask));
+      check('AI tab: "Show the element" selects it and says so', ask.sel === 'p.note' && /^Selected p\.note/.test(ask.toast), JSON.stringify(ask));
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
+    /* ---------- a shortcut that opens the panel still gets its command, whatever the clean-up does ---------- */
+    if (run('ParkedCommand')) {
+      const target = await env.ctx.newPage();
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      const tabId = await env.sw.evaluate(async (u) => (await chrome.tabs.query({ url: u }))[0].id, target.url());
+      const win = await env.sw.evaluate(async (t) => (await chrome.tabs.get(t)).windowId, tabId);
+      const picking = () => env.sw.evaluate(async (t) => (await chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => !!(window.__DF && window.__DF.kit.state.picking) }))[0].result, tabId);
+      const openWith = async (pending) => {
+        await env.sw.evaluate(() => chrome.storage.local.set({ settings: { tempCleanup: 'close' } }));
+        await env.sw.evaluate(({ age = 0, ...p }) => chrome.storage.session.set({ pendingCommand: { ...p, at: Date.now() - age } }), pending);
+        const panel = await env.ctx.newPage();
+        // The side panel works on the page in front; reading storage is made slow, as on a busy computer.
+        await panel.addInitScript((id) => {
+          chrome.tabs.query = async () => [await chrome.tabs.get(id)];
+          const get = chrome.storage.session.get.bind(chrome.storage.session);
+          chrome.storage.session.get = (keys, ...rest) => (keys === 'pendingCommand' ? new Promise((done) => setTimeout(done, 1500)).then(() => get(keys, ...rest)) : get(keys, ...rest));
+        }, tabId);
+        await panel.goto(`chrome-extension://${env.id}/sidepanel.html`);
+        await panel.waitForTimeout(4500);
+        return panel;
+      };
+      let panel = await openWith({ command: 'pick', windowId: win });
+      check('the Pick shortcut that opened the panel starts Pick, with clean-up on each open', (await picking()) === true, await panel.textContent('#status-text'));
+      await panel.evaluate(() => call('stopPick'));
+      await panel.close();
+      panel = await openWith({ command: 'pick', windowId: win + 1000 });
+      check('a Pick shortcut used in another window does not start Pick in a panel opening here', (await picking()) === false);
+      await panel.close();
+      panel = await openWith({ command: 'pick', windowId: win, age: 20000 });
+      check('a command left from long ago does not start Pick', (await picking()) === false);
+      await panel.close();
+      await env.sw.evaluate(() => chrome.storage.local.remove('settings'));
+      await target.close();
+    }
+
+    /* ---------- the panel works on its own window's tab, whatever window was used last ---------- */
+    if (run('OwnWindow')) {
+      const { panel, tabId, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      // As a real side panel sees it: the last focused window is whichever window was used last, while
+      // the panel's own window holds the tab it was opened on.
+      const panelWin = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
+      await panel.evaluate(
+        ({ id, win, self }) => {
+          // In this test every page shares one window. While the panel page itself is in front there, the tab
+          // the panel works on stands for the one in front, as it would beside a real side panel.
+          const front = async (w) => {
+            const t = w.tabs.find((x) => x.active);
+            return t && t.id === self ? [await chrome.tabs.get(id)] : t ? [t] : [];
+          };
+          chrome.tabs.query = async (q) => (q && q.lastFocusedWindow ? front(await chrome.windows.getLastFocused({ populate: true })) : q && q.windowId != null ? front(await chrome.windows.get(q.windowId, { populate: true })) : [await chrome.tabs.get(id)]);
+        },
+        { id: tabId, win: panelWin, self: await panel.evaluate(async () => (await chrome.tabs.getCurrent()).id) }
+      );
+      await panel.evaluate(async () => {
+        const d = await call('selectBySelector', 'p.note');
+        DF.state.h = d.h;
+        DF.state.info = d;
+        status('Selected ' + d.selectors[0].selector, 'ok');
+        show('ai');
+      });
+      // An answer on the AI tab is about this window's page; another window must not take it away.
+      await panel.waitForFunction(() => document.querySelector('.ai-page-q button'), null, { timeout: 15000 });
+      await panel.evaluate(() => [...document.querySelectorAll('.ai-page-q button')].find((b) => /slowest network/.test(b.textContent)).click());
+      await panel.waitForFunction(() => document.querySelector('#ai-ask-answer .ai-card'), null, { timeout: 15000 });
+      // Another window opens with a page of its own and takes the focus.
+      const other = await env.sw.evaluate(async (u) => {
+        const w = await chrome.windows.create({ url: u, focused: true });
+        return { win: w.id, tab: w.tabs[0].id };
+      }, `http://127.0.0.1:${fx.demo.port}/`);
+      await panel.waitForTimeout(2500);
+      const after = await panel.evaluate(async () => ({ tabId: DF.state.tabId, h: DF.state.h, status: document.querySelector('#status-text').textContent, cards: document.querySelectorAll('#ai-ask-answer .ai-card').length, agent: await call('selectedHandle').catch((e) => 'error: ' + e.message), worksOn: DF.state.tabId }));
+      check('another window opening a tab leaves this panel on its own tab', after.tabId === tabId && after.worksOn === tabId, JSON.stringify({ tabId, other, after }));
+      check('another window opening a tab keeps this panel\'s selection and says nothing', !!after.h && after.h === after.agent && /^Selected p\.note/.test(after.status), JSON.stringify(after));
+      check('another window opening a tab keeps the answer on this panel\'s AI tab', after.cards === 1, JSON.stringify(after));
+      // The Pick shortcut or "Inspect with DevForge" in the other window is for that window's panel only.
+      const picking = () => env.sw.evaluate(async (t) => (await chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => !!(window.__DF && window.__DF.kit.state.picking) }))[0].result, tabId);
+      await env.sw.evaluate((w) => self.handOver('pick', w), other.win);
+      await panel.waitForTimeout(1500);
+      check('the Pick shortcut used in another window does not start Pick in this panel', (await picking()) === false);
+      await env.sw.evaluate(() => chrome.storage.session.set({ pendingCommand: { command: 'pick', at: Date.now(), windowId: -5 } }));
+      await panel.evaluate((w) => runCommand('pick', w), other.win);
+      await panel.waitForTimeout(800);
+      const pending = await env.sw.evaluate(async () => (await chrome.storage.session.get('pendingCommand')).pendingCommand || null);
+      check("a command for another window leaves that window's waiting command alone", (await picking()) === false && !!pending, JSON.stringify(pending));
+      await env.sw.evaluate((w) => self.handOver('pick', w), panelWin);
+      await panel.waitForTimeout(1500);
+      check('the Pick shortcut used in this window still starts Pick here', (await picking()) === true);
+      await panel.evaluate(() => call('stopPick'));
+      await env.sw.evaluate((w) => chrome.windows.remove(w), other.win);
+      // A tab switch in the panel's own window still clears the selection, as before.
+      const mine = await env.ctx.newPage();
+      await panel.waitForTimeout(1500);
+      check('a tab switch in the panel\'s own window still clears the selection', (await panel.evaluate(() => DF.state.h)) == null);
+      await mine.close();
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
     }
 
     /* ---------- an in-page #link or pushState is not a reload ---------- */

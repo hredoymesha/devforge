@@ -327,7 +327,7 @@ registerTab('ai', 'AI', async (v) => {
     kept.spec = kept.card = null;
     if (!q) return askOut.append(h('div', { class: 'sev-info' }, 'Type a question first.'));
     if (!handle) return askOut.append(h('div', { class: 'sev-info' }, 'Select an element first (Pick).'));
-    openCard({ title: 'Ask: ' + q, task: () => DFAIEvidence.ask(handle, q), reveal: () => call('select', handle) });
+    openCard({ title: 'Ask: ' + q, task: () => DFAIEvidence.ask(handle, q), reveal: selectAndShow(handle) });
   };
   // Ready-made questions about the whole page; they need no picked element.
   const askPage = (question, task) => h('button', { type: 'button', on: { click: () => openCard({ title: question, task }) } }, question);

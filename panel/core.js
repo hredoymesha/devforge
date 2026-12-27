@@ -181,9 +181,21 @@ function versionLabel() {
   return m.version_name || m.version;
 }
 
+// The side panel belongs to one window and works on the tab in front there, also while another
+// window was used last. If Chrome cannot say which window it is, the window used last.
+let panelWindow;
+async function ownWindow() {
+  if (panelWindow === undefined) panelWindow = await chrome.windows.getCurrent().then((w) => w.id, () => null);
+  return panelWindow;
+}
+async function frontTab() {
+  const win = await ownWindow();
+  const [t] = await chrome.tabs.query(win == null ? { active: true, lastFocusedWindow: true } : { active: true, windowId: win });
+  return t || null;
+}
 // page RPC. All calls run in the extension's isolated world in the active tab.
 async function activeTab() {
-  const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const t = await frontTab();
   if (!t) throw new Error('No active tab.');
   noteSite(t.url);
   if (DF.state.tabId !== t.id) agentReady.delete(DF.state.tabId);
@@ -312,6 +324,17 @@ function linkPage(tabId) {
   } catch (_) {
     /* the tab closed */
   }
+}
+// Selects an element the panel kept a handle for, scrolls the page to it and says what was selected.
+function selectAndShow(hnd) {
+  return async () => {
+    if (!hnd) return toast('That element is no longer in the page.');
+    const d = await call('select', hnd);
+    DF.state.h = d.h;
+    DF.state.info = d;
+    await call('highlight', hnd);
+    toast('Selected ' + d.selectors[0].selector);
+  };
 }
 async function call(name, ...args) {
   let r = await exec(invokeAgent, [name, args, AGENT_VERSION]);
