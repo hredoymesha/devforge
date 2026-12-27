@@ -655,7 +655,7 @@ async function endPageMode() {
     status('Picking cancelled');
   } else if (mode === 'place') {
     await call('builderStopPlacing');
-    status('Placing cancelled');
+    builderPlacingCancelled();
   }
 }
 

@@ -43,12 +43,18 @@ const BUILDER_AWAY = {
   gone: 'the page drew that part again without the spot it was in',
   keeps: 'the page keeps removing it',
 };
+// Placing ended without a section: the hint about moving the mouse over the page goes too.
+function builderPlacingCancelled() {
+  status('Placing cancelled');
+  const hint = $('#build-state');
+  if (hint) hint.textContent = '';
+}
 // Called from panel/boot.js when the page reports that a section was placed or placing ended.
 function builderMessage(m) {
   if (m.event === 'inserted') {
     status('Section added. Reload the page to remove everything Builder added.', 'ok');
     if (DF.state.tab === 'build') show('build');
-  } else if (m.event === 'cancelled') status('Placing cancelled');
+  } else if (m.event === 'cancelled') builderPlacingCancelled();
   else if (m.event === 'moved') {
     status('Section moved. Undo puts it back.', 'ok');
     if (DF.state.tab === 'build' && builderRefresh) builderRefresh().catch(showError);

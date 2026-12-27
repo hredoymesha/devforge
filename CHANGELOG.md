@@ -37,7 +37,8 @@ Not released yet.
 - Panel: Esc did not cancel Pick or the Builder's "Place on page" when they were started from the panel
   or with the Pick shortcut, though the panel said "Esc cancels". Only the page listened for Esc, and
   the keyboard was still in the panel. The panel now passes Esc on; the command palette still closes
-  first.
+  first. After a cancel, by either Esc, the Builder no longer keeps telling you to move the mouse over
+  the page.
 - Panel: when the Pick shortcut opened the panel on a page with an element already picked, the line
   showed that element ("Selected ...") instead of the Pick prompt. The selection shown again no
   longer covers a newer message.

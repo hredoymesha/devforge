@@ -36,6 +36,17 @@ function check(name, ok, detail = '') {
   console.log((ok ? '  ok   ' : '  FAIL ') + name + (ok || !detail ? '' : '\n         ' + String(detail).slice(0, 500)));
 }
 
+// Waits until f, run in the page, gives a true value. page.waitForFunction cannot do this for an async f:
+// it takes the promise as the answer and returns at once. True if f got there before ms ran out.
+async function settled(page, f, arg, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await page.evaluate(f, arg)) return true;
+    if (Date.now() > end) return false;
+    await page.waitForTimeout(100);
+  }
+}
+
 // opts.bfcache: Playwright turns the back/forward cache off by default; real Chrome has it on.
 async function launch(extDir, profile, opts = {}) {
   const ctx = await chromium.launchPersistentContext(profile, {
@@ -790,9 +801,7 @@ async function main() {
       check('switched off: a listed site works again', allowed === 'ran', allowed);
       await panel.check('#set-allsites');
       // The change is saved a moment after the click.
-      const saved = await panel
-        .waitForFunction(async () => ((await chrome.storage.local.get('settings')).settings || {}).allowAllSites === true, null, { timeout: 5000 })
-        .then(() => true, () => false);
+      const saved = await settled(panel, async () => ((await chrome.storage.local.get('settings')).settings || {}).allowAllSites === true, null, 5000);
       check('the setting survives a reload of the panel', saved);
       await target.close();
       await panel.close();
@@ -1287,6 +1296,8 @@ async function main() {
       await target.keyboard.press('Escape');
       await target.waitForTimeout(300);
       check('Esc ends placing without adding anything', (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 1 && (await panel.evaluate(() => call('builderState'))).placing === false);
+      await panel.waitForFunction(() => !/blue line/.test(document.querySelector('#build-state').textContent), null, { timeout: 3000 }).catch(() => {});
+      check('after Esc the Builder no longer tells you to move the mouse over the page', !/blue line|Esc to cancel/.test(await panel.locator('#build-state').innerText()), await panel.locator('#build-state').innerText());
       await target.click('#b-page-btn');
       check('after placing ends, clicks reach the page again', (await target.evaluate(() => window.__pageClicks || 0)) === 1);
 
@@ -4984,7 +4995,7 @@ async function main() {
       check('the runs before the reload leave the page as it was', (await target.evaluate(() => document.documentElement.outerHTML)) === before);
       await target.reload();
       await target.waitForLoadState('load');
-      await panel.waitForFunction(async () => Object.keys((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}).length === 1, null, { timeout: 10000 }).catch(() => {});
+      await settled(panel, async () => Object.keys((await chrome.storage.session.get('aiAnswers')).aiAnswers || {}).length === 1);
       const afterReload = await keptKeys();
       check("reloading the page drops that tab's kept answers and leaves other tabs' answers", beforeReload.length === 2 && JSON.stringify(afterReload) === '["other-tab"]', JSON.stringify({ beforeReload, afterReload }));
       before = await target.evaluate(() => document.documentElement.outerHTML);
@@ -6186,6 +6197,7 @@ async function main() {
       await panel.keyboard.press('Escape');
       await panel.waitForTimeout(600);
       check('Esc pressed in the panel ends placing, adds nothing and says so', (await modes()).placing === false && (await target.evaluate(() => document.querySelectorAll('[data-df-build]').length)) === 0 && /^Placing cancelled/.test(await line()), (await line()) + ' ' + JSON.stringify(await modes()));
+      check('the Builder hint about placing goes with it', !/blue line|Esc to cancel/.test(await panel.locator('#build-state').innerText()), await panel.locator('#build-state').innerText());
       // With nothing going on, Esc leaves the line alone.
       await panel.evaluate(() => status('kept line'));
       await panel.keyboard.press('Escape');
@@ -6211,6 +6223,30 @@ async function main() {
       await panel.keyboard.press('Escape');
       await panel.waitForTimeout(500);
       check('after a reload, Esc in the panel leaves the line alone', /^Page navigated/.test(navLine) && (await line()) === navLine, navLine + ' / ' + (await line()));
+      await panel.close();
+      await target.close();
+    }
+
+    if (run('BuilderFull')) {
+      // At the section limit "Place on page" does not start: it says why, and nothing is added.
+      const { panel, target, tabId } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      await panel.evaluate(() => show('build'));
+      await panel.waitForSelector('.build-card[data-section="hero"]', { timeout: 10000 });
+      // Filled through the same call "Add at the end" uses; clicking it 200 times takes minutes.
+      await panel.evaluate(async () => {
+        const spec = builderSpec(DFSections.byId('hero'), { vars: null });
+        for (let i = 0; i < 200; i++) await call('builderInsert', spec, {});
+      });
+      const count = () => target.evaluate(() => document.querySelectorAll('[data-df-build]').length);
+      const before = await count();
+      await panel.click('.build-card[data-section="hero"] >> text=Place on page');
+      await panel.waitForFunction(() => /^Could not start/.test(document.querySelector('#build-state').textContent), null, { timeout: 5000 }).catch(() => {});
+      const placing = (await env.sw.evaluate(async (t) => (await chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => window.__DF.builderState().placing }))[0].result, tabId)) === true;
+      const hint = await panel.locator('#build-state').innerText();
+      check('at 200 sections "Place on page" does not start and says why', before === 200 && !placing && /already 200 sections/.test(hint), before + ' ' + placing + ' ' + hint);
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(400);
+      check('Esc then changes nothing and adds nothing', (await count()) === 200 && (await panel.locator('#build-state').innerText()) === hint);
       await panel.close();
       await target.close();
     }
