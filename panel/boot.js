@@ -643,7 +643,7 @@ function pageChanged(id, quiet) {
 }
 // When a load that may have brought a new document completes, the page is asked: the same time origin
 // means the same document. Returns false when nothing on the page changed.
-async function settleNav(id, { kind: was, mark }, before) {
+async function settleNav(id, { kind: was, mark, at }, before) {
   let now = null;
   try {
     if (DF.state.tabId === id) now = await exec(() => performance.timeOrigin);
@@ -657,6 +657,7 @@ async function settleNav(id, { kind: was, mark }, before) {
   // keeps its message, also when it comes while the selection is being restored.
   const quiet = () => statusCount !== mark;
   if (!same) {
+    endCalls(id, at);
     if (now === null) docOrigin.delete(id);
     else docOrigin.set(id, now);
     if (was === 'unknown') pageChanged(id);
@@ -677,11 +678,11 @@ chrome.tabs.onUpdated.addListener(async (id, ch) => {
   if (nav !== 'none') hashStep = nav === 'hash';
   // An in-page #link keeps the document, so the selection, live edits and answers all stay.
   // A pushState already seen in this load has cleared the selection, so it must be restored at the end.
-  if (nav === 'unknown' && docOrigin.has(id)) navPending.set(id, navPending.get(id) || { kind: nav, mark: statusCount });
+  if (nav === 'unknown' && docOrigin.has(id)) navPending.set(id, navPending.get(id) || { kind: nav, mark: statusCount, at: performance.now() });
   else if (nav === 'unknown' || nav === 'page') {
     const ask = docOrigin.has(id);
     pageChanged(id, ask);
-    if (ask) navPending.set(id, { kind: 'page', mark: statusCount });
+    if (ask) navPending.set(id, { kind: 'page', mark: statusCount, at: performance.now() });
     if (nav === 'page') pageTurned();
   }
   if (ch.title) $('#target').textContent = ch.title.slice(0, 80);

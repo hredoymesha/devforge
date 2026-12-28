@@ -228,6 +228,20 @@ function noteSite(url) {
   DF.state.siteLog = DFSiteAccess.record(DF.state.siteLog, origin, new Date().toISOString());
   chrome.storage.session.set({ siteLog: DF.state.siteLog }).catch(() => {});
 }
+// Calls that wait for a page. One kept for the browser's Back button stops in the middle of an async call
+// and never answers it, so its calls end when its port closes (linkPage). An older Chrome leaves the port
+// open; there they end when the next page has loaded (settleNav).
+const waiting = new Set();
+function endCalls(tabId, before = Infinity) {
+  for (const w of [...waiting]) if (w.tabId === tabId && w.at < before && waiting.delete(w)) w.gone();
+}
+function answerFrom(tabId, call) {
+  return new Promise((resolve, reject) => {
+    const w = { tabId, at: performance.now(), gone: () => reject(new Error('The tab was closed')) };
+    waiting.add(w);
+    call.then(resolve, reject).finally(() => waiting.delete(w));
+  });
+}
 async function exec(func, args = [], world = 'ISOLATED', files) {
   const t = await activeTab();
   if (t.url && RESTRICTED.test(t.url))
@@ -252,10 +266,13 @@ async function exec(func, args = [], world = 'ISOLATED', files) {
     throw new Error(NO_ACCESS_MSG + fileNote);
   }
   try {
-    const r = await chrome.scripting.executeScript(
-      files
-        ? { target: { tabId: t.id }, files, world }
-        : { target: { tabId: t.id }, func, args, world }
+    const r = await answerFrom(
+      t.id,
+      chrome.scripting.executeScript(
+        files
+          ? { target: { tabId: t.id }, files, world }
+          : { target: { tabId: t.id }, func, args, world }
+      )
     );
     return r && r[0] ? r[0].result : undefined;
   } catch (e) {
@@ -312,7 +329,7 @@ const docOrigin = new Map();
 // Names the page in front: tab, document and address without its #part. What was read from one page is not
 // shown or saved as another's.
 const pageKey = () => [DF.state.tabId, docOrigin.get(DF.state.tabId), DFSite.norm(DF.state.url)].join(' ');
-const navPending = new Map(); // tab id -> { kind: 'unknown' or 'page', mark: statusCount then }, until the load completes
+const navPending = new Map(); // tab id -> { kind: 'unknown' or 'page', mark: statusCount then, at: its time }, until the load completes
 // What a new page would take away, by tab id, so the panel says so only when there was something.
 // pageHeld: a selection, live edits, Prototype styles or Builder sections, as of the agent's last answer.
 // pageLogs: network capture, a recording, DOM change tracking or a Prototype script was started there.
@@ -325,16 +342,21 @@ async function injectAgent() {
 // A port into each tab this panel has worked on. The page agent ends pick mode and the Builder's modes when
 // it drops, which is when the panel closes. It is opened from here, with chrome.tabs.connect, so it reaches
 // that one tab: a port opened by the page would reach every open DevForge panel. Chrome closes it when the
-// page navigates, and the next call opens a new one.
-const pageLinks = new Map(); // tab id -> port
-function linkPage(tabId) {
-  if (tabId == null || pageLinks.has(tabId)) return;
+// page navigates, and the next call opens a new one. An older Chrome (seen in 116) leaves it open to a page
+// kept for the Back button, so each page has its own, by its time origin.
+const linkKey = (tabId, origin) => tabId + ' ' + origin;
+const pageLinks = new Map(); // linkKey -> port
+function linkPage(tabId, origin) {
+  const key = linkKey(tabId, origin);
+  if (tabId == null || pageLinks.has(key)) return;
   try {
     const port = chrome.tabs.connect(tabId, { name: 'df-panel', frameId: 0 });
-    pageLinks.set(tabId, port);
+    pageLinks.set(key, port);
     port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
-      if (pageLinks.get(tabId) === port) pageLinks.delete(tabId);
+      const why = chrome.runtime.lastError; // read, so Chrome does not list it as unchecked
+      if (pageLinks.get(key) === port) pageLinks.delete(key);
+      // The port also closes when the agent is replaced by a newer one, with the page still there.
+      if (why && /back\/forward cache/.test(why.message)) endCalls(tabId);
     });
   } catch (_) {
     /* the tab closed */
@@ -366,7 +388,7 @@ async function call(name, ...args) {
     pageHeld[r.held ? 'add' : 'delete'](DF.state.tabId);
     if (name === 'record' || name === 'mutStart') pageLogs.add(DF.state.tabId);
   }
-  linkPage(DF.state.tabId);
+  linkPage(DF.state.tabId, r.t);
   return r.v;
 }
 const ensureAgent = () => call('ping');

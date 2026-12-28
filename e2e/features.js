@@ -3557,7 +3557,36 @@ async function main() {
       );
       const state = await panel.evaluate(() => call('builderState'));
       const stale = await panel.evaluate(() => exec(() => ['DFBuildTree', 'DFLate', 'DFStorageView'].filter((n) => window[n] && window[n].stale), [], 'ISOLATED'));
+      const goes = await panel.evaluate(async () => {
+        const slow = exec(() => new Promise((r) => setTimeout(() => r('answered'), 1500))).catch((e) => e.message);
+        await exec(() => (window.__DF.version = -1));
+        await call('builderState');
+        return slow;
+      });
+      check('a call under way while the agent is replaced still gets its answer', goes === 'answered', goes);
       check('the shared helpers are loaded fresh too, not left from the old copy', state && stale.length === 0, JSON.stringify(stale));
+      const lines = await panel.evaluate(async () => {
+        const real = chrome.tabs.connect;
+        let n = 0;
+        chrome.tabs.connect = (...a) => (n++, real.apply(chrome.tabs, a));
+        for (let i = 0; i < 3; i++) await call('ping');
+        chrome.tabs.connect = real;
+        return n;
+      });
+      check('the panel keeps one line to a page, not a new one for each call', lines <= 1, String(lines));
+      // Going to a site that is not on the user's list: nothing runs there, not even a question to the page.
+      const kept = await panel.evaluate((o) => {
+        Object.assign(DF.state.settings, { allowAllSites: false, siteAllowlist: [o] });
+        const real = chrome.scripting.executeScript;
+        window.ran = [];
+        chrome.scripting.executeScript = (...a) => (window.ran.push(String(a[0].func || a[0].files).slice(0, 60)), real.apply(chrome.scripting, a));
+        window.leftOpen = answerFrom(DF.state.tabId, new Promise(() => {})).catch((e) => e.message);
+        return pageLinks.size > 0;
+      }, new URL(vuln).origin);
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/demo/`);
+      await panel.waitForTimeout(800);
+      const after = await panel.evaluate(async () => ({ ran: window.ran, open: pageLinks.size > 0, ended: await Promise.race([window.leftOpen, new Promise((r) => setTimeout(() => r('still waiting'), 3000))]) }));
+      check('nothing runs on the next page when its site is not on the list, and the old calls still end', kept && after.ran.length === 0 && !after.open && /closed/.test(after.ended), JSON.stringify({ kept, ...after }));
       await target.close();
       await panel.close();
     }
@@ -4630,6 +4659,56 @@ async function main() {
       await panel.selectOption('#src-kind', 'failed');
       check('the type list can show only the error responses', (await rows()).length === 2 && (await rows()).every((r) => r.type === 'Error response'), JSON.stringify(await rows()));
       await panel.selectOption('#src-kind', '');
+
+      // A page kept for Back stops in the middle of a call and never answers it (seen in Chrome 159 and
+      // Edge). Playwright turns that cache off, so the call that never ends is made here.
+      const freeze = () =>
+        panel.evaluate(() => {
+          const real = chrome.scripting.executeScript;
+          window.frozen = 0;
+          chrome.scripting.executeScript = (o) => {
+            if (window.frozen || !/getRegistrations/.test(String(o.func))) return real.call(chrome.scripting, o);
+            window.frozen = 1;
+            return new Promise(() => {});
+          };
+          window.thaw = () => (chrome.scripting.executeScript = real);
+        });
+      await freeze();
+      await panel.click('#src-read');
+      await settled(panel, () => window.frozen);
+      await target.goto(demo);
+      check('a page that goes into the back/forward cache while it is read does not hold up the list', await only('/demo/site.css', '/kept/again.css'), JSON.stringify(await rows()).slice(0, 300));
+      await panel.evaluate(() => window.thaw());
+      await freeze();
+      await target.goBack();
+      await settled(panel, () => window.frozen);
+      await target.goForward();
+      check('also when it went right after it came', await only('/demo/site.css', '/kept/again.css'), JSON.stringify(await rows()).slice(0, 300));
+      await panel.evaluate(() => window.thaw());
+      await freeze();
+      await panel.click('#src-read');
+      await settled(panel, () => window.frozen);
+      const other = await panel.evaluate(() => {
+        window.elsewhere = answerFrom(-1, new Promise((r) => setTimeout(() => r('answered'), 6000))).catch((e) => e.message);
+        return document.querySelector('#src-list .src-name').textContent;
+      });
+      await target.goto(base + '/kept/slow', { waitUntil: 'commit' });
+      await target.waitForFunction(() => document.body);
+      const loading = await target.evaluate(() => document.readyState);
+      const during = await panel.evaluate(() => exec(() => new Promise((r) => setTimeout(() => r('answered'), 4000))).catch((e) => e.message));
+      check('a call to a page that is still loading gets its answer', loading !== 'complete' && during === 'answered', loading + ' ' + during);
+      check('and the list is the next page\'s once it has loaded', other === '/demo/' && (await wait('/kept/slow')), other + ' ' + JSON.stringify(await rows()).slice(0, 200));
+      check('and so does a call to another tab', (await panel.evaluate(() => window.elsewhere)) === 'answered');
+      check('calls that ended are not kept', await settled(panel, () => waiting.size === 0, null, 3000), String(await panel.evaluate(() => waiting.size)));
+      await panel.evaluate(() => window.thaw());
+      await target.goto(demo);
+      await wait('/demo/site.css');
+      const late = await panel.evaluate(async () => {
+        const p = exec(() => new Promise((r) => setTimeout(() => r('answered'), 700)));
+        await exec(() => history.pushState({}, '', '/demo/?step=2'));
+        return p.catch((e) => e.message);
+      });
+      check('a call that is still running when the page only changes its address gets its answer', late === 'answered', late);
 
       // The page goes while it is being read: the answer of the old page is not shown for the new one.
       await panel.evaluate(() => {
@@ -8121,6 +8200,54 @@ async function main() {
           await target.close();
           await panel.close().catch(() => {});
         }
+
+        // A page in that cache stops in the middle of a call and never answers it.
+        const { panel, target } = await openPanel(bfEnv, vuln);
+        await panel.evaluate(() => {
+          show('sources');
+          window.asked = ensureAgent().then(() => exec(() => new Promise((r) => setTimeout(r, 60000)))).then(() => 'answered', (e) => e.message);
+        });
+        await panel.waitForTimeout(800);
+        await target.evaluate(() => (window.__kept = 1));
+        const leave = (u) => target.evaluate((u) => { const a = document.createElement('a'); a.href = u; document.body.append(a); a.click(); }, u);
+        await leave(vuln + '?next=1');
+        const end = await panel.evaluate(() => Promise.race([window.asked, new Promise((r) => setTimeout(() => r('still waiting'), 6000))]));
+        await target.goBack({ waitUntil: 'commit' });
+        await target.waitForTimeout(800);
+        const kept = await target.evaluate(() => window.__kept === 1);
+        check('a call to a page that went into the back/forward cache ends and says why', kept && /closed or navigated away/.test(end), kept + ' ' + end);
+        // Before Chrome 123 the panel learns it only when the next page has loaded.
+        const old = +(await panel.evaluate(() => navigator.userAgent.match(/Chrome\/(\d+)/)[1])) < 123;
+        const keptBase = `http://127.0.0.1:${fx.demo.port}/kept/`;
+        await target.goto(keptBase + 'page');
+        await panel.evaluate(() => {
+          window.asked = ensureAgent().then(() => exec(() => new Promise((r) => setTimeout(r, 60000)))).then(() => 'answered', (e) => e.message);
+        });
+        await panel.waitForTimeout(800);
+        await leave(keptBase + 'slow');
+        const early = await panel.evaluate((ms) => Promise.race([window.asked, new Promise((r) => setTimeout(() => r('still waiting'), ms))]), old ? 8000 : 2500);
+        await target.waitForLoadState('domcontentloaded');
+        const state = await target.evaluate(() => document.readyState);
+        check('and it does not wait until everything on the next page has loaded', /closed or navigated away/.test(early) && (old || state !== 'complete'), early + ' ' + state);
+        await target.goto(vuln);
+        let last = '';
+        for (let i = 0; i < 12 && !last; i++) {
+          await panel.click('#src-read');
+          const to = vuln + '?step=' + i;
+          await leave(to);
+          const want = new URL(to).pathname + new URL(to).search;
+          if (!(await settled(panel, (w) => (document.querySelector('#src-list .src-name') || {}).textContent === w, want, 6000))) last = want + ' not shown: ' + (await panel.textContent('#src-list')).slice(0, 120);
+        }
+        check('Sources: a link clicked while the list is being read does not hold it up, 12 times', last === '', last);
+        // Chrome 116 leaves the port to the page in the cache open; the page in front needs its own.
+        await target.evaluate(() => document.body.insertAdjacentHTML('afterbegin', '<button id="bf-btn" onclick="window.__bfClicks=(window.__bfClicks||0)+1">x</button>'));
+        await panel.evaluate(() => call('startPick'));
+        await panel.goto('about:blank');
+        await target.waitForTimeout(500);
+        await target.click('#bf-btn').catch(() => {});
+        check('closing the panel ends Pick on the page in front too', (await target.evaluate(() => window.__bfClicks || 0)) === 1);
+        await target.close();
+        await panel.close().catch(() => {});
       } finally {
         await bfEnv.ctx.close();
       }

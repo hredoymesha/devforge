@@ -129,6 +129,10 @@ Not released yet.
 - Tokens: the colour pairs and design tokens of a page stayed after you went to another one. They now go,
   and the tab asks for a new check.
 - Network: a request's details showed 0 B when the browser gave no size. They now say "not reported".
+- When a page went into the browser's back/forward cache in the middle of a reading, DevForge could wait
+  for it forever. It now stops and says that the page has gone.
+- In an older Chrome (seen in 116), Pick or a Builder mode started after you went to another page stayed on
+  when the panel closed, and the page did not get its clicks.
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,

@@ -439,6 +439,9 @@ window.addEventListener('load',()=>setTimeout(()=>{window.ready=true},400));</sc
     // service worker would answer.
     if (p === '/kept/page')
       return html(res, '<!doctype html><html><head><title>Cached</title><link rel="stylesheet" href="/kept/again.css"></head><body><img src="/kept/gone.png" alt=""><script src="/kept/broken.js"></script><iframe src="/kept/gone.html" title="Gone"></iframe></body></html>');
+    // The picture takes 3 seconds, so the page is there long before its load is complete.
+    if (p === '/kept/slow') return html(res, '<!doctype html><html><head><title>Slow</title></head><body><p>Here</p><img src="/kept/slow.png" alt=""></body></html>');
+    if (p === '/kept/slow.png') return setTimeout(() => { res.writeHead(200, { 'content-type': 'image/png' }); res.end(); }, 3000);
     if (p === '/kept/again.css') {
       const head = { 'content-type': 'text/css', etag: '"again"', 'cache-control': 'max-age=0' };
       const same = req.headers['if-none-match'] === head.etag;
