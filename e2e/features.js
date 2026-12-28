@@ -765,7 +765,20 @@ async function main() {
       await odl.saveAs(omitted);
       const inZip = execFileSync('unzip', ['-Z1', omitted]).toString().split('\n').filter((n) => /\/cache\//.test(n)).length;
       const omitStatus = await lab.panel.evaluate(() => document.querySelector('#status-text').textContent);
+      const omitList = JSON.parse(execFileSync('unzip', ['-p', omitted, '*/manifest.json']).toString());
+      check('manifest.json in that ZIP does not list the file that was left out as saved', omitList.entries.filter((e) => e.file).length === 2 && omitList.entries.some((e) => /key\.txt/.test(e.url) && !e.file && e.skipped === 'left out by the Secrets check'), JSON.stringify(omitList.entries));
       check('after "Leave those files out" the status counts the files in the ZIP', inZip === 2 && /^Cache exported: 2 files, 10 B\./.test(omitStatus), inZip + ' ' + omitStatus);
+      // Masked, the size is that of the file in the ZIP.
+      const [mdl] = await Promise.all([lab.panel.waitForEvent('download'), deep.locator('button', { hasText: 'Export cache' }).click().then(() => lab.panel.click('#guard-mask', { timeout: 10000 }))]);
+      const masked = path.join(scratch, 'cache-mask.zip');
+      await mdl.saveAs(masked);
+      const maskZip = (await require('../lib/zip.js').read(fs.readFileSync(masked))).files.map((f) => ({ path: f.path.replace(/^[^/]+\//, ''), data: f.data }));
+      const maskList = JSON.parse(new TextDecoder().decode(maskZip.find((f) => f.path === 'manifest.json').data)).entries;
+      const sizes = maskList.map((e) => [e.file, e.size, (maskZip.find((f) => f.path === e.file) || { data: '' }).data.length]);
+      check('with the values masked, manifest.json gives the size of the masked file', sizes.length === 3 && sizes.every(([, said, real]) => said === real), JSON.stringify(sizes));
+      const maskSum = sizes.reduce((n, [, , real]) => n + real, 0);
+      const maskStatus = await lab.panel.evaluate(() => document.querySelector('#status-text').textContent);
+      check('and the status line adds those up', maskStatus.startsWith(`Cache exported: 3 files, ${maskSum} B.`), maskStatus + ' ' + maskSum);
       await lab.target.evaluate(() => caches.open('lab-cache').then((c) => c.delete('/storage-lab/data/key.txt')));
       check('the cache export holds each body under a safe name and a manifest', manifest.entries && manifest.entries.length === 2 && Object.values(cacheFiles).includes('alpha') && Object.values(cacheFiles).includes('bravo') && manifest.entries.every((e) => e.file && e.file.startsWith('cache/')), Object.keys(cacheFiles).join(', '));
 
@@ -3058,6 +3071,37 @@ async function main() {
       const slow = rep5.items.find((x) => x.url === site + '/slow-page') || {};
       check('a page that answers too slowly is given up after the time limit, and the others are copied', slow.status === 'failed' && slow.reason === 'timed out after 2 s' && rep5.summary.counts.pages === 3 && rep5.summary.counts.failed === 1, JSON.stringify(slow) + ' ' + JSON.stringify(rep5.summary.counts));
       await panel.evaluate(() => (MIRROR.pageTimeout = DFMirror.LIMITS.pageTimeout));
+      // The second page of the chain holds a fake key. Masked, the size is that of the masked page.
+      await target.goto(site + '/chain/1');
+      const dl7Wait = panel.waitForEvent('download', { timeout: 60000 });
+      await panel.click('#mirror-go');
+      await panel.waitForSelector('.guard-dialog', { timeout: 20000 });
+      await panel.click('#guard-mask');
+      const zip7 = path.join(files, 'masked.zip');
+      await (await dl7Wait).saveAs(zip7);
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 20000 });
+      const rep7 = JSON.parse(execFileSync('unzip', ['-p', zip7, '_devforge/report.json']).toString());
+      let sent = 0;
+      for (const x of rep7.items.filter((i) => i.status === 'saved')) sent += (await (await fetch(x.url)).arrayBuffer()).byteLength;
+      const shorter = FAKE.stripe.length - '[REDACTED:stripe-secret]'.length;
+      check('with a value masked, the size of the copy is that of the masked page', shorter !== 0 && rep7.summary.totalBytes === sent - shorter, [rep7.summary.totalBytes, sent, shorter].join(' '));
+      // Left out, no document in the ZIP may list it.
+      const dl6Wait = panel.waitForEvent('download', { timeout: 60000 });
+      await panel.click('#mirror-go');
+      await panel.waitForSelector('.guard-dialog', { timeout: 20000 });
+      await panel.click('#guard-omit');
+      const zip6 = path.join(files, 'left.zip');
+      await (await dl6Wait).saveAs(zip6);
+      await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 20000 });
+      const msg6 = (await panel.textContent('#status')).trim();
+      const read6 = (p) => execFileSync('unzip', ['-p', zip6, p]).toString();
+      const names6 = execFileSync('unzip', ['-Z1', zip6]).toString().split('\n').filter(Boolean);
+      const rep6 = JSON.parse(read6('_devforge/report.json'));
+      const page6 = (n) => rep6.items.find((x) => x.url === site + '/chain/' + n) || {};
+      const files6 = names6.filter((n) => n.startsWith('site/') && !/\/chain\//.test(n)).length;
+      const size6 = names6.filter((n) => n.startsWith('site/')).length;
+      check('a page left out by the Secrets check is not counted or listed in the copy', !names6.includes('site/' + host + '/chain/2.html') && msg6.startsWith('Copied 2 pages and ' + files6 + ' file') && msg6.includes('1 file was left out by the Secrets check.') && (read6('index.html').match(/<li>/g) || []).length === 2 && !read6('index.html').includes('chain/2.html') && new RegExp('^2 pages and ' + files6 + ' file', 'm').test(read6('README.md')) && /^> Secrets check: 1 file /m.test(read6('README.md')), msg6 + ' ' + read6('README.md').slice(0, 500));
+      check('the report of the copy says which page was left out', page6(2).status === 'left out' && page6(2).reason === 'left out by the Secrets check' && page6(1).status === 'saved' && page6(3).status === 'saved' && rep6.summary.counts.pages + rep6.summary.counts.files === size6 && rep6.summary.counts.leftOut === 1 && rep6.summary.secretsCheck.choice === 'left out', JSON.stringify([rep6.summary, page6(2)]));
       // A start page that robots.txt keeps out: nothing is copied.
       await target.goto(site + '/private/plans');
       const before = fx.mirror.log.length;

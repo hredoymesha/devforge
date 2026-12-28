@@ -294,7 +294,10 @@ and asks what to do:
 - "Cancel" saves nothing.
 
 Unless you cancel, the ZIP also contains `_devforge-secrets.md`, which lists the same kind, file and
-line. It is a check on shape only. It can flag a public key or an example, and it cannot find a secret
+line. The files that describe the export (README, overview, report, manifest) list what is in the ZIP
+after the check, and the README and the overview say what it did.
+
+It is a check on shape only. It can flag a public key or an example, and it cannot find a secret
 that looks like ordinary text. Review the files yourself before you share them.
 
 ## Storage: IndexedDB, Cache Storage and service workers

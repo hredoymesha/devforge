@@ -900,6 +900,37 @@ async function main() {
     console.log('\nExport: secrets check');
     const leaky = `http://127.0.0.1:${fx.demo.port}/demo/leaky`;
     const everything = (zip) => execFileSync('unzip', ['-p', zip], { maxBuffer: 64 * 1024 * 1024 }).toString();
+    // What the documents in a ZIP say about its files, compared with the files that are in it.
+    const wrongIn = (zip) => {
+      const all = zipList(zip);
+      const root = all.includes('README.md') || all.includes('_manifest.json') || all.includes('manifest.json') ? '' : all[0].split('/')[0] + '/';
+      const names = all.map((n) => n.slice(root.length));
+      const text = (p) => (names.includes(p) ? zipRead(zip, root + p) : '');
+      const there = (p) => names.some((n) => (/[/<]/.test(p.slice(-1)) || p.includes('<') ? n.startsWith(p.split('<')[0]) : n === p));
+      const bad = [];
+      for (const doc of ['README.md', 'docs/OVERVIEW.md']) {
+        const t = text(doc);
+        for (const [, first] of t.matchAll(/^\| (`[^|]+) \|/gm)) for (const [, p] of first.matchAll(/`([^`]+)`/g)) if (/[./]/.test(p) && !/^https?:/.test(p) && !there(p)) bad.push(doc + ' lists ' + p);
+        const [, note, rest] = /^> Secrets check: .*? left out of this ZIP: (.*)$([^]*)/m.exec(t) || ['', '', ''];
+        for (const [name] of note.replace(/ See `[^`]*`\.$/, '').matchAll(/`[^`]+`/g)) for (const after of rest.split(name).slice(1)) if (!after.startsWith(' (left out')) bad.push(doc + ' sends the reader to ' + name);
+        if (/the rendered HTML/.test(t) && !names.some((n) => /^(index|html\/rendered)\.html$/.test(n))) bad.push(doc + ' says the rendered HTML is there');
+        if (t && names.includes('_devforge-secrets.md') && !/^> Secrets check: /m.test(t)) bad.push(doc + ' does not mention the secrets check');
+      }
+      const json = (p) => JSON.parse(text(p) || '{}');
+      const own = /^(README\.md|_manifest\.json|manifest\.json|_devforge-secrets\.md)$/;
+      for (const r of json('_devforge/report.json').resources || []) if (r.status === 'saved' && !there(r.path)) bad.push('report.json saved ' + r.path);
+      const m = json('_manifest.json');
+      if (m.files) {
+        const real = names.filter((n) => !own.test(n));
+        if (m.files.map((f) => f.path).sort().join() !== real.sort().join()) bad.push('_manifest.json lists ' + m.files.map((f) => f.path) + ' for ' + real);
+        for (const f of m.files) if (there(f.path) && f.bytes !== +execFileSync('unzip', ['-Zl', zip, root + f.path]).toString().trim().split(/\s+/)[3]) bad.push('_manifest.json size of ' + f.path);
+        const n = m.items.reduce((x, i) => x + i.files, 0);
+        if (n !== real.length) bad.push('_manifest.json counts ' + n + ' for ' + real.length);
+      }
+      for (const e of json('manifest.json').entries || []) if (e.file && !there(e.file)) bad.push('manifest.json lists ' + e.file);
+      for (const d of [...(json('data/assets.json').downloads || []), ...(json('data/loaded-later.json').items || [])]) if (/^saved as /.test(d.status) && !there(d.status.slice(9))) bad.push('says ' + d.status);
+      return bad;
+    };
     const lk = await openPanel(env, leaky);
     await selectPart(lk.panel, '#cfg');
     await lk.panel.evaluate(() => show('export'));
@@ -944,6 +975,8 @@ async function main() {
     check('Leave out: the status counts the files in the ZIP', zipList(omitZip).length < zipList(keptZip).length && omitSays === `Part export: ${zipList(omitZip).length} files. Start with README.md.`, zipList(omitZip).length + ' ' + omitSays);
     check('Leave out: no file with the key is in the ZIP, and the report says which', !everything(omitZip).includes(FAKE.stripe) && zipList(omitZip).some((n) => /_devforge-secrets\.md$/.test(n)));
 
+    for (const [how, zip] of [['mask', maskedZip], ['keep', keptZip], ['omit', omitZip]]) check(`the README of a part names the files that are in the ZIP (${how})`, wrongIn(zip).length === 0, wrongIn(zip).join('; '));
+
     const one = await lk.panel.evaluate(async (k) => {
       const p = guardText('Why does this fail?\nconst key = "' + k + '";', 'prompt');
       await new Promise((r) => setTimeout(r, 200));
@@ -983,12 +1016,25 @@ async function main() {
     for (const [how, [said, file]] of Object.entries(lines)) {
       const names = zipList(file);
       const loaded = names.filter((n) => /^(site|app|_original)\//.test(n)).length;
-      if (how !== 'omit') check(`every file report.json calls saved is in the ZIP (${how})`, JSON.parse(zipRead(file, '_devforge/report.json')).resources.filter((r) => r.status === 'saved').every((r) => names.includes(r.path)), zipRead(file, '_devforge/report.json').slice(0, 1200));
+      check(`README, OVERVIEW and report.json of the Site ZIP name the files that are in it (${how})`, wrongIn(file).length === 0, wrongIn(file).join('; '));
+      const readme = zipRead(file, 'README.md');
+      const rep = JSON.parse(zipRead(file, '_devforge/report.json')).summary;
+      const inPanel = said.match(/^Saved (\d+ files?) \((.+?)\)/) || [];
+      const byKind = (readme.match(/^Saved: \d+ files? \(([^)]*)\)/m) || ['', ''])[1].split(', ').reduce((n, x) => n + (parseInt(x, 10) || 0), 0);
+      check(`and count them as the panel does (${how})`, readme.includes(`Saved: ${inPanel[1]} (`) && readme.includes(`), ${inPanel[2]} in total.`) && byKind === loaded && rep.counts.saved === loaded, [inPanel[0], (readme.match(/^Saved: .*?total\./m) || [])[0], JSON.stringify(rep.counts)].join(' ; '));
       check(`the Site tab counts what is in the ZIP (${how})`, said.startsWith(`Saved ${loaded} file${loaded === 1 ? '' : 's'} (`) && said.endsWith(`ZIP: ${names.length} entries.`), names.length + ' ' + loaded + ' ' + said);
     }
+    const left = JSON.parse(zipRead(lines.omit[1], '_devforge/report.json'));
+    check('report.json gives the files that were left out with the reason', left.resources.some((r) => r.status === 'left out' && /leaky\.js/.test(r.url) && r.reason === 'left out by the Secrets check') && left.summary.secretsCheck.choice === 'left out' && left.summary.secretsCheck.files.includes('index.html'), JSON.stringify(left.summary));
+    check('the README says at the top what the check did', /^# .*\n\n> Secrets check: .*left out.*`index\.html`/.test(zipRead(lines.omit[1], 'README.md')) && /^# .*\n\n> Secrets check: .*replaced with \[REDACTED:type\]/.test(zipRead(lines.mask[1], 'README.md')) && /^# .*\n\n> Secrets check: .*still in this ZIP/.test(zipRead(lines.keep[1], 'README.md')), zipRead(lines.omit[1], 'README.md').slice(0, 500));
     const sizeOf = (file) => JSON.parse(zipRead(file, '_devforge/report.json')).resources.filter((r) => r.status === 'saved' && zipList(file).includes(r.path)).reduce((n, r) => n + (r.bytes || 0), 0);
     const [allBytes, leftBytes] = [sizeOf(lines.keep[1]), sizeOf(lines.omit[1])];
     check('the size is that of the files in the ZIP', leftBytes < allBytes && lines.keep[0].includes(`(${allBytes} B)`) && lines.omit[0].includes(`(${leftBytes} B)`), [allBytes, leftBytes, lines.keep[0], lines.omit[0]].join(' ; '));
+    const saved = (how) => JSON.parse(zipRead(lines[how][1], '_devforge/report.json'));
+    const inZip = (how, p) => +execFileSync('unzip', ['-Zl', lines[how][1], p]).toString().trim().split(/\s+/)[3];
+    const shrunk = saved('mask').resources.filter((r) => r.status === 'saved').map((r) => ({ path: r.path, said: r.bytes - saved('keep').resources.find((k) => k.path === r.path).bytes, real: inZip('mask', r.path) - inZip('keep', r.path) }));
+    const less = shrunk.reduce((n, x) => n + x.real, 0);
+    check('with the values masked the sizes are those of the masked files', shrunk.some((x) => x.real !== 0) && shrunk.every((x) => x.said === x.real) && saved('mask').summary.totalBytes - saved('keep').summary.totalBytes === less && lines.mask[0].includes(`(${allBytes + less} B)`), JSON.stringify([shrunk, lines.mask[0]]));
     const out = zipList(lines.keep[1]).length - zipList(lines.omit[1]).length;
     check('and says how many files the check left out', out > 0 && lines.omit[0].includes(`${out} left out by the Secrets check.`) && !/left out/.test(lines.keep[0] + lines.mask[0]), out + ' ' + lines.omit[0]);
     await lk.panel.evaluate(() => show('export'));
@@ -1017,7 +1063,67 @@ async function main() {
     }, scratch, 'leaky-bundle.zip');
     const parts = zipList(omitBundle).filter((n) => !/^(README\.md|_manifest\.json|_devforge-secrets\.md)$/.test(n)).length;
     const bundleSays = await says();
+    check('README and _manifest.json of the bundle describe the files that are in it', wrongIn(omitBundle).length === 0, wrongIn(omitBundle).join('; '));
+    const maskBundle = await saveDownload(lk.panel, async () => {
+      await lk.panel.click('#bundle-zip');
+      await lk.panel.waitForSelector('.guard-dialog');
+      await lk.panel.click('#guard-mask');
+    }, scratch, 'leaky-bundle-mask.zip');
+    check('also with the values masked: the sizes are those of the masked files', wrongIn(maskBundle).length === 0, wrongIn(maskBundle).join('; '));
+    await selectPart(lk.panel, 'html');
+    await lk.panel.evaluate(() => show('export'));
+    await lk.panel.waitForSelector('#el-zip');
+    const omitPage = await saveDownload(lk.panel, async () => {
+      await lk.panel.click('#el-zip');
+      await lk.panel.waitForSelector('.guard-dialog');
+      await lk.panel.click('#guard-omit');
+    }, scratch, 'leaky-page.zip');
+    check('README and _manifest.json of a whole-page export describe the files that are in it', wrongIn(omitPage).length === 0, wrongIn(omitPage).join('; '));
     check('the page bundle counts what is in the ZIP too', bundleSays.startsWith(`${parts} file${parts === 1 ? '' : 's'} exported`), parts + ' ' + bundleSays);
+
+    // A key in a picture of the part, in a script that loads later, in the name of the part itself and
+    // in one of two Workspace items.
+    const leaveOut = (name, go) => saveDownload(lk.panel, async () => {
+      await go();
+      await lk.panel.waitForSelector('.guard-dialog', { timeout: 60000 });
+      await lk.panel.click('#guard-omit');
+    }, scratch, name);
+    await lk.target.goto(leaky + '-part');
+    await lk.panel.evaluate(() => show('export'));
+    await lk.panel.click('#el-late-start');
+    await lk.panel.waitForTimeout(500);
+    await lk.target.evaluate(() => new Promise((r) => { const s = document.createElement('script'); s.src = '/demo/leaky.js'; s.onload = r; document.body.append(s); }));
+    await selectPart(lk.panel, '#box');
+    await lk.panel.evaluate(() => show('export'));
+    await lk.panel.check('#opt-late');
+    const iconZip = await leaveOut('leaky-icon.zip', () => lk.panel.click('#el-zip'));
+    const inIcon = (p) => JSON.parse(zipRead(iconZip, zipList(iconZip).find((n) => n.endsWith(p))));
+    const gone = 'left out by the Secrets check';
+    const statuses = [inIcon('data/assets.json').downloads.map((d) => d.status), inIcon('data/loaded-later.json').items.filter((d) => /leaky\.js/.test(d.url)).map((d) => d.status)];
+    check('a picture and a late script that were left out are not called saved', wrongIn(iconZip).length === 0 && JSON.stringify(statuses) === JSON.stringify([[gone], [gone]]), wrongIn(iconZip).join('; ') + JSON.stringify(statuses));
+    await selectPart(lk.panel, 'p');
+    await lk.panel.evaluate(() => show('export'));
+    const namedZip = await leaveOut('leaky-name.zip', () => lk.panel.click('#el-zip'));
+    const namedSays = await says();
+    check('a README that was left out is not what to start with', !zipList(namedZip).some((n) => /README\.md$/.test(n)) && namedSays === `Part export: ${zipList(namedZip).length} files.`, namedSays + ' ' + zipList(namedZip).join(' '));
+
+    await lk.panel.evaluate(async (k) => {
+      const p = await DFStore.createProject('Leaky');
+      DF.state.project = p.id;
+      await DFStore.saveItem({ project: p.id, kind: 'data', title: 'Clean', payload: { html: '<b>1</b>', css: 'b{}' } });
+      await DFStore.saveItem({ project: p.id, kind: 'data', title: 'Key', payload: { html: '<b>1</b>', note: k } });
+      show('tokens');
+      show('export');
+    }, FAKE.stripe);
+    await lk.panel.waitForFunction(() => document.querySelectorAll('.bundle-ws').length === 2);
+    await lk.panel.evaluate(() => document.querySelectorAll('.bundle-ws').forEach((b) => b.click()));
+    const wsZip = await leaveOut('leaky-ws-bundle.zip', () => lk.panel.click('#bundle-zip'));
+    const wsItems = JSON.parse(zipRead(wsZip, '_manifest.json')).items.filter((i) => /^ws:/.test(i.id)).map((i) => [i.item, i.status, i.files]);
+    check('the page bundle counts the files of a Workspace item, less the ones left out', wrongIn(wsZip).length === 0 && JSON.stringify(wsItems.sort()) === JSON.stringify([['Workspace: Clean', 'ok', 3], ['Workspace: Key', 'partial', 1]]), wrongIn(wsZip).join('; ') + JSON.stringify(wsItems));
+    const projectZip = await leaveOut('leaky-project.zip', () => lk.panel.click('button:text("Current workspace project (ZIP)")'));
+    const project = JSON.parse(zipRead(projectZip, 'project.json'));
+    check('project.json counts the items that are in the ZIP', project.count === 1 && project.secretsCheck.choice === 'left out', JSON.stringify(project));
+
     await lk.target.goto(leaky + '-map');
     await lk.panel.evaluate(() => show('site'));
     const mapZip = await saveDownload(lk.panel, async () => {
@@ -1027,6 +1133,8 @@ async function main() {
     }, scratch, 'leaky-map.zip');
     await lk.panel.waitForFunction(() => !siteS.running);
     const originals = zipList(mapZip).filter((n) => /^_sourcemaps\//.test(n));
+    const mapReadme = zipRead(mapZip, 'README.md');
+    check('nor in the README of that ZIP', /1 original source file came back from source maps/.test(mapReadme) && wrongIn(mapZip).length === 0, wrongIn(mapZip).join('; ') + mapReadme.slice(0, 700));
     check('an original source file that was left out is not counted', originals.length === 1 && /plain\.ts$/.test(originals[0]) && / 1 original source file from source maps,/.test(await line()), originals.join(' ') + ' ' + (await line()));
     check('no page errors during the secrets check', lk.errors.length === 0, lk.errors.join(' | '));
     await lk.panel.close();

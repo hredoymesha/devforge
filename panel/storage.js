@@ -405,15 +405,21 @@ registerTab('storage', 'Storage', async (v) => {
       }
     });
     if (stopped) manifest.stopped = stopped;
-    files.unshift({ path: 'manifest.json', data: JSON.stringify(manifest, null, 2) + '\n' });
+    const listed = (c) => {
+      const grew = resized(files, c.files);
+      const entries = manifest.entries.map((e) => {
+        if (c.left.includes(e.file)) return { url: e.url, status: e.status, skipped: DFExportGuard.GONE };
+        return grew.has(e.file) ? { ...e, size: e.size + grew.get(e.file) } : e;
+      });
+      return JSON.stringify({ ...manifest, secretsCheck: DFExportGuard.summary(c), entries }, null, 2) + '\n';
+    };
+    files.unshift({ path: 'manifest.json', data: JSON.stringify(manifest, null, 2) + '\n', redo: listed });
     const safe = await guardFiles(files);
     if (!safe) return;
     const root = 'cache-' + slug(name) + '-' + stamp();
     download(root + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-    // The first file is manifest.json, which is not a cached response.
-    const cached = files.slice(1);
-    const left = leftOut(cached, safe);
-    status('Cache exported: ' + plural(cached.length - left.length, 'file') + ', ' + fmtBytes(left.reduce((n, f) => n - f.data.length, total)) + '.' + (stopped ? ' ' + stopped : ''), stopped ? '' : 'ok');
+    const cached = safe.filter((f) => f.path.startsWith('cache/'));
+    status('Cache exported: ' + plural(cached.length, 'file') + ', ' + fmtBytes(cached.reduce((n, f) => n + f.data.length, 0)) + '.' + (stopped ? ' ' + stopped : ''), stopped ? '' : 'ok');
   };
 
   const unregisterSw = async (scope) => {

@@ -240,7 +240,7 @@ async function buildBundle(ids, wsIds, opts, onStep) {
           continue;
         }
         total += size;
-        files.push(f);
+        files.push({ ...f, item: id });
         kept++;
       }
       const notes = ctx.problems.slice(before);
@@ -258,6 +258,7 @@ async function buildBundle(ids, wsIds, opts, onStep) {
         report.push({ id: 'ws:' + it.id, item: 'Workspace: ' + it.title, status: 'skipped', files: 0, problems: ['sealed: unlock Owner mode to export it'] });
         continue;
       }
+      const before = files.length;
       const base = 'workspace/' + String(++n).padStart(2, '0') + '-' + it.kind + '-' + (slug(it.title) || 'item');
       if (it.payload && it.payload.dataUrl && /^data:image\/png;base64,/.test(it.payload.dataUrl)) {
         const bin = atob(it.payload.dataUrl.split(',')[1]);
@@ -267,12 +268,33 @@ async function buildBundle(ids, wsIds, opts, onStep) {
       } else files.push({ path: base + '.json', data: JSON.stringify(it, null, 2) });
       if (it.payload && it.payload.html != null) files.push({ path: base + '.html', data: it.payload.html });
       if (it.payload && it.payload.css != null) files.push({ path: base + '.css', data: it.payload.css });
-      report.push({ id: 'ws:' + it.id, item: 'Workspace: ' + it.title, status: 'ok', files: 1, problems: [] });
+      const mine = files.slice(before);
+      mine.forEach((f) => (f.item = 'ws:' + it.id));
+      report.push({ id: 'ws:' + it.id, item: 'Workspace: ' + it.title, status: 'ok', files: mine.length, problems: [] });
     }
   }
-  const manifest = { tool: 'DevForge ' + chrome.runtime.getManifest().version, page: opts.mask === false ? ctx.pageUrl : redactUrl(ctx.pageUrl), created: new Date().toISOString(), secretsMasked: ctx.mask, items: report, files: files.map((f) => ({ path: f.path, source: f.source || undefined, bytes: typeof f.data === 'string' ? new TextEncoder().encode(f.data).length : f.data.length })) };
-  files.unshift({ path: '_manifest.json', data: JSON.stringify(manifest, null, 2) }, { path: 'README.md', data: bundleReadme(manifest) });
-  return { files, report, manifest };
+  const got = files.slice();
+  const created = new Date().toISOString();
+  // change: what the Secrets check did to the files (see DFExportGuard.apply).
+  const describe = (change) => {
+    const now = new Map((change ? change.files : got).map((f) => [f.path, f]));
+    const items = report.map((r) => {
+      const gone = got.filter((f) => f.item === r.id && !now.has(f.path));
+      if (!gone.length) return r;
+      return { ...r, status: gone.length === r.files ? 'left out' : 'partial', files: r.files - gone.length, problems: [...r.problems, DFExportGuard.GONE + ': ' + gone.map((f) => f.path).join(', ')] };
+    });
+    const list = got.filter((f) => now.has(f.path)).map((f) => {
+      const { data } = now.get(f.path);
+      return { path: f.path, source: f.source || undefined, bytes: typeof data === 'string' ? new TextEncoder().encode(data).length : data.length };
+    });
+    return { tool: 'DevForge ' + chrome.runtime.getManifest().version, page: opts.mask === false ? ctx.pageUrl : redactUrl(ctx.pageUrl), created, secretsMasked: ctx.mask, ...(change ? { secretsCheck: DFExportGuard.summary(change) } : {}), items, files: list };
+  };
+  const manifest = describe();
+  files.unshift(
+    { path: '_manifest.json', data: JSON.stringify(manifest, null, 2), redo: (c) => JSON.stringify(describe(c), null, 2) },
+    { path: 'README.md', data: bundleReadme(manifest), redo: (c) => bundleReadme(describe(c)) }
+  );
+  return { files, report, manifest, describe };
 }
 
 function bundleReadme(m) {
@@ -314,7 +336,7 @@ function bundleSection() {
         return 'page';
       }
     })();
-    const safe = await guardFiles(files.map((f) => ({ path: f.path, data: f.data })));
+    const safe = await guardFiles(files);
     if (!safe) return;
     if (mode === 'zip') {
       download('devforge-bundle-' + host + '-' + stamp() + '.zip', await DFZip.buildAsync(safe), 'application/zip');

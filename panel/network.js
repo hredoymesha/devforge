@@ -1417,7 +1417,7 @@ async function exportNet(fmt) {
     if (!safe) return;
     const root = 'api-' + stamp();
     download(root + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-    status('Inferred ' + plural(doc['x-devforge'].operations, 'operation') + '. Check every schema against the real API.', 'ok');
+    status('Inferred ' + plural(doc['x-devforge'].operations, 'operation') + '. Check every schema against the real API.' + leftNote(files, safe), 'ok');
   } else if (fmt === 'har') {
     const har = DFHar.toHar(full, {
       pageUrl: DF.state.url,

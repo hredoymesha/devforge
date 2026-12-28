@@ -178,7 +178,7 @@ registerTab('export', 'Export', async (v) => {
                   download(root + '-' + stamp() + '.zip', zip, 'application/zip');
                 }
                 if (optSave.checked && !r.page) await saveToWorkspace('component', DF.state.info.selectors[0].selector, { html: r.c.html, css: r.c.css });
-                status((r.page ? 'Page' : 'Part') + ' export: ' + safe.length + ' files. Start with README.md.', 'ok');
+                status((r.page ? 'Page' : 'Part') + ' export: ' + safe.length + ' files.' + startWith(safe), 'ok');
               },
             },
           },
@@ -212,7 +212,7 @@ registerTab('export', 'Export', async (v) => {
                 if (!safe) return;
                 const root = slug(name);
                 download('component-' + root + '-' + stamp() + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-                status('Component written: ' + safe.length + ' files. Start with README.md. The code was generated from the computed styles and needs a check against the original.', 'ok');
+                status('Component written: ' + safe.length + ' files.' + startWith(safe) + ' The code was generated from the computed styles and needs a check against the original.', 'ok');
               },
             },
           },
@@ -309,12 +309,11 @@ registerTab('export', 'Export', async (v) => {
                 const p = ps.find((x) => x.id === DF.state.project) || ps[0];
                 if (!p) return toast('No project yet - create one in Workspace.');
                 const items = await DFStore.listItems(p.id);
-                const files = [
-                  {
-                    path: 'project.json',
-                    data: JSON.stringify({ project: p, count: items.length }, null, 2),
-                  },
-                ];
+                const about = (c) => {
+                  const count = c ? c.files.filter((f) => /^items\/[^/]+\/item\.json$/.test(f.path)).length : items.length;
+                  return JSON.stringify({ project: p, count, ...(c ? { secretsCheck: DFExportGuard.summary(c) } : {}) }, null, 2);
+                };
+                const files = [{ path: 'project.json', data: about(), redo: about }];
                 items.forEach((it, i) => {
                   const base = `items/${(i + 1 + '').padStart(3, '0')}-${it.kind}-${slug(it.title)}`;
                   if (it.payload && it.payload.html != null)

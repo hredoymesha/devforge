@@ -470,10 +470,11 @@ registerTab('build', 'Builder', async (v) => {
       await copy(text);
       return status('Copied the CSS of ' + shown.length + (shown.length === 1 ? ' section' : ' sections') + '. Add it to the site\'s CSS.', 'ok');
     }
-    const safe = await guardFiles(DFBuildExport.files(snaps, meta));
+    const files = DFBuildExport.files(snaps, meta);
+    const safe = await guardFiles(files);
     if (!safe) return;
     download('builder-sections-' + (meta.host || 'page').replace(/[^\w.-]/g, '_') + '-' + stamp() + '.zip', await DFZip.buildAsync(safe), 'application/zip');
-    status('Downloaded ' + shown.length + (shown.length === 1 ? ' section' : ' sections') + ' as HTML and CSS, React, Vue and Web Components.' + (meta.left ? ' Hidden sections and ones off the page were left out.' : ''), 'ok');
+    status('Downloaded ' + shown.length + (shown.length === 1 ? ' section' : ' sections') + ' as HTML and CSS, React, Vue and Web Components.' + (meta.left ? ' Hidden sections and ones off the page were left out.' : '') + leftNote(files, safe), 'ok');
   }
 
   /* ---------- before and after ---------- */

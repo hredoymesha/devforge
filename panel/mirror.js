@@ -261,7 +261,7 @@ async function runMirror(startUrl, maxPages, ui) {
     total += bytes.length;
     const got = mirrorRead(html, finalUrl, start.origin);
     const path = DFSite.urlToPath(DFMirror.pageFileUrl(finalUrl), used);
-    pages.push({ url: finalUrl, path, html, base: got.base, title: got.title });
+    pages.push({ url: finalUrl, path, html, bytes: bytes.length, base: got.base, title: got.title });
     okMap.set(finalUrl, path);
     if (finalUrl !== url) aliases.set(url, finalUrl);
     counts.pages++;
@@ -335,7 +335,7 @@ async function runMirror(startUrl, maxPages, ui) {
       total += bytes.length;
       const path = DFSite.urlToPath(DFMirror.fileUrlFor(url, r.type), used);
       okMap.set(url, path);
-      const entry = { path, data: bytes };
+      const entry = { path, data: bytes, bytes: bytes.length };
       files.push(entry);
       counts.files++;
       note(url, 'file', 'saved', '');
@@ -363,24 +363,37 @@ async function runMirror(startUrl, maxPages, ui) {
   const out = [];
   for (const p of pages) out.push({ path: p.path, data: enc.encode(DFSite.rewriteHtml(p.html, p.base, p.path, okMap, { pageLinks: true, absolute: true, css: (t) => DFMirror.inlineCss(t, p.base, (u) => inline.get(u)) }).html) });
   for (const c of css) c.entry.data = enc.encode(DFSite.rewriteCss(DFMirror.inlineCss(c.text, c.url, (u) => inline.get(u)), c.url, c.path, okMap));
+  const generatedAt = new Date().toISOString();
+  // What is in the ZIP after the Secrets check: left are the paths it took out, now the files as they are.
+  const tally = ({ left = [], files: now = [] } = {}) => {
+    const gone = new Set(left);
+    const grew = resized([...out, ...files], now);
+    const inZip = (list) => list.filter((f) => !gone.has(f.path));
+    const at = (url) => okMap.get(url);
+    const bytes = (list) => list.reduce((n, f) => n + (gone.has(f.path) ? f.bytes : -(grew.get(f.path) || 0)), 0);
+    return {
+      pages: inZip(pages),
+      items: report.map((r) => (r.status === 'saved' && gone.has(at(r.url)) ? { ...r, status: 'left out', reason: DFExportGuard.GONE } : r)),
+      counts: { ...counts, pages: inZip(pages).length, files: inZip(files).length, ...(left.length ? { leftOut: left.length } : {}) },
+      totalBytes: total - bytes(pages) - bytes(files),
+    };
+  };
   const summary = {
-    generatedAt: new Date().toISOString(),
+    generatedAt,
     start: start.url,
     pagesAsked: maxPages,
-    counts,
-    totalBytes: total,
     stopped: stopped || null,
     robotsTxt: rules ? { disallow: rules.disallow.length, allow: rules.allow.length, crawlDelay: rules.delay } : null,
     delayMs: delay,
     scriptsRan: MIRROR.render,
   };
   const stopWords = { cancelled: 'It was cancelled, so the copy is partial.', time: 'It stopped at the 15-minute limit, so the copy is partial.', size: 'It stopped at the 150 MB limit, so the copy is partial.' };
-  const readme = [
+  const readme = ({ counts, totalBytes }) => [
     '# Copy of ' + start.url,
     '',
     'Made with DevForge on ' + summary.generatedAt + '. ' + (stopped ? stopWords[stopped] : ''),
     '',
-    plural(counts.pages, 'page') + ' and ' + plural(counts.files, 'file') + ', ' + fmtBytes(total) + ' in all. ' + counts.failed + ' could not be read and ' + (counts.skipped + counts.robots) + ' were skipped' + (counts.robots ? ' (' + counts.robots + ' because robots.txt asks crawlers not to read them)' : '') + '. ' + (counts.linksLeft ? plural(counts.linksLeft, 'more link') + ' to pages of the site were not followed (page limit).' : ''),
+    plural(counts.pages, 'page') + ' and ' + plural(counts.files, 'file') + ', ' + fmtBytes(totalBytes) + ' in all. ' + counts.failed + ' could not be read and ' + (counts.skipped + counts.robots) + ' were skipped' + (counts.robots ? ' (' + counts.robots + ' because robots.txt asks crawlers not to read them)' : '') + '. ' + (counts.linksLeft ? plural(counts.linksLeft, 'more link') + ' to pages of the site were not followed (page limit).' : ''),
     '',
     'Open `index.html` for the list of pages. Each page is saved as the server sent it, with links to the other copied pages and files pointed at the copies. Links to anything else point at the live site.',
     '',
@@ -398,13 +411,11 @@ async function runMirror(startUrl, maxPages, ui) {
     'Use this only for sites you own or may copy.',
     '',
   ].join('\n');
-  out.push(
-    { path: 'index.html', data: enc.encode(DFMirror.indexHtml(start.url, pages)) },
-    { path: 'README.md', data: enc.encode(readme) },
-    { path: '_devforge/report.json', data: enc.encode(JSON.stringify({ summary, items: report }, null, 2) + '\n') },
-    ...files
-  );
-  return { files: out, summary, report };
+  const indexOf = (t) => DFMirror.indexHtml(start.url, t.pages);
+  const reportOf = (t, c) => JSON.stringify({ summary: { ...summary, counts: t.counts, totalBytes: t.totalBytes, ...(c ? { secretsCheck: DFExportGuard.summary(c) } : {}) }, items: t.items }, null, 2) + '\n';
+  for (const [path, write] of [['index.html', indexOf], ['README.md', readme], ['_devforge/report.json', reportOf]])
+    out.push({ path, data: enc.encode(write(tally())), redo: (c) => write(tally(c), c) });
+  return { files: [...out, ...files], summary, report, tally };
 }
 
 function siteMirrorSection() {
@@ -491,7 +502,8 @@ function siteMirrorSection() {
       }
       const zip = await DFZip.buildAsync(safe);
       download('mirror-' + slug(new URL(start.url).host) + '-' + stamp() + '.zip', zip, 'application/zip');
-      const c = r.summary.counts;
+      const now = r.tally({ left: leftOut(r.files, safe).map((f) => f.path), files: safe });
+      const c = now.counts;
       const msg =
         (r.summary.stopped === 'cancelled' ? 'Cancelled. ' : '') +
         'Copied ' +
@@ -499,12 +511,13 @@ function siteMirrorSection() {
         ' and ' +
         plural(c.files, 'file') +
         ' (' +
-        fmtBytes(r.summary.totalBytes) +
+        fmtBytes(now.totalBytes) +
         ')' +
         (c.failed ? ', ' + c.failed + ' could not be read' : '') +
         (c.robots ? ', ' + c.robots + ' left out because of robots.txt' : '') +
         (c.unrendered ? ', ' + c.unrendered + ' copied without running scripts' : '') +
-        '.';
+        '.' +
+        leftNote(r.files, safe);
       clear(prog);
       status(msg, c.pages ? 'ok' : 'err');
       const bad = r.report.filter((x) => x.status !== 'saved');

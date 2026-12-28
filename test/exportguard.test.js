@@ -158,3 +158,64 @@ test('credentials with symbols, spaces or no quotes are masked in an export', ()
   for (const v of values) assert.ok(!masked.includes(v), v + ' was not masked');
   assert.match(masked, /DB_PASSWORD=/);
 });
+
+const readme = (left) => '# Export\n\nFiles: ' + left.length + '\n';
+const described = () => [
+  file('a.js', 'var k = "' + stripe + '";'),
+  file('b.js', 'var x = 1;'),
+  { path: 'README.md', data: readme([]), redo: (c) => readme(c.left) },
+  { path: 'list.json', data: '[]', redo: (c) => JSON.stringify({ choice: c.choice, left: c.left, files: c.files.map((f) => f.path), size: c.files.find((f) => f.path === 'a.js') && c.files[0].data.length }) },
+];
+const pick = (out, p) => (out.files.find((f) => f.path === p) || {}).data;
+
+test('a file that describes the export is written again for what is in it', () => {
+  const omit = G.apply(described(), 'omit');
+  assert.match(pick(omit, 'README.md'), /Files: 1\n/);
+  assert.deepEqual(JSON.parse(pick(omit, 'list.json')), { choice: 'left out', left: ['a.js'], files: ['b.js', 'README.md', 'list.json'] });
+  const mask = JSON.parse(pick(G.apply(described(), 'mask'), 'list.json'));
+  assert.deepEqual([mask.choice, mask.left, mask.size], ['masked', [], ('var k = "[REDACTED:stripe-secret]";').length]);
+  assert.equal(JSON.parse(pick(G.apply(described(), 'keep'), 'list.json')).choice, 'kept');
+});
+
+test('the README says under its title what the check did, with the file names and no value', () => {
+  const top = (how) => pick(G.apply(described(), how), 'README.md');
+  assert.match(top('omit'), /^# Export\n\n> Secrets check: 1 file that holds a value that looks like a secret was left out of this ZIP: `a\.js`\./);
+  assert.match(top('mask'), /^# Export\n\n> Secrets check: 1 value that looks like a secret was replaced with \[REDACTED:type\], in `a\.js`\./);
+  assert.match(top('keep'), /^# Export\n\n> Secrets check: 1 value that looks like a secret is still in this ZIP, in `a\.js`\./);
+  for (const how of ['omit', 'mask', 'keep']) assert.ok(top(how).includes('`_devforge-secrets.md`') && !top(how).includes(stripe));
+});
+
+test('what a rewritten description says is masked too, and one that was left out stays out', () => {
+  const files = [file('a.js', 'var k = "' + stripe + '";'), { path: 'README.md', data: 'k = "' + stripe + '"', redo: () => 'k = "' + stripe + '"' }];
+  assert.ok(!pick(G.apply(files, 'mask'), 'README.md').includes(stripe));
+  assert.deepEqual(G.apply(files, 'omit').files.map((f) => f.path), [G.REPORT_PATH]);
+});
+
+test('README bytes, a README with no title and many or odd file names', () => {
+  const enc = new TextEncoder();
+  const bytes = pick(G.apply([file('a.js', 'k = "' + stripe + '"'), file('README.md', enc.encode('# T $& $1\ntext'))], 'omit'), 'README.md');
+  assert.ok(bytes instanceof Uint8Array);
+  assert.match(new TextDecoder().decode(bytes), /^# T \$& \$1\n\n> Secrets check: .*\n\ntext$/);
+  assert.match(pick(G.apply([file('a.js', 'k = "' + stripe + '"'), file('README.md', 'plain')], 'omit'), 'README.md'), /^> Secrets check: .*\n\nplain$/);
+  const many = Array.from({ length: 14 }, (_, i) => file('d`$&/' + i + '.js', 'k = "' + stripe + '"'));
+  const t = pick(G.apply([...many, file('README.md', '# T\n')], 'omit'), 'README.md');
+  assert.match(t, /> Secrets check: 14 files that hold values that look like secrets were left out/);
+  assert.match(t, /`d'\$&\/0\.js`.*and 4 more\./);
+});
+
+test('apply: a README says at every mention of a file that it was left out', () => {
+  const files = [
+    { path: 'README.md', data: '# Part\n\nOpen `a/x$&.js`, then `b.js`. See `a/x$&.js`.\n' },
+    { path: 'notes.md', data: 'See `a/x$&.js`.\n' },
+    { path: 'a/x$&.js', data: 'const key = "' + stripe + '";\n' },
+    { path: 'b.js', data: 'b();\n' },
+    { path: 'a/x$&.js.map', data: '{}' },
+  ];
+  const text = (mode, path) => G.apply(files, mode).files.find((f) => f.path === path).data;
+  assert.match(text('omit', 'README.md'), /^# Part\n\n> Secrets check: .*\n\nOpen `a\/x\$&\.js` \(left out by the Secrets check\), then `b\.js`\. See `a\/x\$&\.js` \(left out by the Secrets check\)\.\n$/);
+  assert.equal(text('omit', 'notes.md'), files[1].data);
+  assert.ok(!/\(left out/.test(text('mask', 'README.md')));
+  // A folder counts as left out when nothing in it is left.
+  const svg = [{ path: 'README.md', data: 'In `html/svg/` and `html/`.' }, { path: 'html/svg/1.svg', data: files[2].data }, { path: 'html/a.html', data: 'a' }];
+  assert.match(G.apply(svg, 'omit').files[0].data, /In `html\/svg\/` \(left out by the Secrets check\) and `html\/`\.$/);
+});

@@ -316,7 +316,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
       );
     if (p.startsWith('/chain/')) {
       const n = Number(p.slice(7)) || 1;
-      return html(res, mpage('Chain ' + n, `<h1>Chain ${n}</h1><a href="/chain/${n + 1}">Next</a>`));
+      return html(res, mpage('Chain ' + n, `<h1>Chain ${n}</h1>${n === 2 ? '<p>key="' + FAKE.stripe + '"</p>' : ''}<a href="/chain/${n + 1}">Next</a>`));
     }
     if (p === '/css/site.css') return text(res, 'body{background:url(../img/bg.png)}@font-face{font-family:x;src:url(/fonts/a.woff2)}h1::before{content:"";display:inline-block;width:9px;height:9px;background:red;-webkit-mask-image:url(../img/icon.svg);mask-image:url(../img/icon.svg)}h1::after{content:"";display:inline-block;width:9px;height:9px;background:blue;-webkit-mask-image:url(/icons?name=dot);mask-image:url(/icons?name=dot)}', 'text/css');
     // An icon behind an address with no file ending, like Wikipedia's load.php?image=….
@@ -556,6 +556,9 @@ customElements.define('fancy-card', FancyCard);
           "<script>function initCfg(){ var el = document.querySelector('#cfg'); el.setAttribute('data-k', '" + FAKE.stripe + "'); }</script>" +
           '<script src="/demo/leaky.js"></script></body></html>'
       );
+    // A part with a key in a picture, and a line whose own name is one.
+    if (p === '/demo/leaky-part') return html(res, '<!doctype html><title>Leaky part</title><div id="box"><img src="/demo/leaky-icon.svg" alt="">Icon</div><p id="' + FAKE.stripe + '">Named</p>');
+    if (p === '/demo/leaky-icon.svg') return text(res, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><desc>' + FAKE.stripe + '</desc><rect width="9" height="9"/></svg>', 'image/svg+xml');
     // Its script is clean, but the original file in the script's source map holds a key.
     if (p === '/demo/leaky-map') return html(res, '<!doctype html><html><head><title>Leaky map</title></head><body><p>Map</p><script src="/demo/leaky-map.js"></script></body></html>');
     if (p === '/demo/leaky-map.js') return text(res, 'window.map = 1;\n//# sourceMappingURL=/demo/leaky-map.js.map', 'application/javascript');

@@ -115,6 +115,9 @@ async function elpkgWidthShots(handle, add, notes) {
   return { window: { width: before.width, height: before.height, restored }, shots };
 }
 
+// What happened to each download, once the Secrets check took files out.
+const elpkgResults = (report, left = []) => report.map((r) => (left.some((p) => r.status === 'saved as ' + p) ? { ...r, status: DFExportGuard.GONE } : r));
+
 // Names used for downloaded assets: stable, readable, never colliding.
 function elpkgAssetName(url, i, type) {
   let base = 'file';
@@ -246,11 +249,8 @@ async function elpkgLateFiles(add, notes, css) {
   const note = got.watching
     ? 'Resources are listed from the moment watching began, and from the browser timing that was still kept before that.'
     : 'Watching was not started on this page, so only what the browser still kept in its timing buffer is listed.';
-  add(
-    'data/loaded-later.json',
-    JSON.stringify({ watching: !!got.watching, since: got.since, domContentLoaded: got.domContentLoaded, timingBufferFull: !!got.timingBufferFull, note, items: report }, null, 2) + '\n',
-    'Resources the page loaded after its first render, what was saved, and what was not and why.'
-  );
+  const list = (left) => JSON.stringify({ watching: !!got.watching, since: got.since, domContentLoaded: got.domContentLoaded, timingBufferFull: !!got.timingBufferFull, note, items: elpkgResults(report, left) }, null, 2) + '\n';
+  add('data/loaded-later.json', list(), 'Resources the page loaded after its first render, what was saved, and what was not and why.', (c) => list(c.left));
   if (!items.length) notes.push({ path: 'loaded-later/', note: 'No resources loaded after the first render were seen. ' + note });
   else notes.push({ path: 'loaded-later/', note: saved + ' of ' + plural(items.length, 'resource') + ' that loaded later were saved. ' + note });
   return report;
@@ -264,8 +264,8 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
   const c = await call('collectComponent', handle, { stripHandlers: false, alsoSafe: true });
   const files = [];
   const notes = [];
-  const add = (path, data, note) => {
-    files.push({ path, data });
+  const add = (path, data, note, redo) => {
+    files.push({ path, data, redo });
     if (note) notes.push({ path, note });
   };
 
@@ -372,7 +372,8 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
   }
   if (Object.keys(c.frameworkAttrs || {}).length) add('data/framework-attributes.json', JSON.stringify(c.frameworkAttrs, null, 2) + '\n', 'Attributes added by a framework (scoped-style ids and similar). Scoped CSS selectors depend on them, so they are kept in the HTML.');
   if (facts.text) add('data/text.txt', facts.text + '\n', 'The visible text of the part.');
-  add('data/assets.json', JSON.stringify({ assets: c.assets, downloads: assetResult.report }, null, 2) + '\n', 'Every image, font and media address, and what happened when each was downloaded.');
+  const downloads = (left) => JSON.stringify({ assets: c.assets, downloads: elpkgResults(assetResult.report, left) }, null, 2) + '\n';
+  add('data/assets.json', downloads(), 'Every image, font and media address, and what happened when each was downloaded.', (x) => downloads(x.left));
   add('data/meta.json', JSON.stringify({ page: facts.pageUrl, selector: facts.selector, framework: c.framework, cssVariables: c.cssVariables, externalScripts: c.externalScripts, blockedStylesheets: c.blockedSheets, provenance: c.provenance, confidence: c.confidence, box: facts.box }, null, 2) + '\n', 'Where the part came from and how reliable each file is.');
 
   if (opts.preview !== false) {
@@ -407,26 +408,33 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
 
   const notWritten = notes.filter((n) => n.path.startsWith('(')).map((n) => n.path.replace(/^\(|\)$/g, '') + ': ' + n.note);
   const readmeNotes = [{ path: 'README.md', note: 'This file.' }, ...notes.filter((n) => !n.path.startsWith('(') && (!n.path.startsWith('assets/') || n.path === 'assets/'))];
-  files.unshift({
-    path: 'README.md',
-    data: DFElementDoc.partReadme({
+  const listed = (left) =>
+    readmeNotes.flatMap((n) => {
+      if (!n.path.endsWith('/')) return left.includes(n.path) ? [] : [n];
+      const gone = left.filter((p) => p.startsWith(n.path)).length;
+      if (!gone) return [n];
+      return gone === files.filter((f) => f.path.startsWith(n.path)).length ? [] : [{ ...n, note: n.note + ' ' + gone + ' ' + DFExportGuard.GONE + '.' }];
+    });
+  const created = new Date().toISOString();
+  const readme = (left) =>
+    DFElementDoc.partReadme({
       facts,
       css: c.css,
       handlers: c.handlers,
       relatedInline,
       scriptFiles,
-      assets: assetResult.report,
+      assets: elpkgResults(assetResult.report, left),
       blockedSheets: c.blockedSheets,
-      files: readmeNotes,
+      files: listed(left),
       notWritten,
       pseudo: c.pseudo,
       frameworkAttrs: c.frameworkAttrs,
       shadow: !!c.htmlShadow,
-      created: new Date().toISOString(),
+      created,
       tool: 'DevForge ' + chrome.runtime.getManifest().version,
       pageUrl: facts.pageUrl,
-    }),
-  });
+    });
+  files.unshift({ path: 'README.md', data: readme([]), redo: (x) => readme(x.left) });
   return { files, facts, c, name: slug(facts.selector || facts.tag) || 'part' };
 }
 
@@ -435,16 +443,18 @@ async function buildElementPackage(handle, opts = {}, onStep = () => {}) {
 async function buildPagePackage(facts, opts, onStep) {
   const ids = ['html', 'js', 'css', 'maps', 'manifest', 'sw'];
   if (opts.wasm) ids.push('wasm');
-  const { files, manifest } = await buildBundle(ids, [], { mask: true }, onStep);
+  const { files, manifest, describe } = await buildBundle(ids, [], { mask: true }, onStep);
   const kept = files.filter((f) => f.path !== 'README.md');
-  const listing = [];
-  for (const [dir, note] of [['html/', 'The page as it is now, including content added by scripts.'], ['js/', 'Inline scripts and every script file the page loads.'], ['css/', 'Inline styles and every stylesheet file.'], ['sourcemaps/', 'Source maps referenced by the scripts and styles.'], ['app/', 'Web app manifest and service worker scripts.']]) {
-    if (kept.some((f) => f.path.startsWith(dir))) listing.push({ path: dir, note });
-  }
-  listing.unshift({ path: '_manifest.json', note: 'Every file with its source address, and every item that could not be read.' });
-  kept.unshift({
-    path: 'README.md',
-    data: DFElementDoc.pageReadme({ facts, manifest, files: listing, created: manifest.created, tool: manifest.tool, pageUrl: facts.pageUrl }),
-  });
+  const listing = (now) => [
+    { path: '_manifest.json', note: 'Every file with its source address, and every item that could not be read.' },
+    { path: 'html/', note: 'The page as it is now, including content added by scripts.' },
+    { path: 'js/', note: 'Inline scripts and every script file the page loads.' },
+    { path: 'css/', note: 'Inline styles and every stylesheet file.' },
+    { path: 'sourcemaps/', note: 'Source maps referenced by the scripts and styles.' },
+    { path: 'app/', note: 'Web app manifest and service worker scripts.' },
+  ].filter((x) => now.some((f) => f.path.startsWith(x.path)));
+  const readme = (m, now) => DFElementDoc.pageReadme({ facts, manifest: m, files: listing(now), created: m.created, tool: m.tool, pageUrl: facts.pageUrl });
+  const data = readme(manifest, kept);
+  kept.unshift({ path: 'README.md', data, redo: (c) => readme(describe(c), c.files) });
   return { files: kept, facts, page: true, name: slug(facts.pageTitle || 'page') || 'page' };
 }

@@ -122,6 +122,9 @@ Not released yet.
 - Exports: after the Secrets check, the line about the finished ZIP counted the files before the check. It
   now counts what is in the ZIP, and the Site tab says how many files were left out. In the Site ZIP,
   report.json named the wrong place for the page's original HTML.
+- Exports: with "Leave those files out" or "Mask them", the README, overview, report and manifest inside a
+  ZIP (Site, Export, page bundle, Storage and the site mirror) still described the files as they were
+  before the check. They now list what is in the ZIP and say what the Secrets check did.
 - Site: Technologies said "Cloudflare" for any site that loads a library from cdnjs.cloudflare.com, and
   "Bootstrap" for Font Awesome from bootstrapcdn.com. Cloudflare is now named only when its own scripts
   come from the site's address. Cloudflare Web Analytics and Turnstile have their own names. A picture

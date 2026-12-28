@@ -297,9 +297,10 @@ async function runSiteDownload(scan, opts, ui) {
     const res = DFSite.mapSources(text, mapPath);
     const dir = '_sourcemaps/' + DFSite.sanitizePath(mapPath.replace(/^site\//, ''));
     res.files.forEach((f) => {
-      files.push({ path: dir + '/' + f.path, data: enc.encode(f.content) });
+      const data = enc.encode(f.content);
+      files.push({ path: dir + '/' + f.path, data });
       counts.mapFiles++;
-      total += f.content.length;
+      total += data.length;
     });
     report.push({
       url: mapPath,
@@ -419,7 +420,8 @@ async function runSiteDownload(scan, opts, ui) {
       if (f.source && okMap.has(DFSite.norm(f.source))) continue; // already mirrored under site/
       extra.push({ path: f.path, data: f.data });
       counts.saved++;
-      report.push({ url: f.source || f.path, path: f.path, kind: 'app', status: 'saved' });
+      total += f.data.length;
+      report.push({ url: f.source || f.path, path: f.path, kind: 'app', status: 'saved', bytes: f.data.length });
     }
     for (const it of app.value.report) for (const p of it.problems) report.push({ url: it.item, kind: 'app', status: 'failed', reason: p });
   } catch (e) {
@@ -433,83 +435,110 @@ async function runSiteDownload(scan, opts, ui) {
     });
     if ((facts.jsonLd || []).length) extra.push({ path: 'data/json-ld.json', data: enc.encode(JSON.stringify(facts.jsonLd, null, 2)) });
   } else report.push({ url: pageUrl, kind: 'page-data', status: 'failed', reason: about.error.message });
-  const summary = {
-    generatedAt: new Date().toISOString(),
-    page: pageUrl,
-    cancelled,
-    counts,
-    totalBytes: total,
-    capsHit: capHit,
-    snapshotLinksRewritten: snapshot,
-    cssFilesRewritten: rewrittenCss,
-    technologiesInferred: scan.tech,
-    options: opts,
-  };
-  extra.push({
-    path: '_devforge/report.json',
-    data: enc.encode(JSON.stringify({ summary, resources: report }, null, 2)),
-  });
-  const byKind = {};
-  for (const r of report) if (r.status === 'saved') byKind[r.kind] = (byKind[r.kind] || 0) + 1;
-  const kinds = Object.entries(byKind).map(([k, n]) => n + ' ' + k).join(', ') || 'none';
-  const problems = report.filter((r) => r.status === 'failed');
-  extra.push({
-    path: 'README.md',
-    data: enc.encode(
-      [
-        '# ' + (facts && facts.pageTitle ? facts.pageTitle : scan.host),
-        '',
-        'A copy of the files that ' + pageUrl + ' loads, made on ' + summary.generatedAt + (cancelled ? ' (cancelled, so it is partial)' : '') + '.',
-        '',
-        'Saved: ' + plural(counts.saved, 'file') + ' (' + kinds + '), ' + fmtBytes(total) + ' in total. ' + counts.failed + ' could not be downloaded and ' + counts.skipped + ' were skipped (`_devforge/report.json` gives the reason for each). ' + (counts.mapFiles ? plural(counts.mapFiles, 'original source file') + ' came back from source maps.' : 'No source maps with embedded sources were found.'),
-        '',
-        '## Where things are',
-        '',
-        '| Path | What it is |',
-        '| --- | --- |',
-        '| `index.html` | The page as it looked when exported, with links to downloaded files pointed at the local copies. ' + (opts.keepScripts ? 'Its scripts are kept, so opening it runs the site\'s own JavaScript and may contact the original servers.' : 'Scripts were removed.') + ' |',
-        '| `_original/page.html` | The HTML exactly as the server sent it, before any script ran. |',
-        '| `site/<host>/…` | Every downloaded file, laid out like its address (a query string becomes a short suffix). |',
-        '| `inline/` | Each inline `<script>` and `<style>` block as its own file. |',
-        '| `app/` | The web app manifest and service worker scripts. |',
-        '| `data/page.json`, `data/json-ld.json` | Title, meta tags, headings, structured data, forms and links. |',
-        '| `_sourcemaps/` | Original sources recovered from source maps, only where a map with embedded sources is published. |',
-        '| `_captured-api/` | Responses seen while Network capture was on, with secrets masked. Nothing was requested again. |',
-        '| `docs/OVERVIEW.md` | A plain description of the page. |',
-        '| `_devforge/report.json` | Every file with its result: saved, failed or skipped, and why. |',
-        '',
-        problems.length ? '## Not downloaded\n\n' + problems.slice(0, 25).map((p) => '- `' + p.url + '`: ' + p.reason).join('\n') + (problems.length > 25 ? '\n- … ' + (problems.length - 25) + ' more in `_devforge/report.json`' : '') + '\n' : '',
-        '## What cannot be here',
-        '',
-        'Server-side code and databases, private APIs, credentials, content the page never requested, and original sources when no source map is published. Files that load only after a user action are included only if the page had already requested them.',
-        '',
-        'Use this only for sites you are allowed to copy. The snapshot can contain personal data visible in your session.',
-        '',
-      ].join('\n')
-    ),
-  });
-  if (facts) {
-    const listing = [
-      { path: 'index.html', note: 'The rendered page.' },
-      { path: 'site/', note: 'All downloaded files.' },
-      { path: 'inline/', note: 'Inline scripts and styles.' },
-      { path: 'data/page.json', note: 'Metadata, headings, forms, links.' },
-    ];
-    extra.push({
-      path: 'docs/OVERVIEW.md',
-      data: enc.encode(
-        DFElementDoc.pageReadme({
-          facts,
-          manifest: { items: Object.entries(byKind).map(([k, n]) => ({ item: k + ' files', status: 'saved', files: n })).concat(problems.length ? [{ item: 'Files that failed', status: 'failed', files: problems.length, problems: problems.slice(0, 10).map((p) => p.url + ': ' + p.reason) }] : []) },
-          files: listing,
-          created: summary.generatedAt,
-          tool: 'DevForge ' + chrome.runtime.getManifest().version,
-          pageUrl,
-        })
-      ),
+  const generatedAt = new Date().toISOString();
+  // What is in the ZIP after the Secrets check: left are the paths it took out, now the files as they are.
+  const tally = ({ left = [], files: now = [] } = {}) => {
+    const out = new Set(left);
+    const grew = resized([...extra, ...files], now);
+    const resources = report.map((r) => {
+      if (r.status === 'saved' && out.has(r.path)) return { ...r, status: 'left out', reason: DFExportGuard.GONE };
+      if (r.status === 'saved' && grew.has(r.path)) return { ...r, bytes: r.bytes + grew.get(r.path) };
+      const n = r.status === 'extracted' ? left.filter((p) => p.startsWith(r.path + '/')).length : 0;
+      return n ? { ...r, reason: r.reason + '; ' + n + ' ' + DFExportGuard.GONE } : r;
     });
-  }
-  return { files: [...extra, ...files], summary, report };
+    const gone = resources.filter((r) => r.status === 'left out');
+    const originals = files.filter((f) => f.path.startsWith('_sourcemaps/'));
+    const maps = originals.filter((f) => out.has(f.path));
+    const masked = [...resources.filter((r) => r.status === 'saved'), ...originals].reduce((n, f) => n + (grew.get(f.path) || 0), 0);
+    return {
+      resources,
+      summary: {
+        generatedAt,
+        page: pageUrl,
+        cancelled,
+        counts: { ...counts, saved: counts.saved - gone.length, mapFiles: counts.mapFiles - maps.length, ...(left.length ? { leftOut: left.length } : {}) },
+        totalBytes: total - gone.reduce((n, r) => n + (r.bytes || 0), 0) - maps.reduce((n, f) => n + f.data.length, 0) + masked,
+        capsHit: capHit,
+        snapshotLinksRewritten: snapshot,
+        cssFilesRewritten: rewrittenCss,
+        technologiesInferred: scan.tech,
+        options: opts,
+      },
+    };
+  };
+  const kindsOf = (resources) => {
+    const n = {};
+    for (const r of resources) if (r.status === 'saved') n[r.kind] = (n[r.kind] || 0) + 1;
+    return Object.entries(n);
+  };
+  const problems = report.filter((r) => r.status === 'failed');
+  const reportJson = (change) => {
+    const t = tally(change);
+    return JSON.stringify({ summary: change ? { ...t.summary, secretsCheck: DFExportGuard.summary(change) } : t.summary, resources: t.resources }, null, 2);
+  };
+  const readme = (change) => {
+    const { resources, summary } = tally(change);
+    const c = summary.counts;
+    const paths = (change ? change.files : [...extra, ...files]).map((f) => f.path);
+    const has = (p) => paths.some((x) => (p.endsWith('/') ? x.startsWith(p) : x === p));
+    const masked = change && change.choice === 'masked' ? change.found : [];
+    const rows = [
+      ['index.html', 'The page as it looked when exported, with links to downloaded files pointed at the local copies. ' + (opts.keepScripts ? "Its scripts are kept, so opening it runs the site's own JavaScript and may contact the original servers." : 'Scripts were removed.')],
+      ['_original/page.html', 'The HTML ' + (masked.includes('_original/page.html') ? 'as the server sent it, with the values masked' : 'exactly as the server sent it') + ', before any script ran.'],
+      ['site/', 'Every downloaded file, laid out like its address (a query string becomes a short suffix).', 'site/<host>/…'],
+      ['inline/', 'Each inline `<script>` and `<style>` block as its own file.'],
+      ['app/', 'The web app manifest and service worker scripts.'],
+      ['data/page.json', 'Title, meta tags, headings, forms and links.'],
+      ['data/json-ld.json', 'Structured data (JSON-LD).'],
+      ['_sourcemaps/', 'Original sources recovered from source maps, only where a map with embedded sources is published.'],
+      ['_captured-api/', 'Responses seen while Network capture was on, with secrets masked. Nothing was requested again.'],
+      ['docs/OVERVIEW.md', 'A plain description of the page.'],
+      ['_devforge/report.json', 'Every file with its result: saved, failed or skipped, and why.'],
+    ].filter(([p]) => has(p));
+    return [
+      '# ' + (facts && facts.pageTitle ? facts.pageTitle : scan.host),
+      '',
+      'A copy of the files that ' + pageUrl + ' loads, made on ' + generatedAt + (cancelled ? ' (cancelled, so it is partial)' : '') + '.',
+      '',
+      'Saved: ' + plural(c.saved, 'file') + ' (' + (kindsOf(resources).map(([k, n]) => n + ' ' + k).join(', ') || 'none') + '), ' + fmtBytes(summary.totalBytes) + ' in total. ' + c.failed + ' could not be downloaded and ' + c.skipped + ' were skipped' + (has('_devforge/report.json') ? ' (`_devforge/report.json` gives the reason for each)' : '') + '. ' + (c.mapFiles ? plural(c.mapFiles, 'original source file') + ' came back from source maps.' : counts.mapFiles ? 'The original source files from source maps were ' + DFExportGuard.GONE + '.' : 'No source maps with embedded sources were found.'),
+      '',
+      '## Where things are',
+      '',
+      '| Path | What it is |',
+      '| --- | --- |',
+      ...rows.map(([p, what, shown]) => '| `' + (shown || p) + '` | ' + what + ' |'),
+      '',
+      problems.length ? '## Not downloaded\n\n' + problems.slice(0, 25).map((p) => '- `' + p.url + '`: ' + p.reason).join('\n') + (problems.length > 25 ? '\n- … ' + (problems.length - 25) + ' more' + (has('_devforge/report.json') ? ' in `_devforge/report.json`' : '') : '') + '\n' : '',
+      '## What cannot be here',
+      '',
+      'Server-side code and databases, private APIs, credentials, content the page never requested, and original sources when no source map is published. Files that load only after a user action are included only if the page had already requested them.',
+      '',
+      'Use this only for sites you are allowed to copy. The snapshot can contain personal data visible in your session.',
+      '',
+    ].join('\n');
+  };
+  const overview = (change) => {
+    const paths = (change ? change.files : [...extra, ...files]).map((f) => f.path);
+    return DFElementDoc.pageReadme({
+      facts,
+      manifest: { items: kindsOf(tally(change).resources).map(([k, n]) => ({ item: k + ' files', status: 'saved', files: n })).concat(problems.length ? [{ item: 'Files that failed', status: 'failed', files: problems.length, problems: problems.slice(0, 10).map((p) => p.url + ': ' + p.reason) }] : []) },
+      files: [
+        { path: 'index.html', note: 'The rendered page.' },
+        { path: 'site/', note: 'All downloaded files.' },
+        { path: 'inline/', note: 'Inline scripts and styles.' },
+        { path: 'data/page.json', note: 'Metadata, headings, forms, links.' },
+      ].filter((x) => paths.some((p) => p.startsWith(x.path))),
+      created: generatedAt,
+      tool: 'DevForge ' + chrome.runtime.getManifest().version,
+      pageUrl,
+    });
+  };
+  // These describe the ZIP, so the Secrets check has them written again when it changes what is in it.
+  const described = [['_devforge/report.json', reportJson], ['README.md', readme]];
+  if (facts) described.push(['docs/OVERVIEW.md', overview]);
+  for (const [path] of described) extra.push({ path, data: '' });
+  for (const [path, write] of described) Object.assign(extra.find((f) => f.path === path), { data: enc.encode(write()), redo: write });
+  return { files: [...extra, ...files], report, tally };
 }
 
 registerTab('site', 'Site', async (v) => {
@@ -708,19 +737,16 @@ registerTab('site', 'Site', async (v) => {
                   zip,
                   'application/zip'
                 );
-                const c = res.summary.counts,
-                  left = leftOut(res.files, safe),
-                  // Downloads and original sources among them. The rest is what DevForge wrote itself.
-                  gone = res.report.filter((r) => r.status === 'saved' && left.some((f) => f.path === r.path)),
-                  maps = left.filter((f) => f.path.startsWith('_sourcemaps/')),
-                  bytes = gone.reduce((n, r) => n - (r.bytes || 0), maps.reduce((n, f) => n - f.data.length, res.summary.totalBytes)),
+                const left = leftOut(res.files, safe),
+                  now = res.tally({ left: left.map((f) => f.path), files: safe }).summary,
+                  c = now.counts,
                   fails = res.report.filter((r) => r.status === 'failed'),
                   skips = res.report.filter((r) => r.status === 'skipped');
                 clear(prog).append(
                   h(
                     'div',
                     { class: c.failed ? 'sev-warn' : 'sev-ok' },
-                    `${res.summary.cancelled ? 'Cancelled, so the download is partial. ' : ''}Saved ${plural(c.saved - gone.length, 'file')} (${fmtBytes(bytes)}), ${plural(c.mapFiles - maps.length, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped${left.length ? `, ${left.length} left out by the Secrets check` : ''}. ZIP: ${plural(safe.length, 'entry', 'entries')}.`
+                    `${now.cancelled ? 'Cancelled, so the download is partial. ' : ''}Saved ${plural(c.saved, 'file')} (${fmtBytes(now.totalBytes)}), ${plural(c.mapFiles, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped${left.length ? `, ${left.length} left out by the Secrets check` : ''}. ZIP: ${plural(safe.length, 'entry', 'entries')}.`
                   ),
                   perm.denied.length
                     ? h(
@@ -731,7 +757,7 @@ registerTab('site', 'Site', async (v) => {
                           ' - those hosts will show as failed.'
                       )
                     : '',
-                  res.summary.capsHit
+                  now.capsHit
                     ? h(
                         'div',
                         { class: 'sev-warn' },

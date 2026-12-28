@@ -54,8 +54,8 @@ function guardDialog(result, { allowOmit }) {
   });
 }
 
-// files: [{ path, data }]. Returns the files to export (possibly masked, with a report file added),
-// or null when the user cancelled.
+// files: [{ path, data, redo }], see DFExportGuard.apply for redo. Returns the files to export (possibly
+// masked, with a report file added), or null when the user cancelled.
 async function guardFiles(files, { allowOmit = true } = {}) {
   status('Checking files for secrets…');
   await sleep(0); // let the message paint before the scan blocks the panel
@@ -79,6 +79,18 @@ function leftOut(files, safe) {
   const kept = new Set(safe.map((f) => f.path));
   return files.filter((f) => !kept.has(f.path));
 }
+// How many bytes masking added to a file, or took from it (a negative number), by path.
+function resized(files, safe) {
+  const size = (data) => (typeof data === 'string' ? new TextEncoder().encode(data) : data).length;
+  const was = new Map(files.map((f) => [f.path, f.data]));
+  return new Map(safe.filter((f) => was.has(f.path) && was.get(f.path) !== f.data).map((f) => [f.path, size(f.data) - size(was.get(f.path))]));
+}
+const leftNote = (files, safe) => {
+  const n = leftOut(files, safe).length;
+  return n ? ' ' + plural(n, 'file was', 'files were') + ' left out by the Secrets check.' : '';
+};
+// "Start with README.md", unless the check left it out.
+const startWith = (safe) => (safe.some((f) => f.path === 'README.md') ? ' Start with README.md.' : '');
 
 // One text: a single exported file or an AI prompt. Returns the text to use, or null on cancel.
 async function guardText(text, name) {
