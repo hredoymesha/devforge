@@ -33,6 +33,7 @@ const ORDER = [
   'mutations',
   'storage',
   'tokens',
+  'sources',
   'export',
   'site',
   'recreate',
@@ -148,7 +149,7 @@ function layoutTabs() {
 // (Settings, or any panel added later) go in an untitled group at the end.
 const TAB_GROUPS = [
   ['Start', ['home', 'guide']],
-  ['Inspect & style', ['inspect', 'css', 'tokens']],
+  ['Inspect & style', ['inspect', 'css', 'tokens', 'sources']],
   ['Network', ['network']],
   ['Performance', ['perf', 'mutations', 'audit']],
   ['Security', ['security', 'owner']],

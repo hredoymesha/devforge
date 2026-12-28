@@ -121,6 +121,9 @@ Not released yet.
   under way when you leave the page also keeps the page it was started on.
 
 ### Added
+- Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,
+  WebAssembly, the manifest, service workers, frames and inline code), by site, with type, size and status.
+  Filter by name or type. The list follows the tab you are on, and nothing is downloaded for it.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at

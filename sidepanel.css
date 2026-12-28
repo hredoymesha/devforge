@@ -656,6 +656,40 @@ th.sortable:hover {
   color: var(--fg);
 }
 
+/* ---------- Sources ---------- */
+.src-bar input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.src-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+/* The facts sit beside the address, or under it when the panel is narrow. */
+.src-files li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  padding: 3px 5px;
+  border-bottom: 1px solid var(--bd);
+}
+.src-files li:hover {
+  background: var(--sel);
+}
+.src-name {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.src-facts {
+  display: flex;
+  gap: var(--s2);
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- tags & severity ---------- */
 .tag {
   display: inline-block;

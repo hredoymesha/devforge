@@ -4440,6 +4440,179 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- Sources tab: the files of the page in front ---------- */
+    console.log('\nSources: the list of files');
+    if (run('Sources')) {
+      const base = `http://127.0.0.1:${fx.demo.port}`;
+      const page = base + '/demo/sources';
+      const demo = base + '/demo/';
+      const { panel, target, tabId, errors } = await openPanel(env, page);
+      await target.waitForFunction(() => window.ready === true);
+      await followFront(panel, tabId);
+      const rows = (p = panel) =>
+        p.evaluate(() =>
+          [...document.querySelectorAll('#src-list .sec')].flatMap((s) =>
+            [...s.querySelectorAll('li')].map((r) => {
+              const [type, size, status] = [...r.querySelectorAll('.src-facts > span')].map((x) => x.textContent);
+              return { group: s.querySelector('h2').textContent, file: r.querySelector('.src-name').textContent, type, size, status: status || '' };
+            })
+          )
+        );
+      const has = async (file, p = panel) => (await rows(p)).some((r) => r.file === file);
+      const wait = (file, p = panel) => settled(p, (f) => [...document.querySelectorAll('#src-list .src-name')].some((c) => c.textContent === f), file, 8000);
+      const asked = [];
+      const log = (r) => asked.push(r.url());
+      target.on('request', log);
+      const files = [];
+      panel.on('request', (r) => /^http/.test(r.url()) && files.push(r.url()));
+
+      await panel.evaluate(() => show('sources'));
+      await wait('/demo/sources');
+      const got = await rows();
+      const row = (f) => got.find((r) => r.file === f) || {};
+      const is = (f, type, size, status) => row(f).type === type && size.test(row(f).size) && row(f).status === status;
+      check('the page comes first, with its size and status', got[0].file === '/demo/sources' && is('/demo/sources', 'Document', /KB|B$/, '200'), JSON.stringify(got[0]));
+      check('a stylesheet, a script, an image and a font are listed with type, size and status', is('/demo/src/main.css', 'Stylesheet', /^69 B$/, '200') && is('/demo/src/dep.js', 'Script', /^22 B$/, '200') && is('/demo/bean.png', 'Image', /B$/, '200') && is('/demo/brand.woff2', 'Font', /KB$/, '200'), JSON.stringify(got));
+      check('a worker script and code that a script fetched are listed', is('/demo/src/worker.js', 'Script', /B$/, '200') && is('/demo/src/calc.wasm', 'WebAssembly', /^8 B$/, '200'), JSON.stringify(got));
+      check('the manifest, the service worker and the frame have their own type', row('/demo/app.webmanifest').type === 'Manifest' && row('/demo/sw.js').type === 'Service worker' && row('/demo/src/frame.html').type === 'Frame', JSON.stringify(got));
+      check('a missing picture shows 404, an empty stylesheet 0 B', row('/demo/src/missing.png').status === '404' && row('/demo/src/empty.css').size === '0 B', JSON.stringify([row('/demo/src/missing.png'), row('/demo/src/empty.css')]));
+      check('a script of another site is in its own group, and its size is not made up', row('/demo/src/cdn.js').group === `example.com:${fx.demo.port} (1)` && row('/demo/src/cdn.js').size === 'size unknown' && row('/demo/src/cdn.js').status === '', JSON.stringify(row('/demo/src/cdn.js')));
+      const inline = got.filter((r) => /^Inline/.test(r.group));
+      check('inline scripts and styles come last, each with its kind', JSON.stringify(inline.map((r) => [r.file, r.type])) === JSON.stringify([['Inline script 1 (application/ld+json)', 'JSON'], ['Inline script 2 (importmap)', 'JSON'], ['Inline script 3 (module)', 'Script'], ['Inline script 4', 'Script'], ['Inline style 1', 'Stylesheet']]) && got.slice(-5).every((r) => /^Inline/.test(r.group)), JSON.stringify(inline));
+      const said = await panel.textContent('#src-count');
+      check('data requests are counted, not listed', !got.some((r) => /data\.json/.test(r.file)) && said === `${got.length} files. 1 data request not listed here: see the Network tab.`, said);
+      check('the list downloads nothing', asked.length === 0 && files.length === 0, [...asked, ...files].join(' '));
+      target.off('request', log);
+
+      // Filter and type.
+      await panel.fill('#src-filter', 'SRC dep');
+      check('the filter needs every word, in any case', JSON.stringify((await rows()).map((r) => r.file)) === '["/demo/src/dep.js"]' && /^1 of \d+ files/.test(await panel.textContent('#src-count')));
+      check('typing keeps the cursor in the filter', await panel.evaluate(() => document.activeElement.id === 'src-filter'));
+      await panel.fill('#src-filter', 'zzz');
+      check('no match says so', /No file matches/.test(await panel.textContent('#src-list')) && /^0 of/.test(await panel.textContent('#src-count')));
+      await panel.fill('#src-filter', '');
+      await panel.selectOption('#src-kind', 'css');
+      check('the type shows only that type', (await rows()).length === 3 && (await rows()).every((r) => r.type === 'Stylesheet'), JSON.stringify(await rows()));
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      await panel.waitForTimeout(300);
+      check('the type is kept when you come back to the tab', (await rows()).length === 3 && (await panel.inputValue('#src-kind')) === 'css');
+      await panel.selectOption('#src-kind', '');
+
+      // The page loads more by itself: the list follows on "Read again".
+      await target.evaluate(() => new Promise((r) => { const s = document.createElement('script'); s.src = '/demo/lazy.js'; s.onload = r; document.body.append(s); }));
+      const before = await has('/demo/lazy.js');
+      await panel.click('#src-read');
+      check('"Read again" finds what the page loaded since', !before && (await wait('/demo/lazy.js')));
+
+      // Another page in the same tab, Back, Forward, reload, pushState.
+      const only = async (f, gone) => (await wait(f)) && !(await has(gone));
+      await target.goto(demo);
+      check('the list follows the tab to another page', await only('/demo/site.css', '/demo/src/main.css'));
+      await target.goBack();
+      check('and back', await only('/demo/src/main.css', '/demo/site.css'));
+      await target.goForward();
+      check('and forward', await only('/demo/site.css', '/demo/src/main.css'));
+      await target.goBack();
+      await wait('/demo/src/main.css');
+      await target.evaluate(() => new Promise((r) => { const s = document.createElement('script'); s.src = '/demo/lazy.js'; s.onload = r; document.body.append(s); }));
+      await panel.click('#src-read');
+      await wait('/demo/lazy.js');
+      await target.reload();
+      check('after a reload the page is read again', await settled(panel, () => !!document.querySelector('#src-list li') && ![...document.querySelectorAll('#src-list .src-name')].some((c) => c.textContent === '/demo/lazy.js'), null, 8000));
+      await target.waitForFunction(() => window.ready === true);
+      await target.evaluate(() => history.pushState({}, '', '/demo/sources?view=2'));
+      check('and after pushState the page has its new address', await wait('/demo/sources?view=2'));
+      await panel.evaluate(() => show('tokens'));
+      await target.goto(demo);
+      await panel.waitForTimeout(800);
+      await panel.evaluate(() => show('sources'));
+      check('a page change seen from another DevForge tab is not missed', await only('/demo/site.css', '/demo/src/main.css'));
+
+      // A browser page, then a page of a site Settings leaves out.
+      const says = (re) => settled(panel, (s) => new RegExp(s).test(document.querySelector('#src-list').textContent), re.source, 8000);
+      await target.goto('chrome://version');
+      check('on a browser page the tab says why there is no list', (await says(/cannot run on this tab|do not allow extensions/)) && (await rows()).length === 0 && (await panel.textContent('#src-count')) === '');
+      await target.goto(page);
+      check('and it is back on the next page', await wait('/demo/src/main.css'));
+      await panel.evaluate(() => Object.assign(DF.state.settings, { allowAllSites: false, siteAllowlist: [] }));
+      await panel.click('#src-read');
+      check('a site that Settings leaves out is not read', (await says(/Site access is limited to the sites you chose/)) && (await rows()).length === 0);
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('also not after leaving the tab and coming back', (await says(/Site access is limited to the sites you chose/)) && (await rows()).length === 0);
+      await panel.evaluate(() => Object.assign(DF.state.settings, { allowAllSites: true }));
+      await panel.click('#src-read');
+      await wait('/demo/src/main.css');
+
+      // The page goes while it is being read: the answer of the old page is not shown for the new one.
+      await panel.evaluate(() => {
+        window.realCall = call;
+        const gate = new Promise((r) => (window.letGo = r));
+        window.call = async (name, ...a) => {
+          const r = await window.realCall(name, ...a);
+          if (name === 'siteResources' && !window.held) {
+            window.held = true;
+            await gate;
+          }
+          return r;
+        };
+      });
+      await panel.click('#src-read');
+      await settled(panel, () => window.held);
+      await target.goto(demo);
+      await panel.waitForTimeout(1200);
+      await panel.evaluate(() => window.letGo());
+      check('a page that goes while it is being read is not mixed with the next one', await only('/demo/site.css', '/demo/src/main.css'), JSON.stringify(await rows()).slice(0, 400));
+      await panel.evaluate(() => (window.call = window.realCall));
+
+      // A page with many files.
+      await target.goto(base + '/demo/src/many');
+      await wait('/demo/img/m0.png');
+      await settled(panel, () => navPending.size === 0, null, 5000);
+      await panel.waitForTimeout(700);
+      const first = (await rows()).length;
+      const total = Number((await panel.textContent('#src-count')).match(/^(\d+) files/)[1]);
+      check('a long group starts with 200 rows', first === 200 && total > 450 && (await panel.textContent('.src-more')) === `Show 200 more of ${total - 200}`, first + ' ' + (await panel.textContent('.src-more')));
+      await panel.click('.src-more');
+      await panel.click('.src-more');
+      check('and shows the rest on request', (await rows()).length === total && !(await panel.$('.src-more')), String((await rows()).length));
+      check('the tab says that the browser stopped keeping records', /load records for the first 250 files only/.test(await panel.textContent('#src-list')));
+
+      // Past that point only watching for late files (Export tab) sees what a script fetches.
+      await panel.evaluate(() => call('lateStart'));
+      await target.evaluate(() => fetch('/demo/src/calc.wasm').then((r) => r.arrayBuffer()));
+      await panel.waitForTimeout(300);
+      await panel.click('#src-read');
+      check('a file seen by the watch for late files is listed', await settled(panel, () => srcS.scan.files.some((f) => /calc\.wasm$/.test(f.url) && f.kind === 'wasm'), null, 5000));
+
+      // Two panels: each lists its own tab. Another window: this panel stays on its tab.
+      const two = await openPanel(env, page);
+      await two.panel.evaluate(() => show('sources'));
+      // The second panel page is a tab of the same window here; back to the first, as beside its own tab.
+      await panel.bringToFront();
+      await wait('/demo/img/m0.png');
+      check('a second panel lists its own page', (await wait('/demo/src/main.css', two.panel)) && !(await has('/demo/img/m0.png', two.panel)) && (await has('/demo/img/m0.png')), JSON.stringify([await two.panel.evaluate(() => [DF.state.url, document.querySelector('#view').textContent.slice(0, 300)]), await panel.evaluate(() => [DF.state.url, document.querySelector('#view').textContent.slice(0, 300)])]));
+      await two.target.goto(demo);
+      await wait('/demo/site.css', two.panel);
+      check('and the first panel does not follow it', (await has('/demo/img/m0.png')) && !(await has('/demo/site.css')));
+      await two.panel.close();
+      await panel.bringToFront();
+      const win = await env.sw.evaluate(async (u) => (await chrome.windows.create({ url: u, focused: true })).id, page);
+      await panel.waitForTimeout(1500);
+      check('a page opened in another window leaves the list alone', (await has('/demo/img/m0.png')) && !(await has('/demo/src/main.css')));
+      await env.sw.evaluate((w) => chrome.windows.remove(w), win);
+
+      // The tab is closed while the list shows.
+      const last = await env.ctx.newPage();
+      await last.goto(demo);
+      await target.close();
+      check('after the tab is closed the list is of the tab in front', await only('/demo/site.css', '/demo/img/m0.png'), JSON.stringify(await rows()).slice(0, 300));
+      check('no page errors in the Sources tab', errors.length === 0, errors.join(' | '));
+      await last.close();
+      await panel.close();
+    }
+
     /* ---------- the box a tree row draws on the page goes away with the mouse ---------- */
     console.log('\nInspect: tree hover box');
     if (run('TreeHover')) {

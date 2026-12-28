@@ -416,6 +416,28 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
     if (p === '/demo/maps/shop.css') return text(res, 'h1{color:#222}\n/*# sourceMappingURL=' + b64Map('shop.scss') + ' */', 'text/css');
     if (p === '/demo/maps/plain.js') return text(res, 'window.plain = 1;\n//# sourceMappingURL=data:application/json,' + encodeURIComponent(inlineMap('plain.ts')).replace(/[()'*]/g, (c) => '%' + c.charCodeAt(0).toString(16)), 'application/javascript');
     if (p === '/demo/maps/broken.js') return text(res, 'window.broken = 1;\n//# sourceMappingURL=data:application/json;base64,A', 'application/javascript');
+    // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
+    if (p === '/demo/sources')
+      return html(
+        res,
+        `<!doctype html><html><head><title>Sources</title>
+<link rel="manifest" href="/demo/app.webmanifest"><link rel="stylesheet" href="/demo/src/main.css"><link rel="stylesheet" href="/demo/src/empty.css">
+<style>h1{margin:0}</style><script type="application/ld+json">{"@type":"Thing"}</script><script type="importmap">{"imports":{"dep":"/demo/src/dep.js"}}</script>
+</head><body><h1>Sources</h1><img src="/demo/bean.png" alt=""><img src="/demo/src/missing.png" alt=""><iframe src="/demo/src/frame.html" title="Frame"></iframe>
+<script src="http://example.com:${req.headers.host.split(':')[1]}/demo/src/cdn.js"></script><script type="module">import "dep";</script>
+<script>new Worker('/demo/src/worker.js');fetch('/demo/src/data.json');fetch('/demo/src/calc.wasm');navigator.serviceWorker.register('/demo/sw.js',{scope:'/demo/'});
+window.addEventListener('load',()=>setTimeout(()=>{window.ready=true},400));</script></body></html>`
+      );
+    if (p === '/demo/src/main.css') return text(res, '@font-face{font-family:B;src:url(/demo/brand.woff2)}h1{font-family:B}', 'text/css');
+    if (p === '/demo/src/empty.css') return text(res, '', 'text/css');
+    if (p === '/demo/src/dep.js' || p === '/demo/src/cdn.js' || p === '/demo/src/worker.js') return text(res, '/* ' + p + ' */', 'application/javascript');
+    if (p === '/demo/src/frame.html') return html(res, '<!doctype html><title>Frame</title><script src="/demo/src/in-frame.js"></script>');
+    if (p === '/demo/src/data.json') return text(res, '{"a":1}', 'application/json');
+    if (p === '/demo/src/calc.wasm') return bin(Buffer.from('0061736d01000000', 'hex'), 'application/wasm');
+    if (p === '/demo/src/missing.png') { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not here'); }
+    // More files than one screenful, and more than the browser keeps load records for.
+    if (p === '/demo/src/many')
+      return html(res, '<!doctype html><html><head><title>Many</title></head><body>' + Array.from({ length: 450 }, (_, i) => `<img src="/demo/img/m${i}.png" alt="">`).join('') + '</body></html>');
     if (p === '/demo/lazy.js') return text(res, 'window.__lazy = "loaded";', 'application/javascript');
     if (p === '/demo/sw.js') return text(res, "self.addEventListener('fetch', function () {});", 'application/javascript');
     if (p === '/demo/app.webmanifest') return text(res, '{"name":"Harbor Coffee","short_name":"Harbor","start_url":"/demo/","display":"standalone"}', 'application/manifest+json');
