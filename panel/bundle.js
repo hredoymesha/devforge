@@ -23,13 +23,6 @@ function bundleFileName(url, i, fallbackExt) {
   return String(i + 1).padStart(2, '0') + '-' + base + '.' + ext;
 }
 
-// Source map address from the last lines of a script or stylesheet; null if there is none.
-function bundleSourceMapRef(text) {
-  const tail = text.slice(-600);
-  const m = /[#@]\s*sourceMappingURL=([^\s'"*]+)/.exec(tail);
-  return m ? m[1] : null;
-}
-
 const BUNDLE_GROUPS = [
   ['Page', [
     ['html', 'Rendered outer HTML (the DOM as it is now)', 'Everything the browser built, including content added by scripts.'],
@@ -104,13 +97,12 @@ const BUNDLE_RUN = {
     let n = 0;
     for (const kind of ['js', 'css']) {
       for (const f of await bundleTexts(ctx, kind)) {
-        const ref = bundleSourceMapRef(bundleText(f.bytes));
+        const ref = DFSite.sourceMapUrlOf(bundleText(f.bytes));
         if (!ref) continue;
         try {
           if (/^data:/i.test(ref)) {
-            const comma = ref.indexOf(',');
-            const body = ref.slice(comma + 1);
-            const text = /;base64/i.test(ref.slice(0, comma)) ? atob(body) : decodeURIComponent(body);
+            const text = DFSite.inlineMapText(ref);
+            if (text === null) throw new Error('the inline source map could not be read');
             files.push({ path: 'sourcemaps/' + bundleFileName(f.url, n++, 'map').replace(/\.(js|css)$/, '') + '.inline.map', data: text, source: 'inline in ' + f.url });
             continue;
           }

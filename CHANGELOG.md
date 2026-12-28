@@ -110,6 +110,11 @@ Not released yet.
   stayed after a reload, on another DevForge tab and beside another browser tab. They now go with the
   page or tab they were about. The Pick prompt also showed beside a tab where Pick was not on; it now
   goes, and it is back, with Esc in the panel, when you return to the page where Pick is still on.
+- Site and Export: a source map written inside a script or stylesheet was missed when it was longer
+  than 2,000 characters (600 in the page bundle), which is nearly all of them, so its original files
+  were not in the ZIP. Letters outside plain English in a shorter one came out garbled ("cafÃ©"). Both
+  are fixed. The Site ZIP's report now names an inline map it cannot read, and one such map no longer
+  stops the whole bundle analysis.
 
 ### Added
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and

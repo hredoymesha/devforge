@@ -255,14 +255,8 @@ async function runSiteDownload(opts, ui) {
       if ((it.kind === 'css' || it.kind === 'js') && opts.sourceMaps) {
         const ref = DFSite.sourceMapUrlOf(text);
         if (ref) {
-          if (/^data:application\/json/i.test(ref)) {
-            try {
-              const j = decodeURIComponent(ref.split(',').slice(1).join(','));
-              extractMap(j.startsWith('{') ? j : atob(j), it.path + '.inline-map');
-            } catch (_) {
-              /* an unreadable inline source map is skipped */
-            }
-          } else {
+          if (/^data:/i.test(ref)) extractMap(DFSite.inlineMapText(ref) || '', it.path + '.inline-map');
+          else {
             try {
               enqueue(new URL(ref, it.url).href, 'map', 'sourceMappingURL of ' + it.path);
             } catch (_) {
@@ -830,16 +824,12 @@ async function analyseSiteBundles(input, out) {
       const notes = [];
       for (const f of zip.files.filter((x) => /\.m?js$/i.test(x.path))) {
         const code = dec.decode(f.data);
-        const tail = code.slice(-2000).match(/[#@]\s*sourceMappingURL=([^\s*'"]+)/g);
+        const ref = DFSite.sourceMapUrlOf(code);
         let mapText = null;
         let mapName = null;
-        if (tail) {
-          const ref = tail[tail.length - 1].replace(/^[#@]\s*sourceMappingURL=/, '');
-          if (/^data:application\/json;base64,/i.test(ref)) {
-            mapText = dec.decode(Uint8Array.from(atob(ref.split(',')[1]), (c) => c.charCodeAt(0)));
-          } else {
-            mapName = siteBundleRef(f.path, ref);
-          }
+        if (ref) {
+          if (/^data:/i.test(ref)) mapText = DFSite.inlineMapText(ref);
+          else mapName = siteBundleRef(f.path, ref);
         } else if (byPath.has(f.path + '.map')) {
           mapName = f.path + '.map';
         }

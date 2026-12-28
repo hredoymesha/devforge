@@ -601,6 +601,42 @@ async function main() {
     await target.close();
     await panel.close();
 
+    /* ---------- original files from maps written inside the script or stylesheet ---------- */
+    console.log('\nInline source maps: Site ZIP, bundle analysis, page bundle');
+    const im = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/maps`);
+    await im.panel.evaluate(() => show('site'));
+    await im.panel.waitForSelector('#site-go');
+    const mapSite = await saveDownload(im.panel, () => im.panel.click('#site-go'), scratch, 'inline-maps.zip');
+    const mapNames = zipList(mapSite);
+    for (const f of ['shop.ts', 'shop.scss', 'plain.ts']) {
+      const at = mapNames.find((n) => n.startsWith('_sourcemaps/') && n.endsWith('/src/' + f));
+      const body = at ? zipRead(mapSite, at) : 'not in the ZIP';
+      check('the Site ZIP holds the original ' + f + ' from its inline map, letters intact', body.startsWith('// দোকান – café ' + f + '\n') && body.length > 3000, body.slice(0, 80));
+    }
+    check('an original file named by an external map is still there', mapNames.some((n) => /^_sourcemaps\/.*\/src\/app\.js$/.test(n)), mapNames.filter((n) => /map/.test(n)).join(', '));
+    const mapRep = JSON.parse(zipRead(mapSite, '_devforge/report.json')).resources.filter((r) => r.kind === 'sourcemap');
+    check('the report says which inline map could not be read', mapRep.filter((r) => r.status === 'extracted').length === 4 && mapRep.some((r) => r.status === 'failed' && /broken\.js/.test(r.url)), JSON.stringify(mapRep));
+    check('the scripts themselves are saved as they came', zipRead(mapSite, mapNames.find((n) => /\/maps\/shop\.js$/.test(n))).startsWith('window.shop = 1;\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,'));
+    await im.panel.setInputFiles('#site-bundle-zip', mapSite);
+    await im.panel.click('#site-bundle-run');
+    await im.panel.waitForSelector('#site-bundle-out .card');
+    const mapBundle = await im.panel.textContent('#site-bundle-out');
+    check('bundle analysis reads the inline maps in that ZIP', /src\/shop\.ts/.test(mapBundle) && /src\/plain\.ts/.test(mapBundle) && /src\/app\.js/.test(mapBundle), mapBundle.slice(0, 400));
+    await im.panel.evaluate(() => show('export'));
+    await im.panel.waitForSelector('#bundle-maps');
+    await im.panel.check('#bundle-maps');
+    const mapPage = await saveDownload(im.panel, () => im.panel.click('#bundle-zip'), scratch, 'inline-maps-bundle.zip');
+    const pageMaps = zipList(mapPage).filter((n) => /^sourcemaps\//.test(n)).map((n) => zipRead(mapPage, n));
+    const readMap = (t) => { try { return JSON.parse(t); } catch (_) { return { sources: [], sourcesContent: ['not JSON'] }; } };
+    for (const f of ['shop.ts', 'shop.scss', 'plain.ts']) {
+      const mine = pageMaps.map(readMap).find((x) => x.sources[0] === 'src/' + f);
+      check('the page bundle holds the inline map of ' + f + ', letters intact', !!mine && mine.sourcesContent[0].startsWith('// দোকান – café ' + f), mine ? mine.sourcesContent[0].slice(0, 60) : pageMaps.length + ' maps');
+    }
+    const mapItem = JSON.parse(zipRead(mapPage, '_manifest.json')).items.find((x) => x.id === 'maps');
+    check('the page bundle lists the map it could not read and keeps the external one', pageMaps.length === 4 && mapItem.problems.length === 1 && /broken\.js/.test(mapItem.problems[0]), JSON.stringify(mapItem));
+    check('no page errors with inline source maps', im.errors.length === 0, im.errors.join(' | '));
+    await im.panel.close();
+
     /* ---------- preview on a page with smooth scrolling ---------- */
     // The part is scrolled into view before the picture. With "scroll-behavior: smooth" the scroll can
     // still be moving when the picture is taken, so the export has to wait until it stops.

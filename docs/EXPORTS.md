@@ -221,7 +221,7 @@ that appear in more than one folder (two copies of `lodash`, for example). Nothi
 What the numbers mean:
 
 - A map is found through the `sourceMappingURL` comment at the end of a script, through a `.map` file
-  with the script's name, or as an inline base64 map. A map at an `https:` address is not followed.
+  with the script's name, or as an inline map. A map at an `https:` address is not followed.
 - Sizes are estimates from the mapping. A byte that the map does not cover is counted as unmapped.
 - Indexed maps (with `sections`) are not analysed. The report says so.
 - If no map in the ZIP has its source text (`sourcesContent`), the report says that. The file names

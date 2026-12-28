@@ -406,6 +406,16 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
         'application/javascript'
       );
     if (p === '/demo/app.js.map') return text(res, '{"version":3,"sources":["src/app.js"],"sourcesContent":["export const promo = document.querySelector(\'#promo\');"],"names":[],"mappings":"AAAA"}', 'application/json');
+    // Inline source maps, as development servers send them: longer than 2,000 characters, with text that
+    // is not Latin. One script keeps its map percent-encoded, and one has a map that cannot be read.
+    if (p === '/demo/maps')
+      return html(res, '<!doctype html><html><head><title>Maps</title><link rel="stylesheet" href="/demo/maps/shop.css"></head><body><h1>Maps</h1><script src="/demo/maps/shop.js"></script><script src="/demo/maps/plain.js"></script><script src="/demo/maps/broken.js"></script><script src="/demo/app.js"></script></body></html>');
+    const inlineMap = (name) => JSON.stringify({ version: 3, sources: ['src/' + name], sourcesContent: ['// দোকান – café ' + name + '\n' + '// one more line of the original\n'.repeat(120)], names: [], mappings: 'AAAA' });
+    const b64Map = (name) => 'data:application/json;charset=utf-8;base64,' + Buffer.from(inlineMap(name)).toString('base64');
+    if (p === '/demo/maps/shop.js') return text(res, 'window.shop = 1;\n//# sourceMappingURL=' + b64Map('shop.ts') + '\n', 'application/javascript');
+    if (p === '/demo/maps/shop.css') return text(res, 'h1{color:#222}\n/*# sourceMappingURL=' + b64Map('shop.scss') + ' */', 'text/css');
+    if (p === '/demo/maps/plain.js') return text(res, 'window.plain = 1;\n//# sourceMappingURL=data:application/json,' + encodeURIComponent(inlineMap('plain.ts')).replace(/[()'*]/g, (c) => '%' + c.charCodeAt(0).toString(16)), 'application/javascript');
+    if (p === '/demo/maps/broken.js') return text(res, 'window.broken = 1;\n//# sourceMappingURL=data:application/json;base64,A', 'application/javascript');
     if (p === '/demo/lazy.js') return text(res, 'window.__lazy = "loaded";', 'application/javascript');
     if (p === '/demo/sw.js') return text(res, "self.addEventListener('fetch', function () {});", 'application/javascript');
     if (p === '/demo/app.webmanifest') return text(res, '{"name":"Harbor Coffee","short_name":"Harbor","start_url":"/demo/","display":"standalone"}', 'application/manifest+json');

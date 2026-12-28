@@ -103,3 +103,47 @@ test('the page agent reads a srcset with the same code', () => {
   };
   assert.equal(body('agent.js'), body('lib/site.js'));
 });
+
+const inlineMap = (text, meta = 'application/json;charset=utf-8;base64') => {
+  const body = /base64$/.test(meta) ? Buffer.from(text).toString('base64') : encodeURIComponent(text);
+  return 'data:' + meta + ',' + body;
+};
+const MAP_JSON = JSON.stringify({ version: 3, sources: ['src/shop.js'], sourcesContent: ['const title = "দোকান – café";\n' + '// a line\n'.repeat(400)], mappings: 'AAAA' });
+
+test('sourceMapUrlOf finds an inline map of any length', () => {
+  for (const size of [100, 1900, 2100, 50000, 3e6]) {
+    const ref = 'data:application/json;base64,' + 'A'.repeat(size);
+    assert.equal(Site.sourceMapUrlOf('x();\n//# sourceMappingURL=' + ref), ref, 'script, ' + size);
+    assert.equal(Site.sourceMapUrlOf('a{}\n/*# sourceMappingURL=' + ref + ' */\n'), ref, 'stylesheet, ' + size);
+  }
+});
+
+test('sourceMapUrlOf still reads the last short reference, and takes no reference from the middle of a file', () => {
+  assert.equal(Site.sourceMapUrlOf('x();\n//# sourceMappingURL=a.js.map'), 'a.js.map');
+  assert.equal(Site.sourceMapUrlOf('x();\n//@ sourceMappingURL=old.js.map\n//# sourceMappingURL=new.js.map\n'), 'new.js.map');
+  assert.equal(Site.sourceMapUrlOf('var a = 1;'), null);
+  const code = 'var tail = 1;\n'.repeat(500);
+  // A build tool's own code names the comment; so can a string that holds a whole small file.
+  assert.equal(Site.sourceMapUrlOf('out("//# sourceMappingURL=" + name);\n' + code), null);
+  assert.equal(Site.sourceMapUrlOf('var s = "//# sourceMappingURL=data:application/json;base64,AAAA";\n' + code), null);
+  assert.equal(Site.sourceMapUrlOf('?sourceMappingURL=data:application/json;base64,' + 'A'.repeat(3000)), null, 'not a comment');
+});
+
+test('inlineMapText reads the map as UTF-8, base64 or percent-encoded', () => {
+  for (const meta of ['application/json;base64', 'application/json;charset=utf-8;base64', 'application/json', 'application/json;charset=utf-8'])
+    assert.equal(Site.inlineMapText(inlineMap(MAP_JSON, meta)), MAP_JSON, meta);
+  const files = Site.mapSources(Site.inlineMapText(inlineMap(MAP_JSON)), 'x').files;
+  assert.match(files[0].content, /^const title = "দোকান – café";/);
+});
+
+test('a percent-encoded inline map may hold a star; the end of a CSS comment still ends it', () => {
+  const json = JSON.stringify({ version: 3, sources: ['a.js'], sourcesContent: ['/* a */ x();'.repeat(300)], mappings: 'AAAA' });
+  const ref = 'data:application/json,' + encodeURIComponent(json).replace(/\*%2F/g, '%2A%2F');
+  assert.ok(ref.includes('*'));
+  for (const text of ['x();\n//# sourceMappingURL=' + ref, 'a{}\n/*# sourceMappingURL=' + ref + '*/']) assert.equal(Site.inlineMapText(Site.sourceMapUrlOf(text)), json);
+  assert.equal(Site.sourceMapUrlOf('a{}/*# sourceMappingURL=a.css.map*/'), 'a.css.map');
+});
+
+test('inlineMapText gives null for an address and for data that cannot be read', () => {
+  for (const ref of ['app.js.map', 'https://a.example/app.js.map', 'data:application/json;base64,%%%', 'data:application/json;base64,A', 'data:application/json,%E0%A4%A', 'data:nothing', '', null]) assert.equal(Site.inlineMapText(ref), null, String(ref));
+});
