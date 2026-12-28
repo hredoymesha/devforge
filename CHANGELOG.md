@@ -101,6 +101,11 @@ Not released yet.
   every second until the tab starts loading it.
 
 ### Added
+- Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
+  offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
+  else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at
+  first. The note goes by itself once a key is set. The Welcome card, Inspect's first steps and the
+  command palette now name the key Chrome really has, instead of always saying Ctrl+Shift+U.
 - CSS: each declaration in Matched rules has an Explain button. It opens a card with what DevForge
   measured for that property (the computed value, the winning rule and the rules it beat) at once.
   No on-device AI answers it yet: Chrome's built-in AI is turned on per feature only after it has been

@@ -462,6 +462,8 @@ registerTab('settings', 'Settings', async (v) => {
   }, 0);
   const s = DF.state.settings;
   const m = chrome.runtime.getManifest();
+  const keyBox = h('div');
+  pickKeyNote(keyBox, 'set-pick-key');
   const agentState = h('span', { id: 'about-agent' }, 'not checked');
   // Only on request: checking runs in the tab, which records the site in "Sites DevForge worked on".
   // It reads the agent's version and never injects it.
@@ -534,6 +536,7 @@ registerTab('settings', 'Settings', async (v) => {
         { class: 'sev-info' },
         'Click a box and press a key combination. Browser-level shortcuts (open panel, pick) are changed at chrome://extensions/shortcuts.'
       ),
+      keyBox,
       table(
         ['Action', 'Shortcut'],
         DF.commands.map((c) => [

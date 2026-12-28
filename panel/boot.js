@@ -303,6 +303,7 @@ DF.tabs.forEach((t) => {
   registerCommand('open-' + t.id, 'Open ' + t.label, () => show(t.id), '', card ? card.does : '');
 });
 registerCommand('pick', 'Inspect element (pick on page)', pickNow, 'Ctrl+Shift+U');
+readPickKey();
 registerCommand('export-component', 'Export component', () => show('export'));
 registerCommand('recreate', 'Recreate component', () => show('recreate'));
 registerCommand('open-code', 'Open code (Playground)', () => show('play'));

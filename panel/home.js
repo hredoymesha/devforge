@@ -169,7 +169,14 @@ function welcomeCard() {
       'ul',
       null,
       h('li', null, 'Tools run only when you use them, and only on the tab you opened DevForge on.'),
-      h('li', null, 'Press Ctrl+K for the command palette, or Ctrl+Shift+U to pick an element.'),
+      h(
+        'li',
+        null,
+        pickKeyText(
+          (k) => 'Press Ctrl+K for the command palette, or ' + k + ' to pick an element.',
+          'Press Ctrl+K for the command palette, or ⌖ Pick to pick an element. The Pick shortcut is not set.'
+        )
+      ),
       h('li', null, 'DevForge can work on all sites by default. Settings → Site access limits it to the sites you choose.')
     ),
     h('p', null, 'New here? Try one of these:'),
@@ -186,15 +193,15 @@ function welcomeCard() {
 
 registerTab('home', 'Home', async (v) => {
   const status1 = h('div', { class: 'home-status', role: 'status' }, 'Checking this page…');
-  v.append(
-    h(
-      'div',
-      { class: 'home-hero' },
-      h('h2', null, 'Start here'),
-      h('p', { class: 'sev-info' }, 'DevForge works on the page in your active tab. It has no server, and nothing is sent unless you start it.'),
-      status1
-    )
+  const hero = h(
+    'div',
+    { class: 'home-hero' },
+    h('h2', null, 'Start here'),
+    h('p', { class: 'sev-info' }, 'DevForge works on the page in your active tab. It has no server, and nothing is sent unless you start it.'),
+    status1
   );
+  v.append(hero);
+  pickKeyNote(hero, 'home-pick-key');
 
   // Whether DevForge can reach this page right now (site access, restricted pages, file URLs).
   (async () => {

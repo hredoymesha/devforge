@@ -6251,6 +6251,105 @@ async function main() {
       await target.close();
     }
 
+    /* ---------- no Pick shortcut: Home and Settings say so and open the page where it is set ---------- */
+    if (run('PickKey')) {
+      const { panel, target } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      // Chrome's own shortcuts page sets the key, as a person would there. Edge starts with it unset.
+      const cfg = await env.ctx.newPage();
+      await cfg.goto('chrome://extensions/shortcuts');
+      const setKey = (k) => cfg.evaluate(([id, key]) => new Promise((res, rej) => chrome.developerPrivate.updateExtensionCommand({ extensionId: id, commandName: 'pick-element', keybinding: key }, () => (chrome.runtime.lastError ? rej(new Error(chrome.runtime.lastError.message)) : res()))), [env.id, k]);
+      const keyNow = () => panel.evaluate(async () => ((await chrome.commands.getAll()).find((c) => c.name === 'pick-element') || {}).shortcut || '');
+      const was = await keyNow();
+      const NOTE = 'The Pick shortcut is not set. Set it at chrome://extensions/shortcuts.';
+      const home = async () => {
+        await panel.evaluate(() => show('home'));
+        await panel.waitForFunction(() => /Ready on|access/.test(document.querySelector('.home-status').textContent), null, { timeout: 8000 }).catch(() => {});
+        await panel.waitForTimeout(300);
+      };
+      const settings = async () => {
+        await panel.evaluate(() => show('settings'));
+        await panel.waitForTimeout(300);
+      };
+      // The texts that name the Pick key: the Welcome card, Inspect's first steps and the palette.
+      const keyTexts = async () => {
+        await panel.evaluate(() => Object.assign(DF.state.settings, { seenWelcome: false, onboarded: false }));
+        await home();
+        const welcome = await panel.locator('.home-welcome li').nth(1).innerText();
+        await panel.evaluate(() => show('inspect'));
+        await panel.waitForTimeout(300);
+        const inspect = await panel.locator('.card.intro li').first().innerText();
+        const palette = await panel.evaluate(() => {
+          openPal();
+          palIn.value = 'Inspect element';
+          renderPal();
+          const kbd = [...document.querySelectorAll('#pal-list li')].find((li) => /Inspect element/.test(li.textContent)).querySelector('kbd').textContent;
+          pal.hidden = true;
+          return kbd;
+        });
+        await panel.evaluate(() => Object.assign(DF.state.settings, { seenWelcome: true, onboarded: true }));
+        return { welcome, inspect, palette };
+      };
+      const opens = async (sel) => {
+        if (!(await panel.locator(sel + ' button').count())) return 'no button';
+        const next = env.ctx.waitForEvent('page', { timeout: 5000 }).catch(() => null);
+        await panel.click(sel + ' button');
+        const p = await next;
+        const url = p ? p.url() : '';
+        if (p) await p.close();
+        return url;
+      };
+      try {
+        await setKey('Ctrl+Shift+U');
+        let t = await keyTexts();
+        check('with Ctrl+Shift+U set, Welcome, Inspect and the palette name Ctrl+Shift+U', /or Ctrl\+Shift\+U to pick an element\.$/.test(t.welcome) && /\(or Ctrl\+Shift\+U\)/.test(t.inspect) && t.palette === 'Ctrl+Shift+U', JSON.stringify(t));
+        await setKey('Alt+Shift+P');
+        t = await keyTexts();
+        check('with another key set, they name that key and not Ctrl+Shift+U', /or Alt\+Shift\+P to pick an element\.$/.test(t.welcome) && /\(or Alt\+Shift\+P\)/.test(t.inspect) && t.palette === 'Alt+Shift+P' && !/Ctrl\+Shift\+U/.test(JSON.stringify(t)), JSON.stringify(t));
+        await setKey('');
+        t = await keyTexts();
+        check('with no key, the Welcome card points to Pick and says the shortcut is not set', t.welcome === 'Press Ctrl+K for the command palette, or ⌖ Pick to pick an element. The Pick shortcut is not set.', t.welcome);
+        check('with no key, Inspect and the palette name no key', t.inspect === 'Press ⌖ Pick and click anything on the page.' && t.palette === '', JSON.stringify(t));
+        await settings();
+        check('with no key, the Pick shortcut box in Settings shows no key', (await panel.getAttribute('input[aria-label="Shortcut for Inspect element (pick on page)"]', 'placeholder')) === 'press keys…');
+        // Set again while Home is open: the Welcome card follows within a few seconds, with no tab change.
+        await panel.evaluate(() => Object.assign(DF.state.settings, { seenWelcome: false }));
+        await home();
+        await setKey('Ctrl+Shift+U');
+        check('a key set while Home is open shows in the Welcome card within a few seconds', await settled(panel, () => /or Ctrl\+Shift\+U to pick an element\.$/.test(document.querySelectorAll('.home-welcome li')[1].textContent), null, 4000));
+        await panel.evaluate(() => Object.assign(DF.state.settings, { seenWelcome: true }));
+        await home();
+        check('with the Pick shortcut set, Home has no shortcut note', (await panel.locator('#home-pick-key').count()) === 0);
+        await settings();
+        check('with the Pick shortcut set, Settings has no shortcut note', (await panel.locator('#set-pick-key').count()) === 0);
+        await setKey('');
+        check('Chrome now has no Pick shortcut', (await keyNow()) === '');
+        await home();
+        const homeNote = panel.locator('.home-hero #home-pick-key');
+        check('with no Pick shortcut, Home says so under "Start here"', (await homeNote.count()) === 1 && (await homeNote.innerText()).includes(NOTE), (await homeNote.count()) ? await homeNote.innerText() : 'no note');
+        check('the Home note opens the shortcuts page', /^(chrome|edge):\/\/extensions\/shortcuts/.test(await opens('#home-pick-key')));
+        await settings();
+        const setNote = panel.locator('section:has(h2:text-is("In-panel shortcuts")) #set-pick-key');
+        check('with no Pick shortcut, Settings > In-panel shortcuts says so', (await setNote.count()) === 1 && (await setNote.innerText()).includes(NOTE), (await setNote.count()) ? await setNote.innerText() : 'no note');
+        check('the Settings note opens the shortcuts page', /^(chrome|edge):\/\/extensions\/shortcuts/.test(await opens('#set-pick-key')));
+        // Set in that other tab: the note goes by itself, without a click or a tab change in the panel.
+        await setKey('Ctrl+Shift+U');
+        check('once the shortcut is set, the note goes within a few seconds', await settled(panel, () => !document.querySelector('#set-pick-key'), null, 4000));
+        // Taken away while Settings is open: the panel getting the focus back shows the note. (A test
+        // browser sends no focus event of its own here, so the test sends it.)
+        await setKey('');
+        await panel.evaluate(() => window.dispatchEvent(new Event('focus')));
+        check('a shortcut taken away while Settings is open shows the note when the panel gets the focus', await settled(panel, () => !!document.querySelector('#set-pick-key'), null, 1500));
+        await setKey('Ctrl+Shift+U');
+        await home();
+        check('and Home shows no note again', (await panel.locator('#home-pick-key').count()) === 0);
+      } finally {
+        await setKey(was).catch(() => {});
+        await cfg.close();
+      }
+      await panel.close();
+      await target.close();
+    }
+
     /* ---------- the panel works on its own window's tab, whatever window was used last ---------- */
     if (run('OwnWindow')) {
       const { panel, tabId, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);

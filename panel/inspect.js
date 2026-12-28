@@ -673,7 +673,7 @@ registerTab('inspect', 'Inspect', async (v) => {
         h(
           'ol',
           null,
-          h('li', null, 'Press ⌖ Pick (or Ctrl+Shift+U) and click anything on the page.'),
+          h('li', null, pickKeyText((k) => 'Press ⌖ Pick (or ' + k + ') and click anything on the page.', 'Press ⌖ Pick and click anything on the page.')),
           h(
             'li',
             null,

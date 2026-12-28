@@ -608,6 +608,57 @@ function emptyState(title, hint, action) {
     action ? h('div', { class: 'row center' }, action) : ''
   );
 }
+// The Pick key as Chrome has it now: '' when it is not set, null when Chrome cannot say. Chrome leaves it
+// unset when the browser or another extension already uses the key (Edge keeps Ctrl+Shift+U for Read
+// aloud), and a person can pick another key. Only Chrome's shortcuts page sets it.
+let pickKeyNow = null;
+const pickKeyFill = new WeakMap();
+async function readPickKey() {
+  try {
+    const c = (await chrome.commands.getAll()).find((x) => x.name === 'pick-element');
+    pickKeyNow = c ? c.shortcut || '' : null;
+  } catch (_) {
+    pickKeyNow = null;
+  }
+  const pick = DF.commands.find((x) => x.id === 'pick');
+  if (pick) pick.hint = pickKeyNow === null ? 'Ctrl+Shift+U' : pickKeyNow;
+  for (const el of document.querySelectorAll('.pick-key-text')) pickKeyFill.get(el)();
+  return pickKeyNow;
+}
+async function pickKeyMissing() {
+  return (await readPickKey()) === '';
+}
+// Text that names the Pick key: withKey(key) while a key is set, without when none is.
+function pickKeyText(withKey, without) {
+  const el = h('span', { class: 'pick-key-text' });
+  const fill = () => (el.textContent = pickKeyNow === '' ? without : withKey(pickKeyNow || 'Ctrl+Shift+U'));
+  pickKeyFill.set(el, fill);
+  fill();
+  readPickKey().then(fill);
+  return el;
+}
+// Adds the note to box while the shortcut is unset. The key is set in another tab, so it is checked again
+// when the panel gets the focus back, and every two seconds while the note shows.
+function pickKeyNote(box, id) {
+  const note = h(
+    'div',
+    { id, class: 'pick-key-note' },
+    h('div', { class: 'sev-warn' }, 'The Pick shortcut is not set. Set it at chrome://extensions/shortcuts.'),
+    h('button', { on: { click: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) } }, 'Open the shortcuts page')
+  );
+  const sync = async () => {
+    if (await pickKeyMissing()) {
+      if (!note.isConnected) box.append(note);
+    } else note.remove();
+  };
+  sync();
+  const timer = setInterval(() => note.isConnected && sync(), 2000);
+  addEventListener('focus', sync);
+  onLeave(() => {
+    clearInterval(timer);
+    removeEventListener('focus', sync);
+  });
+}
 function colorSwatch(c) {
   return h('span', null, h('i', { class: 'swatch', style: { background: c } }), c);
 }
