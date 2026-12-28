@@ -4267,6 +4267,27 @@ async function main() {
         await panel.waitForTimeout(700);
       };
 
+      // What a site is built with is read from its files, not from the host a library happens to come from.
+      const tech = (urls) => panel.evaluate(async ({ urls, host }) => (await detectTech({ resources: urls.map(([url, kind]) => ({ url, kind, third: DFSite.isThirdParty(url, host) })) })).filter((t) => /resource URL/.test(t.evidence)).map((t) => t.name).sort().join(', '), { urls, host: 'shop.test' });
+      const cdn = await tech([['https://cdnjs.cloudflare.com/ajax/libs/anchor-js/4.1.0/anchor.min.js', 'js']]);
+      check('a library from cdnjs.cloudflare.com does not make the site a Cloudflare site', cdn === '', cdn);
+      const behind = await tech([['https://shop.test/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js', 'js']]);
+      check("a script Cloudflare adds under the site's own address does", behind === 'Cloudflare', behind);
+      const nearby = await tech([['https://other.test/cdn-cgi/image/w=80/logo.png', 'image'], ['https://shop.test/img/cloudflare-logo.png', 'image']]);
+      check('a picture of another site behind Cloudflare, or one named after it, does not', nearby === '', nearby);
+      const linked = await tech([['https://blog.test/wp-content/uploads/cat.png', 'image'], ['https://cdn.shopify.com/s/files/1/cup.jpg', 'image'], ['https://app.test/_next/static/media/a.png', 'image']]);
+      check('nor do pictures of a WordPress, Shopify or Next.js site shown on this one', linked === '', linked);
+      const built = await tech([['https://shop.test/wp-content/uploads/cat.png', 'image'], ['https://cdn.shopify.com/s/files/1/theme.js', 'js'], ['https://assets.test/_next/static/main.js', 'js']]);
+      check("its own files and another host's scripts still do", built === 'Next.js, Shopify, WordPress', built);
+      const pixel = await tech([['https://www.google-analytics.com/collect?v=1', 'image']]);
+      check('a tracking picture still names its service', pixel === 'Google Analytics/Tag Manager', pixel);
+      const uses = await tech([['https://static.cloudflareinsights.com/beacon.min.js', 'js'], ['https://challenges.cloudflare.com/turnstile/v0/api.js', 'js']]);
+      check('Cloudflare Web Analytics and Turnstile keep their own names', uses === 'Cloudflare Turnstile, Cloudflare Web Analytics', uses);
+      const awesome = await tech([['https://maxcdn.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css', 'css']]);
+      check('Font Awesome from bootstrapcdn.com does not mean Bootstrap', awesome === '', awesome);
+      const real = await tech([['https://maxcdn.bootstrapcdn.com/bootstrap/3.4.1/css/bootstrap.min.css', 'css'], ['https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js', 'js']]);
+      check('Bootstrap and jQuery from such a host are still named', real === 'Bootstrap, jQuery', real);
+
       await panel.evaluate(() => (window.realCall = call));
       const hold = (what) =>
         panel.evaluate((at) => {

@@ -12,7 +12,7 @@ const TECH_URL = [
   [/react(\.|-dom|\/)/i, 'React'],
   [/vue(\.|\/)/i, 'Vue'],
   [/angular/i, 'Angular'],
-  [/bootstrap/i, 'Bootstrap'],
+  [/bootstrap(?!cdn\.com)/i, 'Bootstrap'],
   [/tailwind/i, 'Tailwind CSS'],
   [/\/_next\//, 'Next.js'],
   [/\/_nuxt\//, 'Nuxt'],
@@ -21,7 +21,8 @@ const TECH_URL = [
   [/cdn\.shopify|shopify/i, 'Shopify'],
   [/googletagmanager|google-analytics|gtag/i, 'Google Analytics/Tag Manager'],
   [/fonts\.googleapis|fonts\.gstatic/, 'Google Fonts'],
-  [/cloudflare/i, 'Cloudflare'],
+  [/^https?:\/\/static\.cloudflareinsights\.com\//i, 'Cloudflare Web Analytics'],
+  [/^https?:\/\/challenges\.cloudflare\.com\//i, 'Cloudflare Turnstile'],
   [/webpack/i, 'webpack bundle'],
   [/\bsvelte/i, 'Svelte'],
   [/htmx/i, 'htmx'],
@@ -32,6 +33,8 @@ const TECH_URL = [
   [/three(\.min|\.module|\/)/i, 'three.js'],
   [/gsap|greensock/i, 'GSAP'],
 ];
+// A picture linked from another site says how that site is built, not this one.
+const TECH_SITE = ['Next.js', 'Nuxt', 'Gatsby', 'WordPress', 'Shopify'];
 async function detectTech(scan) {
   const found = new Map();
   const add = (n, ev) => {
@@ -40,9 +43,13 @@ async function detectTech(scan) {
   };
   scan.resources.forEach((r) =>
     TECH_URL.forEach(([re, n]) => {
-      if (re.test(r.url)) add(n, 'resource URL');
+      const linked = r.third && (r.kind === 'image' || r.kind === 'media');
+      if (re.test(r.url) && !(linked && TECH_SITE.includes(n))) add(n, 'resource URL');
     })
   );
+  // Cloudflare serves its own scripts under the address of a site it is in front of. A library from
+  // cdnjs.cloudflare.com says nothing about where the site is.
+  if (scan.resources.some((r) => !r.third && /^https?:\/\/[^/]+\/cdn-cgi\//i.test(r.url))) add('Cloudflare', 'resource URL');
   if (scan.metaGenerator) add('Generator: ' + scan.metaGenerator, 'meta generator tag');
   try {
     const g = await exec(
