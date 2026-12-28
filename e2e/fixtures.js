@@ -435,6 +435,18 @@ window.addEventListener('load',()=>setTimeout(()=>{window.ready=true},400));</sc
     if (p === '/demo/src/data.json') return text(res, '{"a":1}', 'application/json');
     if (p === '/demo/src/calc.wasm') return bin(Buffer.from('0061736d01000000', 'hex'), 'application/wasm');
     if (p === '/demo/src/missing.png') { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not here'); }
+    // A stylesheet the server answers with "not changed" the second time, and three failed files. Outside /demo/, where the
+    // service worker would answer.
+    if (p === '/kept/page')
+      return html(res, '<!doctype html><html><head><title>Cached</title><link rel="stylesheet" href="/kept/again.css"></head><body><img src="/kept/gone.png" alt=""><script src="/kept/broken.js"></script><iframe src="/kept/gone.html" title="Gone"></iframe></body></html>');
+    if (p === '/kept/again.css') {
+      const head = { 'content-type': 'text/css', etag: '"again"', 'cache-control': 'max-age=0' };
+      const same = req.headers['if-none-match'] === head.etag;
+      res.writeHead(same ? 304 : 200, head);
+      return res.end(same ? undefined : 'h1{color:#123}');
+    }
+    if (p === '/kept/gone.png' || p === '/kept/gone.html') { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>404</title>No such page'); }
+    if (p === '/kept/broken.js') { res.writeHead(500, { 'content-type': 'text/html' }); return res.end('<!doctype html><title>500</title>'); }
     // More files than one screenful, and more than the browser keeps load records for.
     if (p === '/demo/src/many')
       return html(res, '<!doctype html><html><head><title>Many</title></head><body>' + Array.from({ length: 450 }, (_, i) => `<img src="/demo/img/m${i}.png" alt="">`).join('') + '</body></html>');

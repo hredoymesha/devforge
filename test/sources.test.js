@@ -41,11 +41,50 @@ test('size and status come from the load records, and what the browser hides sta
   );
   const facts = (u) => [byUrl(r, u).size, byUrl(r, u).status];
   assert.deepEqual(facts('https://shop.example/a.js'), [1200, 200]);
-  assert.deepEqual(facts('https://shop.example/empty.css'), [0, 200]);
+  // 0 is also what the browser reports for a file the server said has not changed (304).
+  assert.deepEqual(facts('https://shop.example/empty.css'), [null, 200]);
   assert.deepEqual(facts('https://shop.example/gone.png'), [30, 404]);
   assert.deepEqual(facts('https://cdn.example/lib.js'), [null, null]);
   assert.deepEqual(facts('https://cdn.example/cors.js'), [null, 200]);
   assert.deepEqual(facts('https://shop.example/notyet.png'), [null, null]);
+});
+
+test('a file the server answered with an error is an error response, whatever its name says', () => {
+  const at = (u) => 'https://shop.example' + u;
+  const r = S.build(
+    raw({
+      nav: { status: 404, size: 900 },
+      resources: [
+        { url: at('/favicon.ico'), kind: 'image', via: ['perf:other'] },
+        { url: at('/lib.js'), kind: 'js', via: ['script'] },
+        { url: at('/chunk.js'), kind: 'api', via: ['perf:fetch'] },
+        { url: at('/later.png'), kind: 'image', via: ['img[src]'] },
+        { url: at('/moved.png'), kind: 'image', via: ['img[src]'] },
+        { url: at('/frame'), kind: 'html', via: ['iframe[src]'] },
+        { url: 'https://cdn.example/hidden.png', kind: 'image', via: ['img[src]'] },
+      ],
+      timing: [
+        { url: at('/favicon.ico'), size: 9115, status: 404 },
+        { url: at('/lib.js'), size: 40, status: 500 },
+        { url: at('/chunk.js'), size: 40, status: 400 },
+        { url: at('/later.png'), size: 40, status: 404 },
+        { url: at('/later.png'), size: 700, status: 200 },
+        { url: at('/moved.png'), size: 700, status: 399 },
+        { url: at('/frame'), size: 40, status: 404 },
+        { url: 'https://cdn.example/hidden.png', size: 0, status: 0 },
+      ],
+    })
+  );
+  const kind = (u) => byUrl(r, u).kind;
+  assert.deepEqual(['/favicon.ico', '/lib.js', '/chunk.js'].map((u) => kind(at(u))), ['failed', 'failed', 'failed']);
+  assert.equal(byUrl(r, at('/favicon.ico')).size, 9115);
+  assert.deepEqual(['/later.png', '/moved.png'].map((u) => kind(at(u))), ['image', 'image']);
+  // An error page is what the tab or the frame shows, so these two keep their type.
+  assert.equal(r.files[0].kind, 'page');
+  assert.equal(kind(at('/frame')), 'frame');
+  // The browser does not say how the request to another site ended.
+  assert.equal(kind('https://cdn.example/hidden.png'), 'image');
+  assert.equal(S.TYPES.failed, 'Error response');
 });
 
 test('a file loaded twice keeps the last answer and a size once known', () => {

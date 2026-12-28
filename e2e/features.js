@@ -943,6 +943,8 @@ async function main() {
       await panel.evaluate(() => startCapture());
       await panel.evaluate(() => pushCaptureLimits());
       const lim = await panel.evaluate(() => netCall('setLimits', { entries: 100, bodyKB: 10, totalMB: 2 }));
+      const sizes = await panel.evaluate(() => [[300, 0, 0], [0, 900, 2048], [1200, 900, 2048]].map(([transferSize, encodedBodySize, decodedBodySize]) => phaseBars({ startTime: 0, duration: 9, serverTiming: [], transferSize, encodedBodySize, decodedBodySize }).textContent));
+      check('request details: a size the browser did not give is "not reported", not 0 B', /not reported \/ not reported/.test(sizes[0]) && /300 B/.test(sizes[0]) && !sizes.some((t) => /\b0 B/.test(t)) && /served from cache/.test(sizes[1]) && /900 B \/ 2(\.0)? KB/.test(sizes[2]), JSON.stringify(sizes));
       check('capture limits are applied and echoed back', lim.entries === 100 && lim.bodyKB === 10 && lim.totalMB === 2, JSON.stringify(lim));
       const clamp = await panel.evaluate(() => netCall('setLimits', { entries: 99999, bodyKB: 1, totalMB: 9999 }));
       check('out-of-range limits are clamped', clamp.entries === 5000 && clamp.bodyKB === 10 && clamp.totalMB === 64, JSON.stringify(clamp));
@@ -4534,7 +4536,9 @@ async function main() {
       check('a stylesheet, a script, an image and a font are listed with type, size and status', is('/demo/src/main.css', 'Stylesheet', /^69 B$/, '200') && is('/demo/src/dep.js', 'Script', /^22 B$/, '200') && is('/demo/bean.png', 'Image', /B$/, '200') && is('/demo/brand.woff2', 'Font', /KB$/, '200'), JSON.stringify(got));
       check('a worker script and code that a script fetched are listed', is('/demo/src/worker.js', 'Script', /B$/, '200') && is('/demo/src/calc.wasm', 'WebAssembly', /^8 B$/, '200'), JSON.stringify(got));
       check('the manifest, the service worker and the frame have their own type', row('/demo/app.webmanifest').type === 'Manifest' && row('/demo/sw.js').type === 'Service worker' && row('/demo/src/frame.html').type === 'Frame', JSON.stringify(got));
-      check('a missing picture shows 404, an empty stylesheet 0 B', row('/demo/src/missing.png').status === '404' && row('/demo/src/empty.css').size === '0 B', JSON.stringify([row('/demo/src/missing.png'), row('/demo/src/empty.css')]));
+      check('a missing picture is an error response with its status, not an image', is('/demo/src/missing.png', 'Error response', /^8 B$/, '404'), JSON.stringify(row('/demo/src/missing.png')));
+      // The browser reports 0 for an empty file and also for one the server said has not changed.
+      check('a stylesheet the browser reports no size for has an unknown size, not 0 B', is('/demo/src/empty.css', 'Stylesheet', /^size unknown$/, '200'), JSON.stringify(row('/demo/src/empty.css')));
       check('a script of another site is in its own group, and its size is not made up', row('/demo/src/cdn.js').group === `example.com:${fx.demo.port} (1)` && row('/demo/src/cdn.js').size === 'size unknown' && row('/demo/src/cdn.js').status === '', JSON.stringify(row('/demo/src/cdn.js')));
       const inline = got.filter((r) => /^Inline/.test(r.group));
       check('inline scripts and styles come last, each with its kind', JSON.stringify(inline.map((r) => [r.file, r.type])) === JSON.stringify([['Inline script 1 (application/ld+json)', 'JSON'], ['Inline script 2 (importmap)', 'JSON'], ['Inline script 3 (module)', 'Script'], ['Inline script 4', 'Script'], ['Inline style 1', 'Stylesheet']]) && got.slice(-5).every((r) => /^Inline/.test(r.group)), JSON.stringify(inline));
@@ -4603,6 +4607,29 @@ async function main() {
       await panel.evaluate(() => Object.assign(DF.state.settings, { allowAllSites: true }));
       await panel.click('#src-read');
       await wait('/demo/src/main.css');
+
+      // A file kept from the last visit, and files the server answers with an error page.
+      await target.goto(base + '/kept/page');
+      await wait('/kept/again.css');
+      await settled(panel, () => navPending.size === 0, null, 5000);
+      await panel.click('#src-read');
+      const facts = async (f) => { const r = (await rows()).find((x) => x.file === f) || {}; return [r.type, r.size, r.status].join(' | '); };
+      const css = async () => facts('/kept/again.css');
+      check('the first visit knows the size of a stylesheet', await settled(panel, () => /again\.css.*?14 B/.test(document.querySelector('#src-list').textContent), null, 5000), await css());
+      await target.goto(demo);
+      await wait('/demo/site.css');
+      await target.goto(base + '/kept/page');
+      await wait('/kept/again.css');
+      await settled(panel, () => navPending.size === 0, null, 5000);
+      await panel.click('#src-read');
+      await panel.waitForTimeout(500);
+      const record = await target.evaluate(() => performance.getEntriesByType('resource').filter((e) => /again\.css/.test(e.name)).map((e) => e.decodedBodySize)[0]);
+      check('on the next visit the server says "not changed": the size is unknown, not 0 B', record === 0 && (await css()) === 'Stylesheet | size unknown | 200', record + ' ' + (await css()));
+      check('a failed picture and a failed script are error responses', /^Error response \| \d+ B \| 404$/.test(await facts('/kept/gone.png')) && /^Error response \| [^|]+ \| 500$/.test(await facts('/kept/broken.js')), (await facts('/kept/gone.png')) + ' ; ' + (await facts('/kept/broken.js')));
+      check('a frame that shows an error page is still a frame', /^Frame \| .* \| 404$/.test(await facts('/kept/gone.html')), await facts('/kept/gone.html'));
+      await panel.selectOption('#src-kind', 'failed');
+      check('the type list can show only the error responses', (await rows()).length === 2 && (await rows()).every((r) => r.type === 'Error response'), JSON.stringify(await rows()));
+      await panel.selectOption('#src-kind', '');
 
       // The page goes while it is being read: the answer of the old page is not shown for the new one.
       await panel.evaluate(() => {

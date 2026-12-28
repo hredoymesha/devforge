@@ -576,6 +576,8 @@ function phaseBars(t) {
     })
   );
   const cached = t.transferSize === 0 && t.decodedBodySize > 0;
+  // 0 also stands for "another site hides it" and for a file that has not changed (304).
+  const size = (n) => (n ? fmtBytes(n) : 'not reported');
   return h(
     'div',
     null,
@@ -590,11 +592,11 @@ function phaseBars(t) {
     kv({
       total: fmtMs(ph.total),
       protocol: t.nextHopProtocol || '–',
-      transferred: cached ? 'served from cache' : fmtBytes(t.transferSize),
+      transferred: cached ? 'served from cache' : size(t.transferSize),
       'encoded / decoded':
-        fmtBytes(t.encodedBodySize) +
+        size(t.encodedBodySize) +
         ' / ' +
-        fmtBytes(t.decodedBodySize) +
+        size(t.decodedBodySize) +
         (t.encodedBodySize && t.decodedBodySize > t.encodedBodySize
           ? ` (${Math.round((1 - t.encodedBodySize / t.decodedBodySize) * 100)}% compressed)`
           : ''),

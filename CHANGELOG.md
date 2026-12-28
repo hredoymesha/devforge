@@ -128,6 +128,7 @@ Not released yet.
   linked from a WordPress, Shopify, Next.js, Nuxt or Gatsby site no longer makes this site one.
 - Tokens: the colour pairs and design tokens of a page stayed after you went to another one. They now go,
   and the tab asks for a new check.
+- Network: a request's details showed 0 B when the browser gave no size. They now say "not reported".
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,
