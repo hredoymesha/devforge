@@ -3168,17 +3168,13 @@ async function main() {
       check('without the option a script-built page is copied as the server sent it', zipNames(plain).filter((n) => n.endsWith('.html') && n.startsWith('site/')).length === 1 && !plainPage.includes('Built by script'), zipNames(plain).join(' '));
       const tabsBefore = (await env.ctx.pages()).length;
       await panel.check('#mirror-render');
-      let sawTab = false;
-      // A new tab can start as about:blank (Chrome 116 and 130 do), so watch where it goes, not where it starts.
-      const onApp = (u) => u.startsWith(site + '/app/') && (sawTab = true);
-      const seen = (p) => {
-        if (p === target) return;
-        onApp(p.url());
-        p.on('framenavigated', (f) => f === p.mainFrame() && onApp(f.url()));
-      };
-      env.ctx.on('page', seen);
+      // Chrome's own events say where the tab goes: under load Playwright can report a new tab seconds late.
+      await panel.evaluate(() => {
+        window.went = [];
+        chrome.tabs.onUpdated.addListener((id, x) => id === MIRROR.tab && x.url && went.push([id, x.url]));
+      });
       const built = await mirrorOnce('built.zip');
-      env.ctx.off('page', seen);
+      const went = await panel.evaluate(() => window.went);
       const msg = (await panel.textContent('#status')).trim();
       const names = zipNames(built);
       const read = (p) => (names.includes(p) ? execFileSync('unzip', ['-p', built, p]).toString() : '');
@@ -3192,15 +3188,15 @@ async function main() {
       check('the report and README say the scripts ran', rep.summary.scriptsRan === true && rep.summary.counts.rendered === 2 && /copied as it looked after its scripts ran/.test(execFileSync('unzip', ['-p', built, 'README.md']).toString()), JSON.stringify(rep.summary.counts));
       await panel.waitForFunction(() => !MIRROR.tab, null, { timeout: 5000 });
       await new Promise((r) => setTimeout(r, 500));
-      check('the background tab was used and is closed afterwards; the open tab is where it was', sawTab && (await env.ctx.pages()).length === tabsBefore && target.url() === site + '/app/', (await env.ctx.pages()).length + ' vs ' + tabsBefore + ' ' + target.url());
+      const gone = await panel.evaluate((id) => chrome.tabs.get(id).then(() => false, () => true), went.length ? went[0][0] : 0);
+      check('the background tab was used and is closed afterwards; the open tab is where it was', went.some(([, u]) => u.startsWith(site + '/app/')) && gone && (await env.ctx.pages()).length === tabsBefore && target.url() === site + '/app/', (await env.ctx.pages()).length + ' vs ' + tabsBefore + ' ' + target.url());
       // Closing the background tab stops the mirror with a clear message.
       await panel.fill('#mirror-pages', '5');
       await panel.evaluate(() => (MIRROR.delay = 1500));
-      const tabWait = env.ctx.waitForEvent('page', { predicate: (p) => p !== target, timeout: 30000 });
+      await panel.evaluate(() => (window.went = []));
       await panel.click('#mirror-go');
-      const bg = await tabWait;
-      await bg.waitForLoadState('load').catch(() => {});
-      await bg.close();
+      await panel.waitForFunction(() => window.went.length, null, { timeout: 30000 });
+      await panel.evaluate(() => chrome.tabs.remove(window.went[0][0]));
       await panel.waitForFunction(() => !MIRROR.running, null, { timeout: 30000 });
       const msg2 = (await panel.textContent('#status')).trim();
       check('closing the background tab stops the mirror and says why', /^The background tab was closed, so the mirror stopped\./.test(msg2), msg2);
