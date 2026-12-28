@@ -289,7 +289,7 @@ async function inspectContextTarget() {
   const d = await call('takeContextTarget');
   if (!d) {
     await pickNow();
-    status('Click the element you want to inspect. Esc cancels.');
+    status('Click the element you want to inspect. Esc cancels.', 'mode');
     return;
   }
   DF.state.h = d.h;
@@ -552,7 +552,7 @@ chrome.runtime.onMessage.addListener((raw, sender) => {
         show('inspect');
       })
       .catch((e) => status(e.message, 'err'));
-  } else if (m.type === 'df:pick-cancelled') status('Picking cancelled');
+  } else if (m.type === 'df:pick-cancelled') pickCancelled();
   else if (m.type === 'df:command') runCommand(m.command, m.windowId);
   else if (m.type === 'df:builder') builderMessage(m);
 });
@@ -567,6 +567,7 @@ function resetSelection(why) {
   if (DF.state.aiAsk.card) DF.state.aiAsk.card.remove();
   DF.state.aiAsk.spec = DF.state.aiAsk.card = null;
   treeSel = null;
+  if ($('#status').classList.contains('mode')) status('');
   if (why) status(why, 'note');
 }
 async function restoreSelection(quiet) {
@@ -584,6 +585,19 @@ async function restoreSelection(quiet) {
   } catch (_) {
     /* restricted page or no access: nothing to restore */
   }
+}
+// Pick or placing can still be on in a page that comes back to the front, so its prompt and Esc in the panel
+// come back too.
+async function resumePageMode() {
+  const on = await exec(() => {
+    const df = window.__DF;
+    if (!df || !df.kit) return null;
+    return df.kit.state.picking ? 'pick' : df.builderState && df.builderState().placing ? 'place' : null;
+  });
+  if (!on) return;
+  pageMode = on;
+  if (on === 'pick') status(PICK_PROMPT, 'mode');
+  else status(PLACE_PROMPT, 'note mode');
 }
 const SELECTION_TABS = ['inspect', 'css', 'export', 'recreate'];
 chrome.tabs.onActivated.addListener(async ({ windowId }) => {
@@ -607,6 +621,7 @@ chrome.tabs.onActivated.addListener(async ({ windowId }) => {
     await activeTab();
     pageTurned();
     await restoreSelection();
+    await resumePageMode();
   } catch (_) {
     /* no stored selection to restore */
   }

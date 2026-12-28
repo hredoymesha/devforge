@@ -4028,6 +4028,187 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- the lines about Pick and Builder placing go with the page they were about ---------- */
+    console.log('\nPick and placing: their lines');
+    if (run('ModeLine')) {
+      const page1 = `http://127.0.0.1:${fx.demo.port}/ai-evidence`;
+      const { panel, target, tabId, errors } = await openPanel(env, page1);
+      await followFront(panel, tabId);
+      const line = () => panel.evaluate(() => (document.querySelector('#status').hidden ? '' : document.querySelector('#status-text').textContent));
+      const modes = () => env.sw.evaluate(async (t) => (await chrome.scripting.executeScript({ target: { tabId: t }, world: 'ISOLATED', func: () => ({ picking: !!(window.__DF && window.__DF.kit.state.picking), placing: !!(window.__DF && window.__DF.builderState().placing) }) }))[0].result, tabId);
+      const open = async (url) => {
+        const next = env.ctx.waitForEvent('page');
+        await panel.evaluate((u) => chrome.tabs.create({ url: u }), url);
+        const page = await next;
+        await page.waitForLoadState().catch(() => {});
+        await panel.waitForTimeout(1000);
+        return page;
+      };
+      const back = async (page) => {
+        await page.close();
+        await panel.bringToFront();
+        await panel.waitForTimeout(1000);
+      };
+      const quiet = async (act) => {
+        await act();
+        await settled(panel, () => navPending.size === 0, null, 5000);
+        await panel.waitForTimeout(700);
+        return line();
+      };
+      const MODES = [
+        ['Pick', /^Picking cancelled$/, /^Click an element on the page\. Esc cancels\.$/, () => panel.evaluate(() => startPick()), 'picking'],
+        [
+          'placing',
+          /^Placing cancelled$/,
+          /^Click on the page to place the section\. Esc cancels\.$/,
+          async () => {
+            await panel.evaluate(() => show('build'));
+            await panel.click('.build-card[data-section="hero"] >> text=Place on page', { timeout: 10000 });
+            await settled(panel, () => /^Click on the page to place/.test(document.querySelector('#status-text').textContent), null, 5000);
+          },
+          'placing',
+        ],
+      ];
+      for (const [name, cancelled, prompt, start, flag] of MODES) {
+        const cancel = async () => {
+          await target.goto(page1);
+          await panel.waitForTimeout(600);
+          await start();
+          await panel.evaluate(() => endPageMode());
+          return cancelled.test(await line());
+        };
+        const steps = [
+          ['a reload', () => target.reload()],
+          ['another address', () => target.goto(`http://127.0.0.1:${fx.demo.port}/ai-evidence?a=1`)],
+          ['going back', () => target.goBack()],
+          ['a browser page in the same tab', () => target.goto('chrome://version')],
+          ['another DevForge tab', () => panel.evaluate(() => show('tokens'))],
+        ];
+        for (const [what, act] of steps) {
+          const said = await cancel();
+          const l = await quiet(act);
+          check(`after ${name} is cancelled, its line goes with ${what}`, said && l === '', JSON.stringify({ said, l }));
+        }
+        const said = await cancel();
+        const next = await open(`http://127.0.0.1:${fx.demo.port}/`);
+        const l = await line();
+        check(`after ${name} is cancelled, its line goes when another browser tab comes to the front`, said && l === '', JSON.stringify({ said, l }));
+        await back(next);
+
+        // The mode itself is still on in the page left behind.
+        await target.goto(page1);
+        await panel.waitForTimeout(600);
+        await start();
+        const shown = await line();
+        const other = await open(`http://127.0.0.1:${fx.demo.port}/`);
+        const away = await line();
+        check(`the ${name} prompt does not stay when another browser tab comes to the front`, prompt.test(shown) && away === '', shown + ' / ' + away);
+        await back(other);
+        const again = await line();
+        check(`the ${name} prompt is back with its page, where the mode is still on`, (await modes())[flag] && prompt.test(again), again + ' ' + JSON.stringify(await modes()));
+        await panel.keyboard.press('Escape');
+        await panel.waitForTimeout(600);
+        check(`and Esc in the panel ends ${name} there`, (await modes())[flag] === false && cancelled.test(await line()), (await line()) + ' ' + JSON.stringify(await modes()));
+        const browserPage = await open('chrome://version');
+        await back(browserPage);
+        check(`with ${name} off, coming back to the page shows no prompt`, (await line()) === '', await line());
+      }
+
+      // Cancelled with Esc on the page: the page sends the message.
+      await panel.evaluate(() => show('home'));
+      await panel.evaluate(() => startPick());
+      await target.bringToFront();
+      await target.keyboard.press('Escape');
+      const told = await settled(panel, () => /^Picking cancelled/.test(document.querySelector('#status-text').textContent), null, 4000);
+      const l = await quiet(() => target.reload());
+      check('after Esc on the page, "Picking cancelled" goes with a reload too', told && l === '', told + ' ' + l);
+      await panel.bringToFront();
+      await panel.waitForTimeout(500);
+
+      // Leaving the Builder tab ends its modes, and a reload ends them too; what the line said goes with them.
+      const builderLines = [
+        ['placing', async () => MODES[1][3]()],
+        ['dragging', async () => {
+          await panel.evaluate(async () => {
+            await call('builderInsert', builderSpec(DFSections.byId('footer')), { where: 'inside' });
+            show('build');
+          });
+          await panel.click('#build-arrange:not([disabled])', { timeout: 10000 });
+        }],
+        ['text editing', () => panel.click('#build-edit')],
+        ['text editing switched off', async () => {
+          await panel.click('#build-edit');
+          await settled(panel, () => !!document.querySelector('#build-edit[aria-pressed="true"]'), null, 5000);
+          await panel.click('#build-edit');
+        }],
+      ];
+      for (const [what, go] of builderLines) {
+        for (const [how, act] of [['another DevForge tab', () => panel.evaluate(() => show('tokens'))], ['a reload', () => target.reload()]]) {
+          await target.goto(page1);
+          await panel.waitForTimeout(600);
+          await panel.evaluate(() => show('build'));
+          await panel.waitForSelector('#build-edit', { timeout: 10000 });
+          await panel.evaluate(() => status(''));
+          await go();
+          await settled(panel, () => !document.querySelector('#status').hidden, null, 5000);
+          // The tab redraws its list after the click; a reload in the middle of that is another message.
+          await panel.waitForTimeout(500);
+          const was = await line();
+          const now = await quiet(act);
+          check(`Builder ${what}: its line goes with ${how}`, was !== '' && (now === '' || (how === 'a reload' && /^Page navigated/.test(now))), was + ' / ' + now);
+        }
+      }
+      // Leaving the tab ended placing, so Esc in the panel has nothing to cancel.
+      await MODES[1][3]();
+      await panel.evaluate(() => show('tokens'));
+      await panel.waitForTimeout(500);
+      await panel.keyboard.press('Escape');
+      await panel.waitForTimeout(500);
+      check('after the Builder tab was left, Esc in the panel says nothing', (await line()) === '' && !(await modes()).placing, await line());
+      await panel.evaluate(() => show('home'));
+
+      // What must stay: the Pick prompt on every DevForge tab, since Pick stays on; the line while nothing changed, a message about work in progress, other windows.
+      await panel.evaluate(() => startPick());
+      await panel.evaluate(() => show('tokens'));
+      check('the Pick prompt stays on another DevForge tab while Pick is on', (await modes()).picking && MODES[0][2].test(await line()), await line());
+      await panel.evaluate(() => endPageMode());
+      await panel.evaluate(() => show(DF.state.tab));
+      check('drawing the same DevForge tab again keeps "Picking cancelled"', /^Picking cancelled$/.test(await line()), await line());
+      const win = await env.sw.evaluate(async (u) => (await chrome.windows.create({ url: u, focused: true })).id, `http://127.0.0.1:${fx.demo.port}/`);
+      await panel.waitForTimeout(1500);
+      check('a tab opened in another window leaves the line alone', /^Picking cancelled$/.test(await line()), await line());
+      await env.sw.evaluate((w) => chrome.windows.remove(w), win);
+      await panel.evaluate(() => status('Capturing 1 / 3…'));
+      const work = await quiet(() => target.reload());
+      check('a message about work in progress outlasts a reload', work === 'Capturing 1 / 3…', work);
+
+      // Two panels, each on its own page: a reload of one page is not the other panel's business.
+      const two = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/demo/`);
+      // In front from here on: a tab switch would take the line from both.
+      await panel.bringToFront();
+      await panel.waitForTimeout(800);
+      for (const p of [panel, two.panel]) {
+        await p.evaluate(() => status(''));
+        await p.evaluate(() => startPick());
+        await p.evaluate(() => endPageMode());
+      }
+      const before = await Promise.all([panel, two.panel].map((p) => p.textContent('#status-text')));
+      await quiet(() => target.reload());
+      const second = await two.panel.evaluate(() => document.querySelector('#status-text').textContent);
+      check('with two panels, only the panel of the reloaded page drops the line', (await line()) === '' && /^Picking cancelled$/.test(second), JSON.stringify({ before, after: [await line(), second] }));
+      await two.panel.close();
+
+      // The tab is closed while Pick is on.
+      await panel.bringToFront();
+      await panel.evaluate(() => startPick());
+      const last = await env.ctx.newPage();
+      await target.close();
+      await panel.waitForTimeout(1200);
+      check('closing the tab while Pick is on leaves no prompt and no error', (await line()) === '' && errors.length === 0, (await line()) + ' ' + errors.join(' | '));
+      await last.close();
+      await panel.close();
+    }
+
     /* ---------- the box a tree row draws on the page goes away with the mouse ---------- */
     console.log('\nInspect: tree hover box');
     if (run('TreeHover')) {

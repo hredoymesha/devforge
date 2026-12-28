@@ -155,6 +155,8 @@ function toast(msg, ms = 2600) {
   clearTimeout(toastT);
   toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
+// kind: 'ok', 'err', 'note' (goes with the DevForge tab it was shown on) or 'mode' (about Pick or a Builder
+// mode on this page, so it goes with the page). 'note mode' is both.
 let statusCount = 0; // how many messages the line has shown, so a late one can tell if it would cover another
 function status(msg, kind) {
   statusCount++;
@@ -500,7 +502,7 @@ function show(id) {
     exec(() => window.__DF && window.__DF.unhighlight && window.__DF.unhighlight()).catch(() => {});
   // A notice (such as "page navigated") is about the moment it was shown, so moving to another tab
   // clears it. Redrawing the same tab keeps it, and errors stay until dismissed.
-  if (DF.state.tab !== id && $('#status').className === 'note') status('');
+  if (DF.state.tab !== id && $('#status').classList.contains('note')) status('');
   DF.state.tab = id;
   if (DF.state.settings.lastTab !== id) {
     DF.state.settings.lastTab = id;
@@ -713,6 +715,9 @@ function needsSelection() {
 // Pick and Builder placing listen for Esc on the page, but a shortcut or a click in the panel leaves the
 // keyboard in the panel. While one of them is on ('pick' or 'place'), the panel passes Esc on.
 let pageMode = null;
+const PICK_PROMPT = 'Click an element on the page. Esc cancels.';
+const PLACE_PROMPT = 'Click on the page to place the section. Esc cancels.';
+const pickCancelled = () => status('Picking cancelled', 'note mode');
 // Noted before the call: a click on the page can be reported before the call's answer arrives.
 async function startPick() {
   pageMode = 'pick';
@@ -720,14 +725,14 @@ async function startPick() {
     pageMode = null;
     throw e;
   });
-  status('Click an element on the page. Esc cancels.');
+  status(PICK_PROMPT, 'mode');
 }
 async function endPageMode() {
   const mode = pageMode;
   pageMode = null;
   if (mode === 'pick') {
     await call('stopPick');
-    status('Picking cancelled');
+    pickCancelled();
   } else if (mode === 'place') {
     await call('builderStopPlacing');
     builderPlacingCancelled();

@@ -45,7 +45,7 @@ const BUILDER_AWAY = {
 };
 // Placing ended without a section: the hint about moving the mouse over the page goes too.
 function builderPlacingCancelled() {
-  status('Placing cancelled');
+  status('Placing cancelled', 'note mode');
   const hint = $('#build-state');
   if (hint) hint.textContent = '';
 }
@@ -159,7 +159,7 @@ registerTab('build', 'Builder', async (v) => {
       });
       await twNote(s);
       stateLine.textContent = 'Move the mouse over the page. A blue line shows where "' + s.name + '" will go. Click to place it, or press Esc to cancel.';
-      status('Click on the page to place the section. Esc cancels.');
+      status(PLACE_PROMPT, 'note mode');
     } catch (e) {
       stateLine.textContent = 'Could not start: ' + e.message;
     }
@@ -213,10 +213,10 @@ registerTab('build', 'Builder', async (v) => {
           click: guard(async () => {
             if (state.arranging) {
               await call('builderStopArrange');
-              status('Dragging on the page is off.');
+              status('Dragging on the page is off.', 'note mode');
             } else {
               await call('builderStartArrange');
-              status('Press on a section on the page and drag it. A gap shows where it will land. Esc while dragging cancels.');
+              status('Press on a section on the page and drag it. A gap shows where it will land. Esc while dragging cancels.', 'note mode');
             }
             await drawList();
           }),
@@ -233,14 +233,15 @@ registerTab('build', 'Builder', async (v) => {
           click: guard(async () => {
             if (state.editing) {
               await call('builderStopEdit');
-              status('Editing text on the page is off.');
+              status('Editing text on the page is off.', 'note mode');
             } else {
               await call('builderStartEdit', { site: B.siteText });
               status(
                 'Click a piece of text ' +
                   (B.siteText ? 'on the page' : 'in a section on the page') +
                   ' and type. Enter keeps it, Esc puts the old text back.' +
-                  (B.siteText ? " Links and buttons on the page do nothing until you stop. A reload brings the site's text back." : '')
+                  (B.siteText ? " Links and buttons on the page do nothing until you stop. A reload brings the site's text back." : ''),
+                'note mode'
               );
             }
             await drawList();
@@ -259,7 +260,7 @@ registerTab('build', 'Builder', async (v) => {
           B.siteText = e.target.checked;
           if (!(await call('builderState')).editing) return;
           await call('builderStartEdit', { site: B.siteText });
-          status(B.siteText ? "The site's own text can be edited too." : 'Only the sections can be edited now.');
+          status(B.siteText ? "The site's own text can be edited too." : 'Only the sections can be edited now.', 'note mode');
         }),
       },
     });
@@ -608,7 +609,7 @@ registerTab('build', 'Builder', async (v) => {
               pageMode = null;
               throw e;
             });
-            status('Click on the page where ' + r.value.name + ' should go. Esc cancels.');
+            status('Click on the page where ' + r.value.name + ' should go. Esc cancels.', 'note mode');
           } else {
             await call('builderInsert', spec, {});
             status('Added ' + r.value.name + ' at the end of the page.', 'ok');
@@ -826,6 +827,7 @@ registerTab('build', 'Builder', async (v) => {
     clearTimeout(codeTimer);
     if (B.codeDraft) B.codeDraft.shown = false;
     call('builderCodeCancel').catch(() => {});
+    if (pageMode === 'place') pageMode = null;
     call('builderStopPlacing').catch(() => {});
     call('builderStopArrange').catch(() => {});
     call('builderStopEdit').catch(() => {});

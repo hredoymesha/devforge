@@ -106,6 +106,10 @@ Not released yet.
   address sent to the background tab it had just opened (13 loads in 150 in one test). The page then
   waited 20 seconds and was copied without running its scripts. DevForge now sends the address again
   every second until the tab starts loading it.
+- Panel: "Picking cancelled", "Placing cancelled" and the Builder's lines about dragging and editing text
+  stayed after a reload, on another DevForge tab and beside another browser tab. They now go with the
+  page or tab they were about. The Pick prompt also showed beside a tab where Pick was not on; it now
+  goes, and it is back, with Esc in the panel, when you return to the page where Pick is still on.
 
 ### Added
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
