@@ -930,6 +930,9 @@ async function main() {
       await lk.panel.waitForSelector('.guard-dialog');
       await lk.panel.click('#guard-keep');
     }, scratch, 'leaky-keep.zip');
+    const says = () => lk.panel.textContent('#status-text');
+    const keptSays = await says();
+    check('Keep: the status counts the files in the ZIP, with the added note', keptSays === `Part export: ${zipList(keptZip).length} files. Start with README.md.`, zipList(keptZip).length + ' ' + keptSays);
     check('Keep: the file is unchanged and the report is added', everything(keptZip).includes(FAKE.stripe) && zipList(keptZip).some((n) => /_devforge-secrets\.md$/.test(n)));
 
     const omitZip = await saveDownload(lk.panel, async () => {
@@ -937,6 +940,8 @@ async function main() {
       await lk.panel.waitForSelector('.guard-dialog');
       await lk.panel.click('#guard-omit');
     }, scratch, 'leaky-omit.zip');
+    const omitSays = await says();
+    check('Leave out: the status counts the files in the ZIP', zipList(omitZip).length < zipList(keptZip).length && omitSays === `Part export: ${zipList(omitZip).length} files. Start with README.md.`, zipList(omitZip).length + ' ' + omitSays);
     check('Leave out: no file with the key is in the ZIP, and the report says which', !everything(omitZip).includes(FAKE.stripe) && zipList(omitZip).some((n) => /_devforge-secrets\.md$/.test(n)));
 
     const one = await lk.panel.evaluate(async (k) => {
@@ -963,6 +968,66 @@ async function main() {
     }, scratch, 'leaky-site.zip');
     const siteAll = everything(leakySite);
     check('the Site ZIP is checked too: both keys are masked, the report is in the ZIP', !siteAll.includes(FAKE.stripe) && !siteAll.includes(FAKE.aws) && zipList(leakySite).some((n) => /_devforge-secrets\.md$/.test(n)));
+    // The line under the button is about the ZIP that was saved, whatever was chosen in the check.
+    const line = () => lk.panel.evaluate(() => (document.querySelector('#view').textContent.match(/Saved \d+ files?.*?ZIP: \d+ entr(ies|y)\./) || ['no line'])[0]);
+    const lines = { mask: [await line(), leakySite] };
+    for (const how of ['keep', 'omit']) {
+      const file = await saveDownload(lk.panel, async () => {
+        await lk.panel.click('#site-go');
+        await lk.panel.waitForSelector('.guard-dialog', { timeout: 60000 });
+        await lk.panel.click('#guard-' + how);
+      }, scratch, 'leaky-site-' + how + '.zip');
+      await lk.panel.waitForFunction(() => !siteS.running);
+      lines[how] = [await line(), file];
+    }
+    for (const [how, [said, file]] of Object.entries(lines)) {
+      const names = zipList(file);
+      const loaded = names.filter((n) => /^(site|app|_original)\//.test(n)).length;
+      if (how !== 'omit') check(`every file report.json calls saved is in the ZIP (${how})`, JSON.parse(zipRead(file, '_devforge/report.json')).resources.filter((r) => r.status === 'saved').every((r) => names.includes(r.path)), zipRead(file, '_devforge/report.json').slice(0, 1200));
+      check(`the Site tab counts what is in the ZIP (${how})`, said.startsWith(`Saved ${loaded} file${loaded === 1 ? '' : 's'} (`) && said.endsWith(`ZIP: ${names.length} entries.`), names.length + ' ' + loaded + ' ' + said);
+    }
+    const sizeOf = (file) => JSON.parse(zipRead(file, '_devforge/report.json')).resources.filter((r) => r.status === 'saved' && zipList(file).includes(r.path)).reduce((n, r) => n + (r.bytes || 0), 0);
+    const [allBytes, leftBytes] = [sizeOf(lines.keep[1]), sizeOf(lines.omit[1])];
+    check('the size is that of the files in the ZIP', leftBytes < allBytes && lines.keep[0].includes(`(${allBytes} B)`) && lines.omit[0].includes(`(${leftBytes} B)`), [allBytes, leftBytes, lines.keep[0], lines.omit[0]].join(' ; '));
+    const out = zipList(lines.keep[1]).length - zipList(lines.omit[1]).length;
+    check('and says how many files the check left out', out > 0 && lines.omit[0].includes(`${out} left out by the Secrets check.`) && !/left out/.test(lines.keep[0] + lines.mask[0]), out + ' ' + lines.omit[0]);
+    await lk.panel.evaluate(() => show('export'));
+    await lk.target.evaluate((k) => {
+      const p = document.createElement('p');
+      p.id = 'note';
+      p.textContent = 'const key = "' + k + '";';
+      document.body.append(p);
+    }, FAKE.stripe);
+    await selectPart(lk.panel, '#note');
+    await lk.panel.evaluate(() => show('export'));
+    await lk.panel.waitForSelector('#el-gen-target');
+    const component = await saveDownload(lk.panel, async () => {
+      await lk.panel.click('#el-gen');
+      await lk.panel.waitForSelector('.guard-dialog');
+      await lk.panel.click('#guard-keep');
+    }, scratch, 'leaky-component.zip');
+    const componentSays = await says();
+    check('a generated component counts what is in the ZIP too', componentSays.startsWith(`Component written: ${zipList(component).length} files.`), zipList(component).length + ' ' + componentSays);
+    await lk.panel.waitForSelector('#bundle-html');
+    for (const id of ['html', 'js']) await lk.panel.check('#bundle-' + id);
+    const omitBundle = await saveDownload(lk.panel, async () => {
+      await lk.panel.click('#bundle-zip');
+      await lk.panel.waitForSelector('.guard-dialog');
+      await lk.panel.click('#guard-omit');
+    }, scratch, 'leaky-bundle.zip');
+    const parts = zipList(omitBundle).filter((n) => !/^(README\.md|_manifest\.json|_devforge-secrets\.md)$/.test(n)).length;
+    const bundleSays = await says();
+    check('the page bundle counts what is in the ZIP too', bundleSays.startsWith(`${parts} file${parts === 1 ? '' : 's'} exported`), parts + ' ' + bundleSays);
+    await lk.target.goto(leaky + '-map');
+    await lk.panel.evaluate(() => show('site'));
+    const mapZip = await saveDownload(lk.panel, async () => {
+      await lk.panel.click('#site-go');
+      await lk.panel.waitForSelector('.guard-dialog', { timeout: 60000 });
+      await lk.panel.click('#guard-omit');
+    }, scratch, 'leaky-map.zip');
+    await lk.panel.waitForFunction(() => !siteS.running);
+    const originals = zipList(mapZip).filter((n) => /^_sourcemaps\//.test(n));
+    check('an original source file that was left out is not counted', originals.length === 1 && /plain\.ts$/.test(originals[0]) && / 1 original source file from source maps,/.test(await line()), originals.join(' ') + ' ' + (await line()));
     check('no page errors during the secrets check', lk.errors.length === 0, lk.errors.join(' | '));
     await lk.panel.close();
   } finally {

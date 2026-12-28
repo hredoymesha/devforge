@@ -327,7 +327,7 @@ function bundleSection() {
       }
     }
     const bad = report.filter((r) => r.status === 'failed' || r.status === 'skipped' || r.status === 'partial');
-    status(plural(files.length - 2, 'file') + ' exported' + (bad.length ? '; ' + plural(bad.length, 'item') + ' incomplete: see _manifest.json (' + bad.map((b) => b.item + ': ' + b.status).join(', ') + ')' : '.'), bad.length ? '' : 'ok');
+    status(plural(files.length - 2 - leftOut(files.slice(2), safe).length, 'file') + ' exported' + (bad.length ? '; ' + plural(bad.length, 'item') + ' incomplete: see _manifest.json (' + bad.map((b) => b.item + ': ' + b.status).join(', ') + ')' : '.'), bad.length ? '' : 'ok');
   };
   const buttons = [
     h('button', { class: 'primary', id: 'bundle-zip', disabled: true, on: { click: () => run('zip') } }, icon('download', 14), ' Download selected as one ZIP'),

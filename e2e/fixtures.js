@@ -541,6 +541,10 @@ customElements.define('fancy-card', FancyCard);
           "<script>function initCfg(){ var el = document.querySelector('#cfg'); el.setAttribute('data-k', '" + FAKE.stripe + "'); }</script>" +
           '<script src="/demo/leaky.js"></script></body></html>'
       );
+    // Its script is clean, but the original file in the script's source map holds a key.
+    if (p === '/demo/leaky-map') return html(res, '<!doctype html><html><head><title>Leaky map</title></head><body><p>Map</p><script src="/demo/leaky-map.js"></script></body></html>');
+    if (p === '/demo/leaky-map.js') return text(res, 'window.map = 1;\n//# sourceMappingURL=/demo/leaky-map.js.map', 'application/javascript');
+    if (p === '/demo/leaky-map.js.map') return text(res, JSON.stringify({ version: 3, sources: ['key.ts', 'plain.ts'], sourcesContent: ['const key = "' + FAKE.stripe + '";', 'const plain = 1;'], names: [], mappings: 'AAAA' }), 'application/json');
     if (p === '/demo/leaky.js') return text(res, 'window.cfg = { awsKeyId: "' + FAKE.aws + '" };', 'application/javascript');
     // Elements named after built-in properties (DOM clobbering), and an inline script that uses the
     // id DevForge once used for its own bridge script.

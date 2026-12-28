@@ -366,6 +366,7 @@ async function runSiteDownload(scan, opts, ui) {
       if (i >= 0) {
         extra.push({ path: '_original/page.html', data: files[i].data });
         files.splice(i, 1);
+        report.find((r) => r.path === o.path).path = '_original/page.html';
       }
     }
   }
@@ -701,13 +702,18 @@ registerTab('site', 'Site', async (v) => {
                   'application/zip'
                 );
                 const c = res.summary.counts,
+                  left = leftOut(res.files, safe),
+                  // Downloads and original sources among them. The rest is what DevForge wrote itself.
+                  gone = res.report.filter((r) => r.status === 'saved' && left.some((f) => f.path === r.path)),
+                  maps = left.filter((f) => f.path.startsWith('_sourcemaps/')),
+                  bytes = gone.reduce((n, r) => n - (r.bytes || 0), maps.reduce((n, f) => n - f.data.length, res.summary.totalBytes)),
                   fails = res.report.filter((r) => r.status === 'failed'),
                   skips = res.report.filter((r) => r.status === 'skipped');
                 clear(prog).append(
                   h(
                     'div',
                     { class: c.failed ? 'sev-warn' : 'sev-ok' },
-                    `${res.summary.cancelled ? 'Cancelled, so the download is partial. ' : ''}Saved ${plural(c.saved, 'file')} (${fmtBytes(res.summary.totalBytes)}), ${plural(c.mapFiles, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped. ZIP: ${res.files.length} entries.`
+                    `${res.summary.cancelled ? 'Cancelled, so the download is partial. ' : ''}Saved ${plural(c.saved - gone.length, 'file')} (${fmtBytes(bytes)}), ${plural(c.mapFiles - maps.length, 'original source file')} from source maps, ${c.failed} failed, ${c.skipped} skipped${left.length ? `, ${left.length} left out by the Secrets check` : ''}. ZIP: ${plural(safe.length, 'entry', 'entries')}.`
                   ),
                   perm.denied.length
                     ? h(

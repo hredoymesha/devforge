@@ -74,6 +74,12 @@ async function guardFiles(files, { allowOmit = true } = {}) {
   return DFExportGuard.apply(files, choice).files;
 }
 
+// The files the user had left out, so a tab can say what is really in its export.
+function leftOut(files, safe) {
+  const kept = new Set(safe.map((f) => f.path));
+  return files.filter((f) => !kept.has(f.path));
+}
+
 // One text: a single exported file or an AI prompt. Returns the text to use, or null on cancel.
 async function guardText(text, name) {
   const result = DFExportGuard.checkText(text, name);

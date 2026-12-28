@@ -410,8 +410,10 @@ registerTab('storage', 'Storage', async (v) => {
     if (!safe) return;
     const root = 'cache-' + slug(name) + '-' + stamp();
     download(root + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-    // files includes manifest.json, which is not a cached response.
-    status('Cache exported: ' + plural(files.length - 1, 'file') + ', ' + fmtBytes(total) + '.' + (stopped ? ' ' + stopped : ''), stopped ? '' : 'ok');
+    // The first file is manifest.json, which is not a cached response.
+    const cached = files.slice(1);
+    const left = leftOut(cached, safe);
+    status('Cache exported: ' + plural(cached.length - left.length, 'file') + ', ' + fmtBytes(left.reduce((n, f) => n - f.data.length, total)) + '.' + (stopped ? ' ' + stopped : ''), stopped ? '' : 'ok');
   };
 
   const unregisterSw = async (scope) => {

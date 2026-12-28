@@ -755,6 +755,18 @@ async function main() {
       const manifest = JSON.parse(cacheFiles['manifest.json'] || '{}');
       const cacheStatus = await lab.panel.evaluate(() => document.querySelector('#status-text').textContent);
       check('the status line counts the exported files', /^Cache exported: 2 files, /.test(cacheStatus), cacheStatus);
+      // With "Leave those files out" the status counts what is in the ZIP.
+      await lab.target.evaluate((k) => caches.open('lab-cache').then((c) => c.put('/storage-lab/data/key.txt', new Response('key = "' + k + '"', { headers: { 'content-type': 'text/plain' } }))), require('./fixtures.js').FAKE.stripe);
+      await deep.locator('button', { hasText: 'Close' }).first().click();
+      await lab.panel.locator('button.tag', { hasText: 'lab-cache' }).click();
+      await deep.locator('tr', { hasText: 'key.txt' }).first().waitFor();
+      const [odl] = await Promise.all([lab.panel.waitForEvent('download'), deep.locator('button', { hasText: 'Export cache' }).click().then(() => lab.panel.click('#guard-omit', { timeout: 10000 }))]);
+      const omitted = path.join(scratch, 'cache-omit.zip');
+      await odl.saveAs(omitted);
+      const inZip = execFileSync('unzip', ['-Z1', omitted]).toString().split('\n').filter((n) => /\/cache\//.test(n)).length;
+      const omitStatus = await lab.panel.evaluate(() => document.querySelector('#status-text').textContent);
+      check('after "Leave those files out" the status counts the files in the ZIP', inZip === 2 && /^Cache exported: 2 files, 10 B\./.test(omitStatus), inZip + ' ' + omitStatus);
+      await lab.target.evaluate(() => caches.open('lab-cache').then((c) => c.delete('/storage-lab/data/key.txt')));
       check('the cache export holds each body under a safe name and a manifest', manifest.entries && manifest.entries.length === 2 && Object.values(cacheFiles).includes('alpha') && Object.values(cacheFiles).includes('bravo') && manifest.entries.every((e) => e.file && e.file.startsWith('cache/')), Object.keys(cacheFiles).join(', '));
 
       lab.panel.once('dialog', (d) => d.accept());

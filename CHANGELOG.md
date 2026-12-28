@@ -119,6 +119,9 @@ Not released yet.
   files with the new page's HTML and title. The scan now belongs to the page it was made on, and Download
   scans again when the page, the browser tab or the address changed or the page was loaded again. A ZIP
   under way when you leave the page also keeps the page it was started on.
+- Exports: after the Secrets check, the line about the finished ZIP counted the files before the check. It
+  now counts what is in the ZIP, and the Site tab says how many files were left out. In the Site ZIP,
+  report.json named the wrong place for the page's original HTML.
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,

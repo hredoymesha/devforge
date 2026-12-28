@@ -178,7 +178,7 @@ registerTab('export', 'Export', async (v) => {
                   download(root + '-' + stamp() + '.zip', zip, 'application/zip');
                 }
                 if (optSave.checked && !r.page) await saveToWorkspace('component', DF.state.info.selectors[0].selector, { html: r.c.html, css: r.c.css });
-                status((r.page ? 'Page' : 'Part') + ' export: ' + r.files.length + ' files. Start with README.md.', 'ok');
+                status((r.page ? 'Page' : 'Part') + ' export: ' + safe.length + ' files. Start with README.md.', 'ok');
               },
             },
           },
@@ -212,7 +212,7 @@ registerTab('export', 'Export', async (v) => {
                 if (!safe) return;
                 const root = slug(name);
                 download('component-' + root + '-' + stamp() + '.zip', await DFZip.buildAsync(safe.map((f) => ({ path: root + '/' + f.path, data: f.data }))), 'application/zip');
-                status('Component written: ' + files.length + ' files. Start with README.md. The code was generated from the computed styles and needs a check against the original.', 'ok');
+                status('Component written: ' + safe.length + ' files. Start with README.md. The code was generated from the computed styles and needs a check against the original.', 'ok');
               },
             },
           },
