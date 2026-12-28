@@ -29,15 +29,20 @@ function homeTile(t) {
 
 
 // The status cards at the top of Home. Each is independent: one failing does not hide the others.
-async function homeGlance(box) {
+// Once they are drawn, only the cards about the page in front are read again; the others stay.
+async function homeGlance(box, current) {
   const card = (id, title, ...body) => h('div', { class: 'card home-card', id }, h('b', null, title), ...body);
   const cards = [];
   const s = DF.state.settings;
-  const add = async (fn) => {
+  const drawn = !!box.querySelector('.home-card');
+  let n = 0;
+  const add = async (fn, aboutPage) => {
+    const i = n++;
+    if (drawn && !aboutPage) return;
     try {
-      cards.push(await fn());
+      cards[i] = await fn();
     } catch (e) {
-      cards.push(card('home-card-err', 'Unavailable', h('div', { class: 'sev-info' }, e.message)));
+      cards[i] = card('home-card-err', 'Unavailable', h('div', { class: 'sev-info' }, e.message));
     }
   };
 
@@ -80,7 +85,7 @@ async function homeGlance(box) {
         h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Change')
       )
     );
-  });
+  }, true);
 
   await add(async () => {
     const exists = await DFOwnerSession.exists();
@@ -118,7 +123,7 @@ async function homeGlance(box) {
       h('div', { class: 'sev-info' }, 'Last scan ' + new Date(last.scannedAt).toLocaleDateString() + (t ? '. ' + t.message : '. Scan again later to see a trend.')),
       h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => { DF.state.secReport = last; show('security'); } } }, 'Open last report'))
     );
-  });
+  }, true);
 
   await add(async () => {
     const all = await DFKeep.readPerf();
@@ -131,7 +136,7 @@ async function homeGlance(box) {
       h('div', { class: 'sev-info' }, sum ? plural(sum.n, 'check') + (sum.delta != null ? ', ' + fmtMs(Math.abs(sum.delta)) + (sum.delta <= 0 ? ' faster' : ' slower') + ' than the previous one' : '') + '.' : 'Open the Perf tab to take a first reading.'),
       h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('perf') } }, 'Open Perf'))
     );
-  });
+  }, true);
 
   await add(async () => {
     const st = await DFAICard.status();
@@ -151,7 +156,9 @@ async function homeGlance(box) {
     return card('home-card-data', 'Stored on this device', h('div', null, plural(u.itemCount, 'Workspace item') + ', ' + fmtBytes(u.itemBytes + u.localBytes)), h('div', { class: 'sev-info' }, plural(u.autoSavedScans, 'automatically saved scan') + ', ' + plural(u.perfPoints, 'performance reading') + '. Nothing is sent unless you start it.'), h('div', { class: 'row' }, h('button', { class: 'sec-mini', on: { click: () => show('settings') } }, 'Clean up')));
   });
 
-  clear(box).append(...cards);
+  if (!current()) return;
+  if (drawn) cards.forEach((c, i) => box.children[i].replaceWith(c));
+  else clear(box).append(...cards);
 }
 
 // Shown until the user clicks "Got it". The Guide can bring it back.
@@ -203,11 +210,19 @@ registerTab('home', 'Home', async (v) => {
   v.append(hero);
   pickKeyNote(hero, 'home-pick-key');
 
+  const glance = h('div', { class: 'home-glance', id: 'home-glance' });
+  let reads = 0;
   // Whether DevForge can reach this page right now (site access, restricted pages, file URLs).
-  (async () => {
+  const readPage = async () => {
+    const n = ++reads;
+    const current = () => n === reads;
+    status1.textContent = 'Checking this page…';
+    status1.className = 'home-status';
+    homeGlance(glance, current).catch((e) => clear(glance).append(h('div', { class: 'sev-info' }, 'Dashboard unavailable: ' + e.message)));
     try {
       const tab = await activeTab();
       await exec(() => location.href);
+      if (!current()) return;
       let host = tab.url;
       try {
         host = new URL(tab.url).host || tab.url;
@@ -217,16 +232,17 @@ registerTab('home', 'Home', async (v) => {
       clear(status1).append(icon('check', 14), ' Ready on ', mono(host.slice(0, 60)));
       status1.className = 'home-status sev-ok';
     } catch (e) {
+      if (!current()) return;
       clear(status1).append(icon('alert', 14), ' ' + e.message);
       status1.className = 'home-status sev-warn';
     }
-  })();
+  };
+  readPage();
+  onPage(readPage);
 
   if (!DF.state.settings.seenWelcome) v.append(welcomeCard());
 
-  const glance = h('div', { class: 'home-glance', id: 'home-glance' });
   v.append(section('At a glance', glance));
-  homeGlance(glance).catch((e) => clear(glance).append(h('div', { class: 'sev-info' }, 'Dashboard unavailable: ' + e.message)));
 
   v.append(h('div', { class: 'home-grid' }, HOME_TILES.map(homeTile)));
 

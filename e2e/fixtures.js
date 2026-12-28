@@ -239,6 +239,8 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
 </script></body></html>`);
       }, 1200);
     }
+    if (p === '/late-image') return html(res, '<!doctype html><html><head><title>late image</title></head><body><h1>Late image</h1><img src="/late-image.png" alt=""></body></html>');
+    if (p === '/late-image.png') return setTimeout(() => text(res, '', 'image/png'), 6000);
     if (p === '/pc-slow') {
       // For Page Compare's "Open and take B": the last heading arrives 1.5 s after the first, so a
       // snapshot taken before the page has loaded misses it.

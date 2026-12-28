@@ -593,16 +593,19 @@ chrome.tabs.onActivated.addListener(async ({ windowId }) => {
   resetSelection();
   // A load still unsettled on the tab behind can no longer be asked about; take it as a new page.
   for (const [id, p] of navPending) {
+    pageLost(id);
     if (p.kind !== 'unknown') continue;
     docOrigin.delete(id);
     DFAICard.dropTab(id);
   }
   navPending.clear();
   hashStep = false;
-  // The line named the part on the tab left behind; other messages (an export still running) stay.
-  if (/^Selected /.test($('#status-text').textContent)) status('');
+  // The line was about the tab left behind; other messages (an export still running) stay.
+  const line = $('#status-text').textContent;
+  if (/^Selected /.test(line) || line === NAVIGATED) status('');
   try {
     await activeTab();
+    pageTurned();
     await restoreSelection();
   } catch (_) {
     /* no stored selection to restore */
@@ -611,10 +614,16 @@ chrome.tabs.onActivated.addListener(async ({ windowId }) => {
     show(DF.state.tab);
 });
 const NAVIGATED = 'Page navigated: selection cleared. Live edits and capture were reset by the reload.';
+// The old page is gone. True if it held something the user would miss.
+function pageLost(id) {
+  const held = pageHeld.delete(id);
+  return pageLogs.delete(id) || held;
+}
 function pageChanged(id, quiet) {
   agentReady.delete(id);
   DFAICard.dropTab(id);
-  resetSelection(quiet ? '' : NAVIGATED);
+  if (DF.state.h || pageMode) pageHeld.add(id);
+  resetSelection(!quiet && pageLost(id) ? NAVIGATED : '');
 }
 // When a load that may have brought a new document completes, the page is asked: the same time origin
 // means the same document. Returns false when nothing on the page changed.
@@ -635,13 +644,13 @@ async function settleNav(id, { kind: was, mark }, before) {
     if (now === null) docOrigin.delete(id);
     else docOrigin.set(id, now);
     if (was === 'unknown') pageChanged(id);
-    else if (!quiet()) status(NAVIGATED, 'note');
+    else if (pageLost(id) && !quiet()) status(NAVIGATED, 'note');
     return true;
   }
   if (was === 'unknown') return false;
   // pushState in a single-page app: the answers were about the old view, but the element may still be there.
   await restoreSelection(true);
-  if (!quiet()) status('The page changed its address without loading again; the selection was kept if the element is still there.', 'note');
+  if (pageHeld.has(id) && !quiet()) status('The page changed its address without loading again; the selection was kept if the element is still there.', 'note');
   return true;
 }
 let hashStep = false;
@@ -657,6 +666,7 @@ chrome.tabs.onUpdated.addListener(async (id, ch) => {
     const ask = docOrigin.has(id);
     pageChanged(id, ask);
     if (ask) navPending.set(id, { kind: 'page', mark: statusCount });
+    if (nav === 'page') pageTurned();
   }
   if (ch.title) $('#target').textContent = ch.title.slice(0, 80);
   if (ch.status !== 'complete') return;
@@ -664,7 +674,9 @@ chrome.tabs.onUpdated.addListener(async (id, ch) => {
   const before = docOrigin.get(id);
   navPending.delete(id);
   const changed = was ? await settleNav(id, was, before) : !hashStep;
-  if (changed && DF.state.tab === 'inspect') show('inspect');
+  if (!changed) return;
+  if (DF.state.tab === 'inspect') show('inspect');
+  pageTurned();
 });
 
 (async () => {

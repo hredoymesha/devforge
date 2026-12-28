@@ -291,8 +291,13 @@ async function invokeAgent(name, args, version) {
   if (typeof df[name] !== 'function') return { ok: false, e: 'Unknown page call: ' + name };
   try {
     const v = await df[name](...args);
+    // A page can break one of the agent's modules; the others keep working without it.
+    const s = df.kit.state;
+    const b = df.builderState ? df.builderState() : {};
+    const held =
+      !!df.selectedHandle() || s.undo.length > 0 || !!(s.styleEl && s.styleEl.textContent) || b.count > 0 || b.undo > 0 || !!(df.protoState && df.protoState().active);
     // The document's time origin tells a same-document step (an in-page #link, pushState) from a new page.
-    return { ok: true, v: v === undefined ? null : v, t: performance.timeOrigin };
+    return { ok: true, v: v === undefined ? null : v, t: performance.timeOrigin, held };
   } catch (e) {
     return { ok: false, e: e && e.message ? e.message : String(e) };
   }
@@ -303,6 +308,11 @@ const agentReady = new Set(); // tab ids where the agent is known to be injected
 // the old one.
 const docOrigin = new Map();
 const navPending = new Map(); // tab id -> { kind: 'unknown' or 'page', mark: statusCount then }, until the load completes
+// What a new page would take away, by tab id, so the panel says so only when there was something.
+// pageHeld: a selection, live edits, Prototype styles or Builder sections, as of the agent's last answer.
+// pageLogs: network capture, a recording, DOM change tracking or a Prototype script was started there.
+const pageHeld = new Set();
+const pageLogs = new Set();
 async function injectAgent() {
   await exec(null, [], 'ISOLATED', AGENT_FILES);
   agentReady.add(DF.state.tabId);
@@ -346,7 +356,11 @@ async function call(name, ...args) {
   }
   if (!r) throw new Error('No response from the page (it may have navigated). Try again.');
   if (!r.ok) throw new Error(r.e);
-  if (typeof r.t === 'number' && !navPending.has(DF.state.tabId)) docOrigin.set(DF.state.tabId, r.t);
+  if (typeof r.t === 'number' && !navPending.has(DF.state.tabId)) {
+    docOrigin.set(DF.state.tabId, r.t);
+    pageHeld[r.held ? 'add' : 'delete'](DF.state.tabId);
+    if (name === 'record' || name === 'mutStart') pageLogs.add(DF.state.tabId);
+  }
   linkPage(DF.state.tabId);
   return r.v;
 }
@@ -460,9 +474,19 @@ let viewCleanup = [];
 function onLeave(fn) {
   viewCleanup.push(fn);
 }
+// Tabs that name the page in front register how to read it again. It runs when another page comes to the
+// front or a new one loads, so only those parts change and the rest of the tab stays as the user left it.
+let pageReaders = [];
+function onPage(fn) {
+  pageReaders.push(fn);
+}
+function pageTurned() {
+  for (const fn of pageReaders) fn();
+}
 function show(id) {
   const t = DF.tabs.find((x) => x.id === id);
   if (!t) return;
+  pageReaders = [];
   for (const fn of viewCleanup.splice(0)) {
     try {
       fn();

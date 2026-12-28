@@ -104,6 +104,24 @@ async function openPanel(env, targetUrl, opts = {}) {
   return { target, panel, tabId, errors };
 }
 
+// As a real side panel sees it: the last focused window is whichever window was used last, while the
+// panel's own window holds the tab it was opened on.
+async function followFront(panel, tabId) {
+  const self = await panel.evaluate(async () => (await chrome.tabs.getCurrent()).id);
+  await panel.evaluate(
+    ({ id, self }) => {
+      // In this test every page shares one window. While the panel page itself is in front there, the tab
+      // the panel works on stands for the one in front, as it would beside a real side panel.
+      const front = async (w) => {
+        const t = w.tabs.find((x) => x.active);
+        return t && t.id === self ? [await chrome.tabs.get(id)] : t ? [t] : [];
+      };
+      chrome.tabs.query = async (q) => (q && q.lastFocusedWindow ? front(await chrome.windows.getLastFocused({ populate: true })) : q && q.windowId != null ? front(await chrome.windows.get(q.windowId, { populate: true })) : [await chrome.tabs.get(id)]);
+    },
+    { id: tabId, self }
+  );
+}
+
 // The weak fixture site holds fake credentials, so an export of its code opens the Secrets check.
 // These tests are about what the export contains, so they choose "Keep".
 async function keepIfAsked(panel) {
@@ -3826,6 +3844,8 @@ async function main() {
       const { panel, target } = await openPanel(env, vuln);
       await panel.evaluate(() => show('inspect'));
       await panel.waitForTimeout(500);
+      // The notice is only for a load that cleared something.
+      await panel.evaluate(async () => (DF.state.h = (await call('selectBySelector', 'body')).h));
       await target.reload();
       await panel.waitForFunction(() => /Page navigated/.test(document.querySelector('#status-text').textContent) && !document.querySelector('#status').hidden, null, { timeout: 10000 });
       check('a reload of the page shows the navigation notice', await panel.evaluate(() => /Page navigated/.test(document.querySelector('#status-text').textContent)));
@@ -3848,6 +3868,162 @@ async function main() {
         }
       });
       check('a tab whose title Chrome hides is named in words, not by its number', !/\d/.test(hidden) && /no access/i.test(hidden), hidden);
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- the navigation notice shows only when a load took something away ---------- */
+    console.log('\nNavigation notice: only when something was cleared');
+    if (run('NavNote')) {
+      const { panel, target, tabId, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      await followFront(panel, tabId);
+      const line = () => panel.evaluate(() => (document.querySelector('#status').hidden ? '' : document.querySelector('#status-text').textContent));
+      const NAV = /^Page navigated: selection cleared/;
+      // Reloads, waits until the panel has settled the load, and gives the line it then shows.
+      const reload = async (page = target, keepLine = false) => {
+        if (!keepLine) await panel.evaluate(() => status(''));
+        await page.reload();
+        await settled(panel, () => navPending.size === 0, null, 5000);
+        await panel.waitForTimeout(700);
+        return line();
+      };
+      const open = async (url) => {
+        const next = env.ctx.waitForEvent('page');
+        await panel.evaluate((u) => chrome.tabs.create({ url: u }), url);
+        const page = await next;
+        await page.waitForLoadState().catch(() => {});
+        await panel.waitForTimeout(1200);
+        return page;
+      };
+      const pick = (s) =>
+        panel.evaluate(async (s) => {
+          const d = await call('selectBySelector', s);
+          DF.state.h = d.h;
+          DF.state.info = d;
+        }, s);
+
+      // A tab the panel never worked on, with nothing selected anywhere.
+      await panel.evaluate(() => show('home'));
+      await panel.waitForTimeout(500);
+      const keys = await open('chrome://extensions/shortcuts');
+      check('a new browser page opened with nothing selected shows no navigation notice', (await line()) === '', await line());
+      await keys.close();
+      const site = await open(`http://127.0.0.1:${fx.demo.port}/`);
+      check('a new tab with a site shows no navigation notice either', (await line()) === '', await line());
+      await site.goto(`http://127.0.0.1:${fx.vuln.port}/`);
+      await panel.waitForTimeout(1200);
+      check('nor does going to another site in a tab nothing was done on', (await line()) === '', await line());
+      await site.close();
+      await panel.bringToFront();
+      await panel.waitForTimeout(800);
+
+      // The page agent runs (Inspect reads the tree) but holds nothing.
+      await panel.evaluate(() => show('inspect'));
+      await panel.waitForSelector('.tree', { timeout: 10000 }).catch(() => {});
+      await panel.evaluate(() => call('children', null).catch(() => {}));
+      let l = await reload();
+      check('a reload with nothing selected shows no navigation notice', l === '', l);
+      check('and Inspect still draws the new page', await settled(panel, () => /ai-evidence|html/i.test(document.querySelector('#view').textContent) && !document.querySelector('#view .sev-error'), null, 5000));
+
+      await pick('p.note');
+      l = await reload();
+      check('a reload with an element selected still shows it', NAV.test(l), l);
+      await panel.evaluate(() => call('ping'));
+      l = await reload();
+      check('the next reload, with nothing selected any more, does not', l === '', l);
+      // The notice is about the page it was shown for, so another tab in front does not keep it.
+      await pick('p.note');
+      l = await reload();
+      const next = await open(`http://127.0.0.1:${fx.demo.port}/`);
+      check('the notice goes when another browser tab comes to the front', NAV.test(l) && (await line()) === '', l + ' / ' + (await line()));
+      await next.close();
+      await panel.bringToFront();
+      await panel.waitForTimeout(800);
+
+      // Going to another address, with and without a selection.
+      await panel.evaluate(() => call('ping'));
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/ai-evidence?a=1`);
+      await panel.waitForTimeout(1200);
+      check('another address with nothing selected shows no notice', (await line()) === '', await line());
+      await pick('p.note');
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/ai-evidence?a=2`);
+      await settled(panel, () => /^Page navigated/.test(document.querySelector('#status-text').textContent), null, 5000);
+      check('another address with an element selected shows it', NAV.test(await line()), await line());
+
+      // Live edits outlast the selection: here the page itself removed the edited element.
+      await pick('p.note');
+      await panel.evaluate(async () => {
+        await call('edit', { h: DF.state.h, kind: 'style', prop: 'color', value: 'red' });
+        DF.state.h = DF.state.info = null;
+      });
+      await target.evaluate(() => document.querySelector('p.note').remove());
+      await panel.evaluate(() => call('history'));
+      l = await reload();
+      check('a reload that drops a live edit shows the notice, also with nothing selected', NAV.test(l), l);
+
+      await panel.evaluate(() => call('protoApply', 'p { color: green }', {}));
+      l = await reload();
+      check('a reload that drops Prototype styles shows the notice', NAV.test(l), l);
+      await panel.evaluate(() => call('builderInsert', builderSpec(DFSections.byId('footer')), { where: 'inside' }));
+      l = await reload();
+      check('a reload that drops a Builder section shows the notice', NAV.test(l), l);
+      await panel.evaluate(async () => {
+        await call('builderInsert', builderSpec(DFSections.byId('footer')), { where: 'inside' });
+        await call('builderUndo');
+      });
+      l = await reload();
+      check('a reload after that section was undone shows none', l === '', l);
+      await panel.evaluate(() => show('proto'));
+      await panel.click('#proto-mode-code');
+      await panel.check('#proto-allowjs');
+      await panel.fill('#proto-js', "document.title = 'changed by a script'");
+      await panel.click('#proto-run-js');
+      await panel.waitForSelector('text=Script ran.', { timeout: 5000 });
+      l = await reload();
+      check('a reload that drops what a Prototype script changed shows the notice', NAV.test(l), l);
+      await panel.evaluate(() => show('home'));
+      await panel.evaluate(() => call('mutStart', {}));
+      await panel.evaluate(() => call('ping'));
+      l = await reload();
+      check('a reload that ends DOM change tracking shows the notice', NAV.test(l), l);
+      await panel.evaluate(() => call('record', true));
+      l = await reload();
+      check('a reload that ends a recording shows the notice', NAV.test(l), l);
+
+      // Pick on, then off again with Esc on the page.
+      await panel.evaluate(() => startPick());
+      l = await reload(target, true);
+      check('a reload while Pick is on shows the notice instead of the Pick prompt', NAV.test(l), l);
+      await panel.evaluate(() => startPick());
+      await target.bringToFront();
+      await target.keyboard.press('Escape');
+      await settled(panel, () => /^Picking cancelled/.test(document.querySelector('#status-text').textContent), null, 4000);
+      l = await reload();
+      check('a reload after Pick was cancelled shows no notice', l === '', l);
+
+      // An app that changes its address keeps the page, so there is nothing to say without a selection.
+      await panel.evaluate(() => call('ping'));
+      await panel.evaluate(() => status(''));
+      await target.evaluate(() => history.pushState({}, '', '/ai-evidence/view-2'));
+      await panel.waitForTimeout(1200);
+      check('pushState with nothing selected says nothing', (await line()) === '', await line());
+
+      // Capture runs without the page agent. Home is open, so no tab of the panel starts the agent either.
+      await panel.evaluate(() => show('home'));
+      const cap = await open(`http://127.0.0.1:${fx.demo.port}/ai-evidence`);
+      await panel.evaluate(() => startCapture());
+      await panel.evaluate(() => status(''));
+      await cap.evaluate(() => history.pushState({}, '', '/ai-evidence/view-3'));
+      await panel.waitForTimeout(1200);
+      check('pushState while capture runs does not say capture was reset', !NAV.test(await line()) && (await panel.evaluate(() => netCall('ping'))) === 'pong', await line());
+      await cap.evaluate(() => history.replaceState({}, '', '/ai-evidence'));
+      await panel.waitForTimeout(800);
+      l = await reload(cap);
+      check('a reload that ends capture shows the notice', NAV.test(l), l);
+      l = await reload(cap);
+      check('and not again on the next reload', l === '', l);
+      await cap.close();
+      check('no panel errors', errors.length === 0, errors.join(' | '));
       await target.close();
       await panel.close();
     }
@@ -6353,21 +6529,8 @@ async function main() {
     /* ---------- the panel works on its own window's tab, whatever window was used last ---------- */
     if (run('OwnWindow')) {
       const { panel, tabId, errors } = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/ai-evidence`);
-      // As a real side panel sees it: the last focused window is whichever window was used last, while
-      // the panel's own window holds the tab it was opened on.
       const panelWin = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
-      await panel.evaluate(
-        ({ id, win, self }) => {
-          // In this test every page shares one window. While the panel page itself is in front there, the tab
-          // the panel works on stands for the one in front, as it would beside a real side panel.
-          const front = async (w) => {
-            const t = w.tabs.find((x) => x.active);
-            return t && t.id === self ? [await chrome.tabs.get(id)] : t ? [t] : [];
-          };
-          chrome.tabs.query = async (q) => (q && q.lastFocusedWindow ? front(await chrome.windows.getLastFocused({ populate: true })) : q && q.windowId != null ? front(await chrome.windows.get(q.windowId, { populate: true })) : [await chrome.tabs.get(id)]);
-        },
-        { id: tabId, win: panelWin, self: await panel.evaluate(async () => (await chrome.tabs.getCurrent()).id) }
-      );
+      await followFront(panel, tabId);
       await panel.evaluate(async () => {
         const d = await call('selectBySelector', 'p.note');
         DF.state.h = d.h;
@@ -6703,6 +6866,146 @@ async function main() {
       }
       check('Home rows end at the right edge with no empty cell, and cards in a row match in height', holes.length === 0, holes.join('; '));
       check('Home offers Prototype, contrast and bundle shortcuts', (await panel.locator('.home-tile:has-text("Prototype a change")').count()) === 1 && (await panel.locator('.home-tile:has-text("colour contrast")').count()) === 1 && (await panel.locator('.home-tile:has-text("page bundle")').count()) === 1);
+      await target.close();
+      await panel.close();
+    }
+
+    /* ---------- Home follows the page in front ---------- */
+    console.log('\nHome: follows the page in front');
+    if (run('HomePage')) {
+      const demo = `http://127.0.0.1:${fx.demo.port}`;
+      const site2 = `http://127.0.0.1:${fx.vuln.port}`;
+      const { panel, target, tabId, errors } = await openPanel(env, demo + '/ai-evidence');
+      await followFront(panel, tabId);
+      const says = () => panel.evaluate(() => document.querySelector('.home-status').textContent.trim());
+      const until = (re, ms = 6000) => settled(panel, (r) => new RegExp(r).test(document.querySelector('.home-status').textContent), re, ms);
+      const host = (u) => 'Ready on ' + new URL(u).host + '$';
+      // Limited to the first site, so the Site access card depends on the page in front as well.
+      await panel.evaluate(async (o) => {
+        const saltIn = async () => { const s = (await chrome.storage.local.get('installSalt')).installSalt; return !!s && DFKeep.keyFor('x') === 'k' + DFHash.sha256(s + '|x').slice(0, 24); };
+        for (let i = 0; i < 100 && !(await saltIn()); i++) await new Promise((r) => setTimeout(r, 100));
+        const f = { t: Date.now() - 1000, lcp: 3210, fcp: 1100, ttfb: 300, inp: null, cls: 0.02 };
+        await chrome.storage.local.set({ perfHistory: { [DFKeep.keyFor(DFPerfHist.keyFor(o + '/ai-evidence'))]: [f] } });
+        const report = { version: 2, id: 'home-page-001', target: o + '/', scannedAt: new Date().toISOString(), findings: [] };
+        await saveToWorkspace('security', 'demo scan', report);
+        Object.assign(DF.state.settings, { seenWelcome: true });
+        show('home');
+      }, demo);
+      check('Home names the page it was opened on', await until(host(demo)), await says());
+      const cards = () => panel.evaluate(() => Object.fromEntries(['access', 'sec', 'perf', 'owner', 'data'].map((k) => [k, (document.querySelector('#home-card-' + k) || {}).innerText || ''])));
+      await settled(panel, () => !!document.querySelector('#home-card-data'), null, 8000);
+      let c = await cards();
+      check('the security and performance cards show what is known about that page', /Last scan/.test(c.sec) && /LCP/.test(c.perf), JSON.stringify(c));
+      // Marks a card that has nothing to do with the page, and scrolls: neither may change on a tab switch.
+      await panel.setViewportSize({ width: 400, height: 500 });
+      await panel.evaluate(() => {
+        document.querySelector('#home-card-owner').dataset.e2eMark = 'same';
+        document.querySelector('.home-grid').dataset.e2eMark = 'same';
+        document.querySelector('main').scrollTop = 300;
+      });
+      const top = await panel.evaluate(() => document.querySelector('main').scrollTop);
+
+      const open = async (url) => {
+        const next = env.ctx.waitForEvent('page');
+        await panel.evaluate((u) => chrome.tabs.create({ url: u }), url);
+        return next;
+      };
+      const keys = await open('chrome://extensions/shortcuts');
+      check('with a browser page in front, Home no longer says it is ready on the last site', await until('^(?!.*Ready on).*(cannot run|do not allow)'), await says());
+      check('and shows it as a warning', await settled(panel, () => !!document.querySelector('.home-status.sev-warn'), null, 3000));
+      await settled(panel, () => /No saved scan/.test(document.querySelector('#home-card-sec').innerText), null, 5000);
+      c = await cards();
+      check('the security and performance cards let go of the last page too', /No saved scan/.test(c.sec) && /No readings/.test(c.perf), JSON.stringify(c));
+      const kept = await panel.evaluate(() => ({ owner: document.querySelector('#home-card-owner').dataset.e2eMark, grid: document.querySelector('.home-grid').dataset.e2eMark, top: document.querySelector('main').scrollTop, n: document.querySelectorAll('#home-glance > .home-card').length }));
+      check('the rest of Home is not drawn again and keeps its place', kept.owner === 'same' && kept.grid === 'same' && kept.n === 6 && Math.abs(kept.top - top) < 80 && top > 0, JSON.stringify({ kept, top }));
+      await panel.bringToFront();
+      check('back on the first tab, Home is ready on its site again', (await until(host(demo))) && (await settled(panel, () => !!document.querySelector('.home-status.sev-ok'), null, 3000)), await says());
+      await settled(panel, () => /Last scan/.test(document.querySelector('#home-card-sec').innerText), null, 5000);
+      c = await cards();
+      check('and its cards are back', /Last scan/.test(c.sec) && /LCP/.test(c.perf), JSON.stringify(c));
+      await keys.close();
+
+      // Site access limited to the first site.
+      await panel.evaluate((o) => Object.assign(DF.state.settings, { allowAllSites: false, siteAllowlist: [o] }), demo);
+      const second = await open(site2 + '/');
+      check('a site that is not on the list is named as such', await until('Site access is limited'), await says());
+      await settled(panel, () => !!document.querySelector('#home-allow-site'), null, 5000);
+      c = await cards();
+      check('the Site access card offers the site in front', c.access.includes('(' + site2 + ')') && /Allow this site/.test(c.access), c.access);
+      await panel.bringToFront();
+      await until(host(demo));
+      await settled(panel, () => !document.querySelector('#home-allow-site'), null, 5000);
+      c = await cards();
+      check('back on the first site it offers nothing', !/Allow this site/.test(c.access), c.access);
+      await panel.evaluate(() => Object.assign(DF.state.settings, { allowAllSites: true, siteAllowlist: [] }));
+      await second.close();
+
+      // The same tab goes to another site.
+      await target.goto(site2 + '/');
+      check('the same tab on another site: Home names the new site', await until(host(site2)), await says());
+      // A page whose load does not finish for a while is named as soon as its address is known.
+      await target.goto(demo + '/ai-evidence');
+      await until(host(demo));
+      const slow = target.goto(site2 + '/late-image').catch(() => {});
+      const early = await until(host(site2), 4000);
+      check('a page still loading its pictures is named before the load ends', early && (await target.evaluate(() => document.readyState)) !== 'complete', await says());
+      await slow;
+      await target.goto(demo + '/ai-evidence');
+      check('and back', await until(host(demo)), await says());
+      // Chrome gives no address for its own pages, so this one is known only when its load ends.
+      await target.goto('chrome://version');
+      check('the same tab on a browser page: Home no longer says ready', await until('^(?!.*Ready on).*(cannot run|do not allow)'), await says());
+      await target.goto(demo + '/ai-evidence');
+      await until(host(demo));
+
+      // Two quick switches: a slow answer about the first page must not land over the second.
+      const other = await open(site2 + '/');
+      await until(host(site2));
+      await panel.evaluate(() => {
+        const real = DFStore.allItems;
+        let n = 0;
+        window.__realItems = real;
+        DFStore.allItems = async () => {
+          const late = n++ === 0;
+          const r = await real();
+          if (late) await new Promise((f) => setTimeout(f, 1500));
+          return r;
+        };
+        const plain = exec;
+        window.__plainExec = plain;
+        let m = 0;
+        window.exec = async (f, ...rest) => {
+          const r = await plain(f, ...rest);
+          if (/location\.href$/.test(String(f)) && m++ === 0) await new Promise((r) => setTimeout(r, 1500));
+          return r;
+        };
+      });
+      await panel.bringToFront();
+      await panel.waitForTimeout(400);
+      await other.bringToFront();
+      await panel.waitForTimeout(2500);
+      c = await cards();
+      const last = await says();
+      await panel.evaluate(() => {
+        DFStore.allItems = window.__realItems;
+        window.exec = window.__plainExec;
+      });
+      check('after two quick switches Home shows the page in front, not the slower answer', /No saved scan/.test(c.sec) && last.endsWith(new URL(site2).host), last + ' ' + JSON.stringify(c));
+
+      // Another DevForge tab is not touched by any of this.
+      await panel.evaluate(() => {
+        show('guide');
+        document.querySelector('#view').firstChild.dataset.e2eMark = 'same';
+      });
+      await panel.bringToFront();
+      await panel.waitForTimeout(800);
+      check('with another tab of the panel open, a switch does not bring Home back', await panel.evaluate(() => DF.state.tab === 'guide' && pageReaders.length === 0 && document.querySelector('#view').firstChild.dataset.e2eMark === 'same' && !document.querySelector('.home-status')));
+      await panel.evaluate(async () => {
+        for (const it of await DFStore.rawItems()) if (it.title === 'demo scan') await DFStore.deleteItem(it.id);
+        await chrome.storage.local.remove('perfHistory');
+      });
+      check('no panel errors', errors.length === 0, errors.join(' | '));
+      await other.close();
       await target.close();
       await panel.close();
     }

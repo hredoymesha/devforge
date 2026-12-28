@@ -39,6 +39,13 @@ Not released yet.
   the keyboard was still in the panel. The panel now passes Esc on; the command palette still closes
   first. After a cancel, by either Esc, the Builder no longer keeps telling you to move the mouse over
   the page.
+- Panel: "Page navigated: selection cleared …" also showed when nothing had been selected or changed,
+  for example when a new tab opened or a page was reloaded. It now shows only when the load took
+  something away: a selection, live edits, Builder sections, a recording or network capture. It also
+  goes when you switch to another browser tab.
+- Home: after a switch to another browser tab, or when the tab went to another site, Home still said
+  "Ready on" the earlier site, and its Site access, Security and Performance cards were about that site.
+  They now follow the page in front. The rest of Home is not drawn again and keeps its place.
 - Panel: when the Pick shortcut opened the panel on a page with an element already picked, the line
   showed that element ("Selected ...") instead of the Pick prompt. The selection shown again no
   longer covers a newer message.

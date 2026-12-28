@@ -230,6 +230,7 @@ registerTab('proto', 'Prototype', async (v) => {
         js,
         h('div', { class: 'row' }, h('button', { id: 'proto-run-js', class: 'primary', on: { click: async () => {
           const r = await exec(runPrototypeScript, [variant().js], 'MAIN');
+          if (r.ran || r.error) pageLogs.add(DF.state.tabId);
           clear(resultBox).append(r.blocked ? h('div', { class: 'sev-warn' }, 'The page\'s Content-Security-Policy blocked the script. Styles and the visual dashboard still work here.') : r.error ? h('div', { class: 'sev-error' }, 'The script threw: ' + r.error) : r.ran ? h('div', { class: 'sev-ok' }, 'Script ran.') : h('div', { class: 'sev-warn' }, 'The script did not run (a syntax error or a blocked inline script).'));
         } } }, 'Run JavaScript'))
       );

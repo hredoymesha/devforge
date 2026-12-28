@@ -151,6 +151,7 @@ async function netCall(cmd, arg) {
     if (!key || !key.n || !key.s) continue;
     const r = await netInvoke(tab.id, key, cmd, arg);
     if (r !== undefined) {
+      if (cmd === 'changes') pageLogs.add(tab.id);
       if (netKeys.get(tab.id) !== key) await netRememberKey(tab.id, key);
       return r;
     }
@@ -468,7 +469,12 @@ async function startCapture() {
       );
   }
   // The default Resource Timing buffer holds 250 entries; busy pages overflow it quickly.
-  await exec(() => performance.setResourceTimingBufferSize(3000), []);
+  // The page's time origin is noted as call() does, so a pushState is not taken for a reload.
+  const origin = await exec(() => {
+    performance.setResourceTimingBufferSize(3000);
+    return performance.timeOrigin;
+  }, []);
+  if (!navPending.has(DF.state.tabId)) docOrigin.set(DF.state.tabId, origin);
   net.rev = 0;
   await pollNet();
   await pushRules();
