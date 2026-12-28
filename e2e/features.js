@@ -4209,6 +4209,237 @@ async function main() {
       await panel.close();
     }
 
+    /* ---------- the Site ZIP is of one page: the one in front when Download was pressed ---------- */
+    console.log('\nSite ZIP after going to another page');
+    if (run('SiteScan')) {
+      const base = `http://127.0.0.1:${fx.demo.port}`;
+      const maps = base + '/demo/maps';
+      const demo = base + '/demo/';
+      const { panel, target, tabId, errors } = await openPanel(env, maps);
+      await followFront(panel, tabId);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dfs-'));
+      let n = 0;
+      const press = async (during) => {
+        const wait = panel.waitForEvent('download', { timeout: 60000 }).catch(() => null);
+        await panel.click('#site-go');
+        if (during) await during();
+        const dl = await wait;
+        if (!dl) return { page: 'no ZIP', title: '', names: [], name: '' };
+        const file = path.join(dir, ++n + '.zip');
+        await dl.saveAs(file);
+        await settled(panel, () => !siteS.running);
+        const read = (p) => execFileSync('unzip', ['-p', file, p]).toString();
+        const names = execFileSync('unzip', ['-Z1', file]).toString().split('\n').filter(Boolean);
+        const report = JSON.parse(read('_devforge/report.json'));
+        return {
+          page: report.summary.page,
+          failed: report.resources.filter((r) => r.status === 'failed').map((r) => r.kind + ' ' + r.reason),
+          title: names.includes('index.html') ? (read('index.html').match(/<title>([^<]*)/) || [])[1] : 'no index.html',
+          data: names.includes('data/page.json') ? JSON.parse(read('data/page.json')).title : 'no page data',
+          names,
+          name: dl.suggestedFilename(),
+        };
+      };
+      const only = (z, page) => (page === maps ? z.page === maps && z.title === 'Maps' && z.data === 'Maps' && z.names.some((x) => /maps\/shop\.js$/.test(x)) && !z.names.some((x) => /bean\.png$/.test(x)) : z.page === page && /Harbor/.test(z.title) && /Harbor/.test(z.data) && !z.names.some((x) => /maps\/shop\.js$/.test(x)) && z.names.some((x) => /bean\.png$/.test(x)));
+      const short = (z) => JSON.stringify({ page: z.page, title: z.title, data: z.data, names: z.names.slice(0, 14) });
+      const listed = () => panel.evaluate(() => /resource URLs? discovered/.test(document.querySelector('#view').textContent));
+      const scan = async (url) => {
+        await target.goto(url);
+        await panel.waitForTimeout(700);
+        await panel.evaluate(() => show('site'));
+        await panel.click('button:has-text("Scan this page")');
+        await settled(panel, () => /resource URLs? discovered/.test(document.querySelector('#view').textContent));
+      };
+      const calm = async () => {
+        await settled(panel, () => navPending.size === 0, null, 5000);
+        await panel.waitForTimeout(700);
+      };
+
+      await panel.evaluate(() => (window.realCall = call));
+      const hold = (what) =>
+        panel.evaluate((at) => {
+          const real = window.realCall;
+          window.held = false;
+          const gate = new Promise((r) => (window.letGo = r));
+          window.call = async (name, ...a) => {
+            if (name === at) {
+              window.held = true;
+              await gate;
+            }
+            return real(name, ...a);
+          };
+        }, what);
+      const release = () => panel.evaluate(() => (window.call = window.realCall));
+
+      await scan(maps);
+      await target.goto(demo);
+      await calm();
+      check('the list of the old page goes when the tab opens another page', !(await listed()));
+      let z = await press();
+      check('Download after going to another page saves that page only', only(z, demo), short(z));
+      check('and lists what it scanned', await listed());
+
+      await target.goBack();
+      await calm();
+      z = await press();
+      check('and the same after Back', only(z, maps), short(z));
+      await target.goForward();
+      await calm();
+      z = await press();
+      check('and after Forward', only(z, demo), short(z));
+
+      await scan(maps);
+      await panel.evaluate(() => show('tokens'));
+      await target.goto(demo);
+      await calm();
+      await panel.evaluate(() => show('site'));
+      check('a page change seen from another DevForge tab also drops the list', !(await listed()));
+      z = await press();
+      check('and Download saves the new page only', only(z, demo), short(z));
+
+      // A new load of the same address can bring other files, so it is scanned again.
+      await scan(maps);
+      await panel.evaluate(() => {
+        window.scans = 0;
+        const real = window.realCall;
+        window.call = (name, ...a) => {
+          if (name === 'siteResources') window.scans++;
+          return real(name, ...a);
+        };
+      });
+      z = await press();
+      const kept = await panel.evaluate(() => window.scans);
+      await target.evaluate(() => (location.hash = 'part'));
+      await calm();
+      const stays = await listed();
+      z = await press();
+      const hash = await panel.evaluate(() => window.scans);
+      await target.reload();
+      await calm();
+      z = await press();
+      const reload = await panel.evaluate(() => window.scans);
+      check('the scan is used again on the same page, and after an in-page link', kept === 0 && hash === 0 && stays, JSON.stringify({ kept, hash, stays }));
+      check('after a reload the page is scanned again', reload === 1 && z.title === 'Maps', JSON.stringify({ kept, hash, reload }));
+
+      // Pressed while the same address is still loading again: the old scan is not of this document.
+      await scan(maps);
+      await target.route('**/demo/maps/plain.js', async (r) => {
+        await new Promise((ok) => setTimeout(ok, 2500));
+        await r.continue();
+      });
+      const loads = target.reload();
+      await settled(panel, () => navPending.size > 0, null, 5000);
+      const n0 = await panel.evaluate(() => window.scans);
+      z = await press();
+      await loads;
+      await target.unroute('**/demo/maps/plain.js');
+      check('Download pressed while the page loads again scans it first', (await panel.evaluate(() => window.scans)) - n0 === 1 && z.title === 'Maps', short(z));
+
+      // A slow picture: the load ends while the page is being read. It is still the same page.
+      await scan(demo);
+      await target.route('**/demo/bean.png', async (r) => {
+        await new Promise((ok) => setTimeout(ok, 2500));
+        await r.continue();
+      });
+      await hold('fullDom');
+      const again = target.reload();
+      await settled(panel, () => navPending.size > 0, null, 5000);
+      z = await press(async () => {
+        await settled(panel, () => window.held);
+        await again;
+        await calm();
+        await panel.evaluate(() => window.letGo());
+      });
+      await target.unroute('**/demo/bean.png');
+      await release();
+      check('a load that ends while the page is being read does not stop the ZIP', only(z, demo), short(z));
+
+      // pushState: the address and the content change, the document stays.
+      await scan(maps);
+      await target.evaluate(() => {
+        history.pushState({}, '', '/demo/maps?view=2');
+        document.title = 'Second view';
+      });
+      await calm();
+      z = await press();
+      check('after pushState the ZIP is of the new address', z.page === maps + '?view=2' && z.title === 'Second view', short(z));
+
+      // Another browser tab in front.
+      await scan(maps);
+      const next = env.ctx.waitForEvent('page');
+      await panel.evaluate((u) => chrome.tabs.create({ url: u }), demo);
+      const other = await next;
+      await other.waitForLoadState();
+      await panel.waitForTimeout(1200);
+      check('another browser tab in front has no list yet', !(await listed()));
+      z = await press();
+      check('Download saves the browser tab in front', only(z, demo), short(z));
+      await other.close();
+      await panel.bringToFront();
+      await panel.waitForTimeout(1200);
+      z = await press();
+      check('and back on the first tab, that one', only(z, maps), short(z));
+
+      // The page changes while its files are on their way.
+      for (const [what, go] of [
+        ['the tab opens another page', () => target.goto(demo)],
+        ['another scan is started', async () => { await target.goto(demo); await calm(); await panel.click('button:has-text("Scan this page")'); await panel.waitForTimeout(1000); }],
+      ]) {
+        await scan(maps);
+        await hold('fetchInPage');
+        z = await press(async () => {
+          await settled(panel, () => window.held);
+          await go();
+          await calm();
+          await panel.evaluate(() => window.letGo());
+        });
+        check(`a ZIP under way when ${what} still holds the page it was started on`, only(z, maps), short(z));
+        await release();
+      }
+      // It changes in the short time in which the page itself is read.
+      await scan(maps);
+      await hold('fullDom');
+      let saved = false;
+      const noted = () => (saved = true);
+      panel.on('download', noted);
+      await panel.click('#site-go');
+      await settled(panel, () => window.held);
+      await target.goto(demo);
+      await calm();
+      await panel.evaluate(() => window.letGo());
+      await settled(panel, () => !siteS.running);
+      await panel.waitForTimeout(500);
+      panel.off('download', noted);
+      check('a page that changes while it is being read is not saved, and the tab says so', !saved && /Another page came to the front while DevForge was reading this one/.test(await panel.textContent('#view')) && (await panel.isEnabled('#site-go')));
+      await release();
+      z = await press();
+      check('and pressing Download again saves the page in front', only(z, demo), short(z));
+
+      // A page DevForge may not read.
+      await scan(maps);
+      await target.goto('chrome://version');
+      await calm();
+      const list = await listed();
+      await panel.click('#site-go');
+      await panel.waitForTimeout(1200);
+      const said = await panel.textContent('#view');
+      check('on a browser page Download says why and saves nothing of the old page', !list && /cannot run on this tab|do not allow extensions/.test(said) && (await panel.isEnabled('#site-go')) && !/Scanning page/.test(said) && !(await listed()), said.slice(-400));
+
+      // The tab is closed after its scan.
+      await target.goto(maps);
+      await calm();
+      await scan(maps);
+      const last = await env.ctx.newPage();
+      await last.goto(demo);
+      await target.close();
+      await panel.waitForTimeout(1200);
+      z = await press();
+      check('after the scanned tab is closed, Download saves the tab in front', only(z, demo), short(z));
+      check('no page errors in the Site tab', errors.length === 0, errors.join(' | '));
+      await last.close();
+      await panel.close();
+    }
+
     /* ---------- the box a tree row draws on the page goes away with the mouse ---------- */
     console.log('\nInspect: tree hover box');
     if (run('TreeHover')) {

@@ -115,6 +115,10 @@ Not released yet.
   were not in the ZIP. Letters outside plain English in a shorter one came out garbled ("cafÃ©"). Both
   are fixed. The Site ZIP's report now names an inline map it cannot read, and one such map no longer
   stops the whole bundle analysis.
+- Site: after you went to another page, "Download all site code" without a new scan saved the old page's
+  files with the new page's HTML and title. The scan now belongs to the page it was made on, and Download
+  scans again when the page, the browser tab or the address changed or the page was loaded again. A ZIP
+  under way when you leave the page also keeps the page it was started on.
 
 ### Added
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and

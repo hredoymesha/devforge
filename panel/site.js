@@ -1,6 +1,6 @@
 // Site tab: scan the page, then download its code and assets (HTML snapshot, CSS, JS,
 // source maps, images, fonts) as one ZIP.
-const siteS = { scan: null, cancel: false, running: false, tech: [] };
+const siteS = { scan: null, cancel: false, running: false };
 const b64ToBytes = (b64) => {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -83,8 +83,13 @@ async function detectTech(scan) {
     evidence: [...new Set(ev)].join(', '),
   }));
 }
+// The document in front, asked of the page itself: docOrigin lags behind while a page is loading.
+const siteDoc = () => exec(() => performance.timeOrigin + ' ' + location.href.split('#')[0]);
 async function scanSite() {
+  const doc = await siteDoc();
   const scan = await call('siteResources');
+  scan.doc = doc;
+  scan.of = pageKey();
   let captured = [];
   try {
     captured = (await netCall('captured')) || [];
@@ -96,14 +101,13 @@ async function scanSite() {
   scan.resources.forEach((r) => {
     r.third = DFSite.isThirdParty(r.url, scan.host);
   });
+  scan.tech = await detectTech(scan);
   siteS.scan = scan;
-  siteS.tech = await detectTech(scan);
   return scan;
 }
 
-async function runSiteDownload(opts, ui) {
-  const scan = siteS.scan,
-    pageUrl = scan.page,
+async function runSiteDownload(scan, opts, ui) {
+  const pageUrl = scan.page,
     pageOrigin = new URL(pageUrl).origin,
     pageHost = new URL(pageUrl).hostname;
   const LIM = { files: 1500, total: 150 * 1048576, file: 25 * 1048576, inPage: 8 * 1048576 };
@@ -179,6 +183,20 @@ async function runSiteDownload(opts, ui) {
   }
   if (opts.originalHtml) enqueue(pageUrl, 'html', 'page');
   ui.update({ total: queue.length, done: 0, bytes: 0, current: 'starting…' });
+
+  // What comes from the page itself is read before the files: by the time they are here, another page
+  // can be in front.
+  const read = (p) => p.then((value) => ({ value }), (error) => ({ error }));
+  const dom = await read(call('fullDom', !!opts.keepScripts));
+  const app = await read(buildBundle(['manifest', 'sw'], [], { mask: true }));
+  const about = await read(
+    (async () => {
+      const facts = await call('elementFacts', '@page');
+      if (!facts) throw new Error('The page agent returned nothing for this page, so its title, headings and metadata were not saved. Reload the page and export again.');
+      return { facts, meta: await call('extractData', 'metadata') };
+    })()
+  );
+  if (scan.doc !== (await siteDoc().catch(() => null))) throw new Error('Another page came to the front while DevForge was reading this one, so nothing was saved. Press Download again.');
 
   async function fetchOne(it) {
     const sameOrigin = new URL(it.url).origin === pageOrigin;
@@ -334,8 +352,8 @@ async function runSiteDownload(opts, ui) {
   const extra = [];
   let snapshot = null;
   try {
-    const dom = await call('fullDom', !!opts.keepScripts);
-    const rw = DFSite.rewriteHtml(dom, scan.base, 'index.html', okMap, { css: (t) => DFMirror.inlineCss(t, scan.base, (u) => inline.get(u)) });
+    if (dom.error) throw dom.error;
+    const rw = DFSite.rewriteHtml(dom.value, scan.base, 'index.html', okMap, { css: (t) => DFMirror.inlineCss(t, scan.base, (u) => inline.get(u)) });
     snapshot = rw.rewritten;
     extra.push({ path: 'index.html', data: enc.encode(rw.html) });
   } catch (e) {
@@ -388,30 +406,25 @@ async function runSiteDownload(opts, ui) {
   // Web app manifest and service worker scripts, which pages register from script and which a
   // plain list of <script> tags therefore misses.
   try {
-    const app = await buildBundle(['manifest', 'sw'], [], { mask: true });
-    for (const f of app.files.filter((x) => x.path.startsWith('app/'))) {
+    if (app.error) throw app.error;
+    for (const f of app.value.files.filter((x) => x.path.startsWith('app/'))) {
       if (f.source && okMap.has(DFSite.norm(f.source))) continue; // already mirrored under site/
       extra.push({ path: f.path, data: f.data });
       counts.saved++;
       report.push({ url: f.source || f.path, path: f.path, kind: 'app', status: 'saved' });
     }
-    for (const it of app.report) for (const p of it.problems) report.push({ url: it.item, kind: 'app', status: 'failed', reason: p });
+    for (const it of app.value.report) for (const p of it.problems) report.push({ url: it.item, kind: 'app', status: 'failed', reason: p });
   } catch (e) {
     report.push({ url: pageUrl, kind: 'app', status: 'failed', reason: e.message });
   }
-  let facts = null;
-  try {
-    facts = await call('elementFacts', '@page');
-    if (!facts) throw new Error('The page agent returned nothing for this page, so its title, headings and metadata were not saved. Reload the page and export again.');
-    const meta = await call('extractData', 'metadata');
+  const { facts, meta } = about.value || { facts: null };
+  if (facts) {
     extra.push({
       path: 'data/page.json',
       data: enc.encode(JSON.stringify({ url: pageUrl, title: facts.pageTitle, language: facts.lang, headings: facts.headings, metadata: meta, jsonLd: facts.jsonLd, microdata: facts.microdata, forms: facts.forms, links: facts.links.slice(0, 200) }, null, 2)),
     });
     if ((facts.jsonLd || []).length) extra.push({ path: 'data/json-ld.json', data: enc.encode(JSON.stringify(facts.jsonLd, null, 2)) });
-  } catch (e) {
-    report.push({ url: pageUrl, kind: 'page-data', status: 'failed', reason: e.message });
-  }
+  } else report.push({ url: pageUrl, kind: 'page-data', status: 'failed', reason: about.error.message });
   const summary = {
     generatedAt: new Date().toISOString(),
     page: pageUrl,
@@ -421,7 +434,7 @@ async function runSiteDownload(opts, ui) {
     capsHit: capHit,
     snapshotLinksRewritten: snapshot,
     cssFilesRewritten: rewrittenCss,
-    technologiesInferred: siteS.tech,
+    technologiesInferred: scan.tech,
     options: opts,
   };
   extra.push({
@@ -537,6 +550,10 @@ registerTab('site', 'Site', async (v) => {
     clear(out);
     const s = siteS.scan;
     if (!s) return;
+    if (s.of !== pageKey()) {
+      out.append(h('div', { class: 'sev-info' }, 'The page changed after the last scan. Download scans it again first.'));
+      return;
+    }
     const byKind = {};
     s.resources.forEach((r) => {
       const k = (byKind[r.kind] = byKind[r.kind] || { n: 0, third: 0 });
@@ -562,14 +579,14 @@ registerTab('site', 'Site', async (v) => {
             plural(s.unreadableSheets.length, 'cross-origin stylesheet') + ' with rules that cannot be read. They are still downloaded as files, which also shows their @imports and fonts.'
           )
         : '',
-      siteS.tech.length
+      s.tech.length
         ? h(
             'div',
             null,
             h('h2', null, 'Technologies ', tagEl('inferred')),
             table(
               ['Name', 'Evidence'],
-              siteS.tech.map((t) => [t.name, t.evidence])
+              s.tech.map((t) => [t.name, t.evidence])
             )
           )
         : '',
@@ -636,16 +653,17 @@ registerTab('site', 'Site', async (v) => {
             click: async (e) => {
               if (siteS.running) return;
               try {
-                if (!siteS.scan) {
+                let scan = siteS.scan;
+                // A page still loading can bring more files, or be another page.
+                if (!scan || scan.of !== pageKey() || !docOrigin.has(DF.state.tabId) || navPending.has(DF.state.tabId)) {
                   clear(out).append(loading('Scanning page'));
-                  await scanSite();
-                  draw();
+                  scan = await scanSite().finally(draw);
                 }
-                const hosts = siteS.scan.resources
+                const hosts = scan.resources
                   .filter((r) => O.thirdParty || !r.third)
                   .map((r) => r.url);
                 const perm = await ensureOrigins(
-                  hosts.filter((u) => new URL(u).origin !== new URL(siteS.scan.page).origin)
+                  hosts.filter((u) => new URL(u).origin !== new URL(scan.page).origin)
                 );
                 siteS.running = true;
                 siteS.cancel = false;
@@ -670,7 +688,7 @@ registerTab('site', 'Site', async (v) => {
                     line.textContent = this.st.current.slice(0, 120);
                   },
                 };
-                const res = await runSiteDownload(O, ui);
+                const res = await runSiteDownload(scan, O, ui);
                 const safe = await guardFiles(res.files);
                 if (!safe) {
                   clear(prog);
@@ -678,7 +696,7 @@ registerTab('site', 'Site', async (v) => {
                 }
                 const zip = await DFZip.buildAsync(safe);
                 download(
-                  'site-' + slug(siteS.scan.host) + '-' + stamp() + '.zip',
+                  'site-' + slug(scan.host) + '-' + stamp() + '.zip',
                   zip,
                   'application/zip'
                 );
@@ -766,7 +784,8 @@ registerTab('site', 'Site', async (v) => {
     siteMirrorSection(),
     siteBundleSection()
   );
-  if (siteS.scan) draw();
+  draw();
+  onPage(draw);
 });
 
 // Bundle analysis: a Site ZIP read in the panel. For each script with a source map, the bytes of the

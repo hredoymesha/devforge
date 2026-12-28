@@ -309,6 +309,9 @@ const agentReady = new Set(); // tab ids where the agent is known to be injected
 // have brought a new document is being settled (boot.js), so a call into the new page cannot pass for
 // the old one.
 const docOrigin = new Map();
+// Names the page in front: tab, document and address without its #part. What was read from one page is not
+// shown or saved as another's.
+const pageKey = () => [DF.state.tabId, docOrigin.get(DF.state.tabId), DFSite.norm(DF.state.url)].join(' ');
 const navPending = new Map(); // tab id -> { kind: 'unknown' or 'page', mark: statusCount then }, until the load completes
 // What a new page would take away, by tab id, so the panel says so only when there was something.
 // pageHeld: a selection, live edits, Prototype styles or Builder sections, as of the agent's last answer.
