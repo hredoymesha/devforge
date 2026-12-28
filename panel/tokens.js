@@ -1,6 +1,6 @@
 // Tokens tab: reads the design values a page uses from computed styles (agent/tokens.js) and exports
 // it as CSS variables, SCSS, W3C design-token JSON or a Tailwind theme (lib/tokens.js).
-const tokS = { raw: null, minCount: 2 };
+const tokS = { raw: null, of: '', minCount: 2 };
 
 function tokenExport(fmt) {
   if (!tokS.raw) throw new Error('Scan the page first.');
@@ -17,7 +17,11 @@ function tokenExport(fmt) {
 function renderTokens(box) {
   clear(box);
   const raw = tokS.raw;
-  if (!raw) return;
+  if (!raw || tokS.of !== pageKey()) {
+    tokS.raw = null;
+    box.append(emptyState('No scan of this page yet', 'Scan to list the design values this page uses.'));
+    return;
+  }
   const t = DFTokens.build(raw, { minCount: tokS.minCount });
   const preview = h('div');
   box.append(
@@ -206,7 +210,7 @@ function renderTokens(box) {
 
 
 /* ---------- colour readability ---------- */
-const tokContrast = { fg: '#1a1a1a', bg: '#ffffff', level: 'AA', scan: null };
+const tokContrast = { fg: '#1a1a1a', bg: '#ffffff', level: 'AA', scan: null, of: '' };
 const contrastBadge = (ok, label) => h('span', { class: 'sec-badge ' + (ok ? 'sec-observed' : 'sec-high') }, (ok ? '✓ ' : '✕ ') + label);
 
 function apcaAdvice(lc) {
@@ -288,11 +292,17 @@ function contrastChecker() {
 
 function pageContrastScan() {
   const out = h('div', { id: 'tok-scan-out' });
-  const level = h('select', { id: 'tok-level', 'aria-label': 'Level to check against', on: { change: () => { tokContrast.level = level.value; if (tokContrast.scan) draw(); } } }, ['AA', 'AAA'].map((l) => h('option', { value: l, selected: l === tokContrast.level }, 'WCAG ' + l)));
+  const level = h('select', { id: 'tok-level', 'aria-label': 'Level to check against', on: { change: () => { tokContrast.level = level.value; draw(); } } }, ['AA', 'AAA'].map((l) => h('option', { value: l, selected: l === tokContrast.level }, 'WCAG ' + l)));
   const draw = () => {
     const d = tokContrast.scan;
-    clear(out);
     if (!d) return;
+    clear(out);
+    // The pairs belong to the page they were read on.
+    if (tokContrast.of !== pageKey()) {
+      tokContrast.scan = null;
+      out.append(h('div', { class: 'sev-info' }, 'The page changed after this check. Press the button to check the page in front.'));
+      return;
+    }
     const need = (p) => DFContrast.required(p.large, tokContrast.level);
     const failing = d.pairs.filter((p) => (p.exact == null ? p.ratio : p.exact) < need(p));
     const passing = d.pairs.length - failing.length;
@@ -323,10 +333,11 @@ function pageContrastScan() {
         h('button', { on: { click: () => copy(failing.map((p) => p.selector + ' { color: ' + p.fg + ' on ' + p.bg + ' = ' + p.ratio + ':1 (needs ' + need(p) + ':1) }').join('\n')) } }, icon('copy', 13), ' Copy list')
       );
   };
+  onPage(draw);
   return h(
     'div',
     null,
-    h('div', { class: 'row' }, h('button', { id: 'tok-scan', class: 'primary', on: { click: async () => { clear(out).append(loading('Reading text colours')); tokContrast.scan = await call('contrastScan', null); draw(); } } }, 'Check this page\'s text'), level),
+    h('div', { class: 'row' }, h('button', { id: 'tok-scan', class: 'primary', on: { click: async () => { clear(out).append(loading('Reading text colours')); tokContrast.scan = await call('contrastScan', null); tokContrast.of = pageKey(); draw(); } } }, 'Check this page\'s text'), level),
     out
   );
 }
@@ -387,6 +398,7 @@ registerTab('tokens', 'Tokens', async (v) => {
   const scan = async () => {
     clear(box).append(loading('Reading computed styles'));
     tokS.raw = await call('designTokens', scope.value === 'sel' ? DF.state.h : null);
+    tokS.of = pageKey();
     renderTokens(box);
   };
   v.append(
@@ -406,7 +418,6 @@ registerTab('tokens', 'Tokens', async (v) => {
     ),
     box
   );
-  if (tokS.raw) renderTokens(box);
-  else
-    box.append(emptyState('No scan yet', 'Scan to list the design values this page uses.'));
+  renderTokens(box);
+  onPage(() => tokS.raw && renderTokens(box));
 });

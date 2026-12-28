@@ -1072,9 +1072,35 @@ async function main() {
       });
       await panel.click('#tok-scan');
       await panel.waitForSelector('#tok-scan-out .card');
+      await panel.click('button:has-text("Scan design tokens")');
+      const tokens = (re) => settled(panel, (s) => new RegExp(s).test(document.querySelector('#view').textContent), re.source, 8000);
+      await tokens(/visible elements scanned/);
       const scanText = await panel.locator('#tok-scan-out').innerText();
       check('the page scan finds the low-contrast text and reports its ratio', /faint text/.test(scanText) && /1\.9\d:1/.test(scanText), scanText.slice(0, 400));
       check('the page scan does not list passing text as a failure', !/strong text/.test(scanText));
+      await panel.selectOption('#tok-level', 'AAA');
+      check('another level is worked out from the same scan', /fall short of AAA/.test(await panel.locator('#tok-scan-out').innerText()));
+      // The pairs belong to the page they were read on.
+      const pairs = () => panel.locator('#tok-scan-out').innerText();
+      await target.goto(`http://127.0.0.1:${fx.demo.port}/demo/`);
+      check('on another page the old colour pairs are gone, and the tab says why', await settled(panel, () => /The page changed after this check/.test(document.querySelector('#tok-scan-out').textContent), null, 8000) && !/faint text/.test(await pairs()), (await pairs()).slice(0, 200));
+      await panel.selectOption('#tok-level', 'AA');
+      check('the design tokens of the old page are gone too', (await tokens(/No scan of this page yet/)) && !/visible elements scanned/.test(await panel.textContent('#view')));
+      check('and changing the level does not bring them back', !/faint text|colour pairs/.test(await pairs()), (await pairs()).slice(0, 200));
+      await panel.click('#tok-scan');
+      await panel.waitForSelector('#tok-scan-out .card');
+      await panel.click('button:has-text("Scan design tokens")');
+      await tokens(/visible elements scanned/);
+      const fresh = await pairs();
+      check('a new check reads the page in front', /text elements read/.test(fresh) && !/faint text/.test(fresh), fresh.slice(0, 200));
+      await panel.evaluate(() => show('css'));
+      await target.goto(vuln);
+      await panel.waitForTimeout(800);
+      await panel.evaluate(() => show('tokens'));
+      await panel.waitForSelector('#tok-level');
+      await panel.selectOption('#tok-level', 'AAA');
+      check('nor are the design tokens', /No scan of this page yet/.test(await panel.textContent('#view')));
+      check('a page change seen from another DevForge tab is not missed', !/colour pairs/.test(await pairs()), (await pairs()).slice(0, 200));
       await target.close();
       await panel.close();
     }

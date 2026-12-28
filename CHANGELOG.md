@@ -126,6 +126,8 @@ Not released yet.
   "Bootstrap" for Font Awesome from bootstrapcdn.com. Cloudflare is now named only when its own scripts
   come from the site's address. Cloudflare Web Analytics and Turnstile have their own names. A picture
   linked from a WordPress, Shopify, Next.js, Nuxt or Gatsby site no longer makes this site one.
+- Tokens: the colour pairs and design tokens of a page stayed after you went to another one. They now go,
+  and the tab asks for a new check.
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,
