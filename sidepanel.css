@@ -661,25 +661,56 @@ th.sortable:hover {
   flex: 1 1 120px;
   min-width: 0;
 }
-.src-files {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+#src-at {
+  overflow: hidden;
+  color: var(--mut);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#src-tree {
   font-size: 12px;
 }
-/* The facts sit beside the address, or under it when the panel is narrow. */
-.src-files li {
+/* The facts sit beside the name, or under it when the panel is narrow. */
+.src-row {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--s3);
   padding: 3px 5px;
   border-bottom: 1px solid var(--bd);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
 }
-.src-files li:hover {
+.src-row:focus-visible {
+  outline-offset: -2px;
+}
+.src-row:hover {
   background: var(--sel);
 }
+.src-row[aria-expanded],
+.src-more {
+  cursor: pointer;
+}
+.src-tw {
+  width: 10px;
+  margin-inline-end: -6px;
+  color: var(--mut);
+}
+.src-row[aria-expanded='false'] .src-tw::before {
+  content: '▸';
+}
+.src-row[aria-expanded='true'] .src-tw::before {
+  content: '▾';
+}
+.src-frame .src-name,
+.src-site .src-name {
+  font-weight: 600;
+}
+.src-more .src-name {
+  color: var(--acc);
+}
 .src-name {
-  flex: 1 1 200px;
+  flex: 1 1 120px;
   min-width: 0;
   overflow-wrap: anywhere;
 }

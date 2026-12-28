@@ -164,12 +164,150 @@ test('inline scripts and styles are files of their own, with their size in bytes
   assert.equal(inline[4].truncated, true);
 });
 
-test('groups: the origin of the page first, then the others by name, inline last', () => {
-  const at = (u) => ({ url: u, kind: 'js', via: ['script'] });
-  const r = S.build(raw({ resources: [at('https://z.example/1.js'), at('https://b.example/2.js'), at('https://shop.example/b/2.js'), at('https://shop.example/b/10.js'), at('http://shop.example/3.js')], inlineStyles: [{ index: 0, css: 'a{}' }] }));
-  const g = S.groups(r.files);
-  assert.deepEqual(g.map((x) => x.label), ['shop.example', 'b.example', 'http://shop.example', 'z.example', 'Inline']);
-  assert.deepEqual(g[0].files.map((f) => f.path), ['/a/index.html?x=1', '/b/2.js', '/b/10.js']);
+const js = (u) => ({ url: u, kind: 'js', via: ['script'] });
+const frame = (path, over = {}) => ({ id: path.length ? 10 + path[0] : 0, path, url: 'https://shop.example/f' + path.join('-') + '.html', kids: 0, refs: [], timing: [], nav: { status: 200, size: 50 }, inlineScripts: [], inlineStyles: [], ...over });
+const every = () => true;
+// The tree as text: two spaces a level.
+const draw = (r, open = every, max) => S.rows(S.tree(r), open, max).map((x) => '  '.repeat(x.level - 1) + x.label + (x.kids ? ' ' + x.count : ''));
+
+test('tree: site of the page first, then the others by name, inline code last', () => {
+  const r = S.join(raw({ resources: [js('https://z.example/1.js'), js('https://b.example/2.js'), js('https://shop.example/b/2.js'), js('https://shop.example/b/10.js'), js('http://shop.example/3.js')], inlineStyles: [{ index: 0, css: 'a{}' }] }));
+  assert.deepEqual(draw(r), [
+    'This page 7',
+    '  shop.example 3',
+    '    a/ 1',
+    '      index.html?x=1',
+    '    b/ 2',
+    '      2.js',
+    '      10.js',
+    '  b.example 1',
+    '    2.js',
+    '  http://shop.example 1',
+    '    3.js',
+    '  z.example 1',
+    '    1.js',
+    '  Inline 1',
+    '    Inline style 1',
+    '  Original sources (maps)',
+  ]);
+});
+
+test('tree: folders before files, a chain of single folders in one row, the page document on top', () => {
+  const at = (p) => js('https://shop.example' + p);
+  const r = S.join(raw({ page: 'https://shop.example/docs/', resources: [at('/docs/a.js'), at('/docs/x/y/z/1.js'), at('/docs/x/y/z/2.js'), at('/docs/k/l.js'), at('/docs/k/m/n.js'), at('/b.js')] }));
+  assert.deepEqual(draw(r).slice(2, -1), ['    docs/ 6', '      k/ 2', '        m/ 1', '          n.js', '        l.js', '      x/y/z/ 2', '        1.js', '        2.js', '      (index)', '      a.js', '    b.js']);
+});
+
+test('tree: a file and a folder of one name, double slashes and odd names stay apart', () => {
+  const at = (p) => js('https://shop.example' + p);
+  const r = S.join(raw({ page: 'https://shop.example/', resources: [at('/lib'), at('/lib/'), at('/lib/a.js'), at('/lib//a.js'), at('/lib/a.js?v=1'), at('/__proto__/x.js'), at('/constructor/y.js'), at('/%E2%80%AEsj/a%2Fb.js')] }));
+  const rows = S.rows(S.tree(r), every);
+  assert.equal(new Set(rows.map((x) => x.key)).size, rows.length);
+  assert.equal(rows.filter((x) => x.file).length, 9);
+  assert.ok(rows.some((x) => x.label === '__proto__/') && rows.some((x) => x.label === 'constructor/'));
+  assert.ok(!rows.some((x) => /[\u202a-\u202e]/.test(x.label)));
+});
+
+test('tree: what is open at first is the way to the page itself, and a closed row hides what is in it', () => {
+  const at = (p) => js('https://shop.example' + p);
+  const r = S.join(raw({ page: 'https://shop.example/docs/en/', resources: [at('/docs/en/a.js'), at('/docs/b/1.js'), at('/lib/c.js'), js('https://cdn.example/d.js')], inlineStyles: [{ index: 0, css: 'a{}' }] }), [frame([0], { refs: [js('https://shop.example/in-frame.js')] })]);
+  assert.deepEqual(draw(r, (n) => n.open), [
+    'This page 6',
+    '  shop.example 4',
+    '    docs/ 3',
+    '      b/ 1',
+    '      en/ 2',
+    '        (index)',
+    '        a.js',
+    '    lib/ 1',
+    '  cdn.example 1',
+    '  Inline 1',
+    '  Original sources (maps)',
+    'Frame: f0.html 2',
+  ]);
+});
+
+test('tree: level, place and number of siblings are right for a screen reader, also when a long folder is cut', () => {
+  const many = Array.from({ length: 450 }, (_, i) => js('https://shop.example/m/' + i + '.js'));
+  const nodes = S.tree(S.join(raw({ page: 'https://shop.example/', resources: many })));
+  const all = S.rows(nodes, every, () => 200);
+  const m = all.filter((x) => x.level === 4);
+  assert.deepEqual([m.length, m[0].pos, m[0].set, m[199].pos], [201, 1, 450, 200]);
+  assert.deepEqual([m[200].more, m[200].rest, m[200].parent], [true, 250, m[0].parent]);
+  assert.deepEqual(all.filter((x) => x.level === 3).map((x) => [x.label, x.pos, x.set]), [['m/', 1, 2], ['(index)', 2, 2]]);
+  assert.equal(all.find((x) => x.label === 'm/').count, 450);
+  assert.equal(S.rows(nodes, every, (k) => (k === m[0].parent ? 600 : 200)).filter((x) => x.level === 4).length, 450);
+});
+
+test('frames: each one read has its own files, and its document is not listed twice', () => {
+  const inFrame = 'https://ads.example/box.html?a=1&b=2';
+  const top = raw({ resources: [{ url: inFrame, kind: 'html', via: ['iframe[src]'] }, js('https://shop.example/a.js')] });
+  const r = S.join(top, [
+    frame([], { kids: 2 }),
+    frame([1, 0], { url: 'about:blank', inlineScripts: [{ type: 'classic', size: 12 }] }),
+    frame([0], { url: inFrame, kids: 1, refs: [js('https://ads.example/x.js')], inlineStyles: [{ size: 5 }], timing: [{ url: 'https://ads.example/x.js', by: 'script', size: 70, status: 200 }, { url: 'https://ads.example/data', by: 'fetch', size: 9, status: 200 }] }),
+    frame([1], { url: 'about:srcdoc', kids: 1 }),
+  ]);
+  assert.deepEqual(draw(r), [
+    'This page 2', '  shop.example 2', '    a/ 1', '      index.html?x=1', '    a.js', '  Original sources (maps)',
+    'Frame: box.html (ads.example) 3', '  ads.example 2', '    box.html?a=1&b=2', '    x.js', '  Inline 1', '    Inline style 1',
+    'Frame without an address 1', '  Inline 1', '    Inline script 1',
+  ]);
+  const own = r.files.filter((f) => f.url === inFrame);
+  assert.deepEqual(own.map((f) => [f.kind, f.size, f.status]), [['frame', 50, 200]]);
+  assert.deepEqual([r.requests, r.unread], [1, { access: 0, browser: 1, empty: 1 }]);
+  assert.equal(new Set(r.files.map((f) => f.id)).size, r.files.length);
+  assert.equal(r.files.find((f) => f.name === 'Inline script 1').size, 12);
+});
+
+test('frames: one that was not read stays a file of the page, and is counted with the reason', () => {
+  const at = (u) => ({ url: u, kind: 'html', via: ['iframe[src]'] });
+  const r = S.join(raw({ resources: [at('https://no.example/'), at('https://pdf.example/a.pdf')] }), [frame([], { kids: 3 }), { id: 7, path: [0], denied: true }, frame([2])]);
+  assert.deepEqual(r.files.map((f) => f.kind), ['page', 'frame', 'frame', 'frame']);
+  assert.deepEqual(r.unread, { access: 1, browser: 1, empty: 0 });
+  // A frame in a frame that says nothing is not one of those the page counted.
+  const deep = S.join(raw(), [frame([], { kids: 2 }), { id: 7, path: [0], denied: true }, { id: 8, path: [0, 0], denied: true }, { id: 9, path: [0, 0, 1], denied: true }]);
+  assert.deepEqual(deep.unread, { access: 3, browser: 1, empty: 0 });
+});
+
+test('frames: the first frame in the second and the eleventh are two places, and a filter leaves out the empty group for maps', () => {
+  const r = S.join(raw(), [frame([], { kids: 11 }), frame([1], { kids: 1 }), frame([1, 0]), frame([10])]);
+  assert.deepEqual(r.frames.map((f) => f.key), ['f', 'f1', 'f1.0', 'f10']);
+  const some = S.rows(S.tree(r, S.filter(r.files, 'index', '')), every);
+  assert.deepEqual(some.map((x) => x.label), ['This page', 'shop.example', 'a/', 'index.html?x=1']);
+});
+
+test('frames: the same frame twice, one whose place is not known, and more than the limit', () => {
+  const r = S.join(raw(), [frame([], { kids: 2 }), frame([0], { url: 'https://a.example/f' }), frame([1], { url: 'https://a.example/f' }), frame([0], { id: 99, path: null }), frame([-1], { id: 98 })]);
+  const nodes = S.tree(r);
+  assert.equal(nodes.length, 5);
+  assert.equal(new Set(nodes.map((n) => n.key)).size, 5);
+  assert.equal(r.unread.browser, 0);
+  const lots = Array.from({ length: 300 }, (_, i) => frame([i], { id: i + 1 }));
+  const cut = S.join(raw(), [frame([], { kids: 300 }), ...lots]);
+  assert.equal(S.tree(cut).length, 101);
+  assert.equal(cut.limits.frames, true);
+  assert.equal(r.limits.frames, false);
+});
+
+test('frames: one in a shadow root, known from its load record only, moves to its own row too', () => {
+  const u = 'https://shop.example/shadow.html';
+  const top = raw({ resources: [{ url: u, kind: 'html', via: ['perf:iframe'] }] });
+  assert.equal(S.join(top).files[1].kind, 'frame');
+  const r = S.join(top, [frame([], { kids: 0 }), frame([-1], { url: u })]);
+  assert.deepEqual(r.files.filter((f) => f.url === u).map((f) => [f.kind, f.frame === 'f']), [['frame', false]]);
+  assert.equal(r.unread.browser, 0);
+  // Frames in it: the first two are the ones it counts, the last is in a shadow root again.
+  const deep = S.join(top, [frame([], { kids: 1 }), frame([-1], { kids: 3 }), frame([-1, 0]), frame([-1, 1]), frame([-1, -1]), frame([0])]);
+  assert.equal(deep.unread.browser, 1);
+  assert.deepEqual([deep.frames.length, new Set(deep.frames.map((f) => f.key)).size, deep.frames[1].key], [6, 6, 'f0']);
+});
+
+test('frames: a type for what only the load records of a frame name', () => {
+  const t = (u, by) => ({ url: 'https://shop.example' + u, by, size: 1, status: 200 });
+  const r = S.join(raw(), [frame([], { kids: 1 }), frame([0], { timing: [t('/lib', 'script'), t('/pic', 'img'), t('/in.html', 'iframe'), t('/bg.png', 'css'), t('/f.woff2', 'css'), t('/api', 'xmlhttprequest'), t('/m.css', 'link'), t('/odd', 'other')] })]);
+  assert.deepEqual(r.files.slice(2).map((f) => [f.name, f.kind]), [['lib', 'js'], ['pic', 'image'], ['in.html', 'frame'], ['bg.png', 'image'], ['f.woff2', 'font'], ['m.css', 'css'], ['odd', 'other']]);
+  assert.equal(r.requests, 1);
 });
 
 test('the filter looks for every word in the address or name, and at the type', () => {
@@ -227,7 +365,15 @@ test('fuzz: odd input never throws and every file has an id, a name and a type (
       assert.ok(f.size === null || (Number.isFinite(f.size) && f.size >= 0), JSON.stringify(f));
       if (!f.inline) assert.match(f.url, /^https?:/);
     }
-    S.groups(S.filter(out.files, 'a', ''));
+    const path = () => pick([null, 7, [], [0], [1], [0, 0], [2], [-1], [-1, 0], [0, -1]]);
+    const all = S.join(raw({ page: pick(urls), resources: list(() => ({ url: pick(urls), kind: 'js' })) }), list(() => pick([null, { id: r.int(9), path: path(), kids: pick([0, 2, NaN]), url: pick(urls), refs: list(() => ({ url: pick(urls) })), timing: list(() => ({ url: pick(urls), by: pick(['img', 'iframe', null]) })), inlineScripts: list(() => ({ size: 1 })), denied: pick([true, false, false]) }])));
+    for (const files of [all.files, S.filter(all.files, 'a', '')]) {
+      const rows = S.rows(S.tree(all, files), every, () => 3);
+      const whole = S.rows(S.tree(all, files), every);
+      assert.equal(whole.filter((x) => x.file).length, files.length);
+      assert.equal(new Set(whole.map((x) => x.key)).size, whole.length, JSON.stringify(whole.map((x) => x.key)));
+      assert.ok(rows.every((x) => x.label !== undefined && x.pos >= 1 && x.pos <= x.set && x.level >= 1));
+    }
   }
   assert.ok(made > 3000);
 });

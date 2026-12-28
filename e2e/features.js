@@ -47,6 +47,32 @@ async function settled(page, f, arg, ms = 10000) {
   }
 }
 
+// Reads the tree of the Sources tab, with every row opened first.
+function sourceRows(panel) {
+  const rows = (p = panel) =>
+    p.evaluate(() => {
+      const q = '#src-tree [aria-expanded="false"]';
+      for (let r, n = 0; n < 9000 && (r = document.querySelector(q)); n++) r.click();
+      const up = [];
+      const out = [];
+      for (const r of document.querySelectorAll('#src-tree .src-row')) {
+        const [name, facts] = [r.querySelector('.src-name'), [...r.querySelectorAll('.src-facts > span')].map((x) => x.textContent)];
+        up.length = r.getAttribute('aria-level') - 1;
+        up.push(name.textContent + (r.hasAttribute('aria-expanded') ? ' (' + parseInt(facts[0]) + ')' : ''));
+        if (!r.classList.contains('src-file')) continue;
+        const u = name.title && new URL(name.title);
+        out.push({ frame: up[0], group: up[1], file: u ? u.pathname + u.search : name.textContent, type: facts[0], size: facts[1], status: facts[2] || '' });
+      }
+      return out;
+    });
+  const has = async (file, p = panel) => (await rows(p)).some((r) => r.file === file);
+  const wait = async (file, p = panel, ms = 8000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await p.waitForTimeout(100)) if (await has(file, p)) return true;
+    return false;
+  };
+  return { rows, has, wait };
+}
+
 // opts.bfcache: Playwright turns the back/forward cache off by default; real Chrome has it on.
 async function launch(extDir, profile, opts = {}) {
   const ctx = await chromium.launchPersistentContext(profile, {
@@ -4583,17 +4609,7 @@ async function main() {
       const { panel, target, tabId, errors } = await openPanel(env, page);
       await target.waitForFunction(() => window.ready === true);
       await followFront(panel, tabId);
-      const rows = (p = panel) =>
-        p.evaluate(() =>
-          [...document.querySelectorAll('#src-list .sec')].flatMap((s) =>
-            [...s.querySelectorAll('li')].map((r) => {
-              const [type, size, status] = [...r.querySelectorAll('.src-facts > span')].map((x) => x.textContent);
-              return { group: s.querySelector('h2').textContent, file: r.querySelector('.src-name').textContent, type, size, status: status || '' };
-            })
-          )
-        );
-      const has = async (file, p = panel) => (await rows(p)).some((r) => r.file === file);
-      const wait = (file, p = panel) => settled(p, (f) => [...document.querySelectorAll('#src-list .src-name')].some((c) => c.textContent === f), file, 8000);
+      const { rows, has, wait } = sourceRows(panel);
       const asked = [];
       const log = (r) => asked.push(r.url());
       target.on('request', log);
@@ -4601,11 +4617,12 @@ async function main() {
       panel.on('request', (r) => /^http/.test(r.url()) && files.push(r.url()));
 
       await panel.evaluate(() => show('sources'));
+      const opens = await settled(panel, () => (document.querySelector('#src-tree .src-file .src-name') || {}).textContent === 'sources', null, 8000);
       await wait('/demo/sources');
       const got = await rows();
       const row = (f) => got.find((r) => r.file === f) || {};
       const is = (f, type, size, status) => row(f).type === type && size.test(row(f).size) && row(f).status === status;
-      check('the page comes first, with its size and status', got[0].file === '/demo/sources' && is('/demo/sources', 'Document', /KB|B$/, '200'), JSON.stringify(got[0]));
+      check('the list opens at the page, with its size and status', opens && is('/demo/sources', 'Document', /KB|B$/, '200'), JSON.stringify(got[0]));
       check('a stylesheet, a script, an image and a font are listed with type, size and status', is('/demo/src/main.css', 'Stylesheet', /^69 B$/, '200') && is('/demo/src/dep.js', 'Script', /^22 B$/, '200') && is('/demo/bean.png', 'Image', /B$/, '200') && is('/demo/brand.woff2', 'Font', /KB$/, '200'), JSON.stringify(got));
       check('a worker script and code that a script fetched are listed', is('/demo/src/worker.js', 'Script', /B$/, '200') && is('/demo/src/calc.wasm', 'WebAssembly', /^8 B$/, '200'), JSON.stringify(got));
       check('the manifest, the service worker and the frame have their own type', row('/demo/app.webmanifest').type === 'Manifest' && row('/demo/sw.js').type === 'Service worker' && row('/demo/src/frame.html').type === 'Frame', JSON.stringify(got));
@@ -4614,7 +4631,7 @@ async function main() {
       check('a stylesheet the browser reports no size for has an unknown size, not 0 B', is('/demo/src/empty.css', 'Stylesheet', /^size unknown$/, '200'), JSON.stringify(row('/demo/src/empty.css')));
       check('a script of another site is in its own group, and its size is not made up', row('/demo/src/cdn.js').group === `example.com:${fx.demo.port} (1)` && row('/demo/src/cdn.js').size === 'size unknown' && row('/demo/src/cdn.js').status === '', JSON.stringify(row('/demo/src/cdn.js')));
       const inline = got.filter((r) => /^Inline/.test(r.group));
-      check('inline scripts and styles come last, each with its kind', JSON.stringify(inline.map((r) => [r.file, r.type])) === JSON.stringify([['Inline script 1 (application/ld+json)', 'JSON'], ['Inline script 2 (importmap)', 'JSON'], ['Inline script 3 (module)', 'Script'], ['Inline script 4', 'Script'], ['Inline style 1', 'Stylesheet']]) && got.slice(-5).every((r) => /^Inline/.test(r.group)), JSON.stringify(inline));
+      check('inline scripts and styles come last, each with its kind', JSON.stringify(inline.map((r) => [r.file, r.type])) === JSON.stringify([['Inline script 1 (application/ld+json)', 'JSON'], ['Inline script 2 (importmap)', 'JSON'], ['Inline script 3 (module)', 'Script'], ['Inline script 4', 'Script'], ['Inline style 1', 'Stylesheet']]) && got.filter((r) => /^This page/.test(r.frame)).slice(-5).every((r) => /^Inline/.test(r.group)), JSON.stringify(inline));
       const said = await panel.textContent('#src-count');
       check('data requests are counted, not listed', !got.some((r) => /data\.json/.test(r.file)) && said === `${got.length} files. 1 data request not listed here: see the Network tab.`, said);
       check('the list downloads nothing', asked.length === 0 && files.length === 0, [...asked, ...files].join(' '));
@@ -4655,7 +4672,7 @@ async function main() {
       await panel.click('#src-read');
       await wait('/demo/lazy.js');
       await target.reload();
-      check('after a reload the page is read again', await settled(panel, () => !!document.querySelector('#src-list li') && ![...document.querySelectorAll('#src-list .src-name')].some((c) => c.textContent === '/demo/lazy.js'), null, 8000));
+      check('after a reload the page is read again', await settled(panel, () => !!srcS.scan && !srcS.scan.files.some((f) => /lazy\.js$/.test(f.url)), null, 8000) && !(await has('/demo/lazy.js')) && (await has('/demo/src/main.css')));
       await target.waitForFunction(() => window.ready === true);
       await target.evaluate(() => history.pushState({}, '', '/demo/sources?view=2'));
       check('and after pushState the page has its new address', await wait('/demo/sources?view=2'));
@@ -4734,14 +4751,14 @@ async function main() {
       await settled(panel, () => window.frozen);
       const other = await panel.evaluate(() => {
         window.elsewhere = answerFrom(-1, new Promise((r) => setTimeout(() => r('answered'), 6000))).catch((e) => e.message);
-        return document.querySelector('#src-list .src-name').textContent;
+        return srcS.scan.page;
       });
       await target.goto(base + '/kept/slow', { waitUntil: 'commit' });
       await target.waitForFunction(() => document.body);
       const loading = await target.evaluate(() => document.readyState);
       const during = await panel.evaluate(() => exec(() => new Promise((r) => setTimeout(() => r('answered'), 4000))).catch((e) => e.message));
       check('a call to a page that is still loading gets its answer', loading !== 'complete' && during === 'answered', loading + ' ' + during);
-      check('and the list is the next page\'s once it has loaded', other === '/demo/' && (await wait('/kept/slow')), other + ' ' + JSON.stringify(await rows()).slice(0, 200));
+      check('and the list is the next page\'s once it has loaded', other === demo && (await wait('/kept/slow')), other + ' ' + JSON.stringify(await rows()).slice(0, 200));
       check('and so does a call to another tab', (await panel.evaluate(() => window.elsewhere)) === 'answered');
       check('calls that ended are not kept', await settled(panel, () => waiting.size === 0, null, 3000), String(await panel.evaluate(() => waiting.size)));
       await panel.evaluate(() => window.thaw());
@@ -4780,12 +4797,13 @@ async function main() {
       await wait('/demo/img/m0.png');
       await settled(panel, () => navPending.size === 0, null, 5000);
       await panel.waitForTimeout(700);
-      const first = (await rows()).length;
-      const total = Number((await panel.textContent('#src-count')).match(/^(\d+) files/)[1]);
-      check('a long group starts with 200 rows', first === 200 && total > 450 && (await panel.textContent('.src-more')) === `Show 200 more of ${total - 200}`, first + ' ' + (await panel.textContent('.src-more')));
+      const pictures = async () => (await rows()).filter((r) => r.file.startsWith('/demo/img/m')).length;
+      const first = await pictures();
+      check('a long folder starts with 200 rows', first === 200 && (await panel.textContent('.src-more .src-name')) === 'Show 200 more of 250', first + ' ' + (await panel.textContent('.src-more')));
       await panel.click('.src-more');
+      const second = await panel.evaluate(() => document.activeElement.textContent);
       await panel.click('.src-more');
-      check('and shows the rest on request', (await rows()).length === total && !(await panel.$('.src-more')), String((await rows()).length));
+      check('and shows the rest on request, going on at the first new row', (await pictures()) === 450 && !(await panel.$('.src-more')) && /^m200\.png/.test(second), (await pictures()) + ' ' + second);
       check('the tab says that the browser stopped keeping records', /load records for the first 250 files only/.test(await panel.textContent('#src-list')));
 
       // Past that point only watching for late files (Export tab) sees what a script fetches.
@@ -8205,6 +8223,209 @@ async function main() {
 
     /* ---------- page moved into the back/forward cache while a mode is on ---------- */
     console.log('\nBack/forward cache');
+    if (run('SourcesTree')) {
+      // Sources tab, the tree: frames, what Settings and Chrome allow, the keyboard and a big page.
+      const base = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const away = `http://example.com:${fx.demo.port}`;
+      const { panel, target, tabId, errors } = await openPanel(env, base + 'src/frame.html');
+      await followFront(panel, tabId);
+      // The demo pages of other blocks leave a service worker, which is a file of the tree too.
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(base + 'frames', { waitUntil: 'commit' });
+      await target.waitForFunction(() => window.ready === true);
+      await settled(panel, () => navPending.size === 0, null, 5000);
+      const { rows, wait } = sourceRows(panel);
+      const asked = [];
+      target.on('request', (r) => asked.push(r.url()));
+      const kept = () => env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      const began = Date.now();
+      await panel.evaluate(() => show('sources'));
+      const shown = await settled(panel, () => document.querySelectorAll('#src-tree .src-frame').length === 8, null, 5000);
+      const took = Date.now() - began;
+      const line = (p = panel) => p.evaluate(() => [...document.querySelectorAll('#src-tree .src-row')].map((r) => '  '.repeat(r.getAttribute('aria-level') - 1) + ({ true: '- ', false: '+ ' }[r.getAttribute('aria-expanded')] || '') + r.querySelector('.src-name').textContent));
+      const port = fx.demo.port;
+      const at = await line();
+      check('a frame that is still loading does not hold up the list', shown && took < 4000, took + ' ms');
+      check('the tree opens at the page; other sites, inline code and frames are closed', JSON.stringify(at) === JSON.stringify(['- This page', `  - 127.0.0.1:${port}`, '    - demo/', '      + src/', '      frames', '  + 127.0.0.1:1', '  + Inline', '  Original sources (maps)', '+ Frame: frame.html', `+ Frame: box.html (example.com:${port})`, `+ Frame: inner.html (example.com:${port})`, '+ Frame without an address', '+ Frame: boxed.html', '+ Frame: stuck.html', '+ Frame: shadow.html']), at.join('\n'));
+      const got = await rows();
+      const inFrame = (f) => got.filter((r) => r.frame.startsWith(f)).map((r) => [r.file, r.type, r.size, r.status].join(' '));
+      check('a frame of another site has its own files, with the sizes only it can see', JSON.stringify(inFrame('Frame: box.html')) === JSON.stringify(['/demo/src/box.html Frame 268 B 200', '/demo/src/calc.wasm WebAssembly 8 B 200', '/demo/src/main.css Stylesheet 69 B 200', '/demo/bean.png Image 67 B 200', 'Inline script 1 Script 57 B ', 'Inline style 1 Stylesheet 3 B ']), JSON.stringify(inFrame('Frame: box.html')));
+      check('also a frame in that frame, a sandboxed one, one in a shadow root and one whose HTML is in the page', inFrame('Frame: inner.html').length === 2 && inFrame('Frame: boxed.html').length === 2 && inFrame('Frame: shadow.html').length === 2 && JSON.stringify(inFrame('Frame without an address')) === '["Inline script 1 Script 2 B "]', JSON.stringify(got));
+      const docs = got.filter((r) => r.type === 'Frame').map((r) => r.file);
+      check('the document of a frame is listed once, under the frame', new Set(docs).size === docs.length && !got.some((r) => r.frame.startsWith('This page') && /\.html$/.test(r.file)), JSON.stringify(docs));
+      const notes = () => panel.evaluate(() => [...document.querySelectorAll('.src-note')].map((x) => x.textContent).join(' '));
+      check('a frame that did not load is counted, and an empty one', (await notes()) === '1 frame was not read: the browser did not let DevForge in, or it was still loading. 1 frame has no files.', await notes());
+      check('the list downloads nothing and saves nothing', asked.length === 0 && !/box\.html|frames|dep\.js|"open"/.test(await kept()), asked.join(' ') + (await kept()).slice(0, 400));
+
+      // Settings, "all sites" off: frames of other sites are not read, a frame of this one is.
+      const limit = (list) => panel.evaluate((l) => Object.assign(DF.state.settings, { allowAllSites: !l, siteAllowlist: l || [] }), list);
+      const again = async (n) => { await panel.click('#src-read'); return settled(panel, (k) => document.querySelectorAll('#src-tree .src-frame').length === k, n, 5000); };
+      await limit([`http://127.0.0.1:${port}`]);
+      await again(5);
+      const own = await rows();
+      check('with a list of sites in Settings, a frame of another site is not read', !own.some((r) => /example\.com/.test(r.group)) === false && own.filter((r) => /example\.com/.test(r.group)).every((r) => r.frame.startsWith('This page') && r.type === 'Frame') && !own.some((r) => /inner\.html|calc\.wasm/.test(r.file)) && own.some((r) => r.frame.startsWith('Frame: frame.html')), JSON.stringify(own));
+      // box.html, inner.html in it, and the sandboxed frame, which has no site of its own.
+      check('and the tab says how many and why', /^3 frames were not read: Settings → Site access does not allow the site\. 1 frame was not read: the browser/.test(await notes()), await notes());
+      const said = await panel.evaluate(() => exec(readFrame, [DF.state.settings.siteAllowlist], 'ISOLATED', null, true).then((l) => l.map(([, r]) => r).filter((r) => r.denied)));
+      check('nothing but its place comes out of such a frame', said.length === 3 && said.every((r) => Object.keys(r).sort().join() === 'denied,path'), JSON.stringify(said));
+      await limit([`http://127.0.0.1:${port}`, away]);
+      await again(7);
+      check('a site on the list is read in a frame too', (await rows()).some((r) => r.frame.startsWith('Frame: inner.html')) && /^1 frame was not read: Settings/.test(await notes()), await notes());
+      await limit(null);
+      check('and all of them with "all sites" on', await again(8));
+
+      // Keyboard. The rows are closed again first, by the keyboard.
+      await panel.evaluate(() => { srcS.open.clear(); srcS.at = ''; });
+      await panel.click('#src-read');
+      await settled(panel, () => document.querySelectorAll('#src-tree .src-row').length === 15, null, 5000);
+      const on = () => panel.evaluate(() => { const r = document.activeElement; return r.classList.contains('src-row') ? r.querySelector('.src-name').textContent : r.id || r.tagName; });
+      const press = async (...keys) => { for (const k of keys) await panel.keyboard.press(k); return on(); };
+      await panel.focus('#src-read');
+      check('Tab goes to one row of the tree, and Tab again leaves it', (await press('Tab')) === 'This page' && (await panel.evaluate(() => document.querySelectorAll('#src-tree [tabindex="0"]').length)) === 1 && !(await panel.evaluate(() => { const l = [...document.querySelectorAll('#src-tree .src-row')]; return l.filter((r) => r.tabIndex >= 0).length > 1; })));
+      const steps = [
+        ['ArrowDown', `127.0.0.1:${port}`], ['ArrowRight', 'demo/'], ['ArrowRight', 'src/'], ['ArrowRight', 'src/'], ['ArrowRight', 'dep.js'], ['ArrowRight', 'dep.js'], ['ArrowLeft', 'src/'], ['ArrowLeft', 'src/'], ['ArrowLeft', 'demo/'],
+        ['End', 'Frame: shadow.html'], ['ArrowDown', 'Frame: shadow.html'], ['Enter', 'Frame: shadow.html'], ['ArrowRight', `127.0.0.1:${port}`], ['Home', 'This page'], ['ArrowUp', 'This page'], ['i', 'Inline'], ['o', 'Original sources (maps)'], ['Enter', 'Original sources (maps)'], ['t', 'This page'], ['q', 'This page'],
+      ];
+      const wrong = [];
+      for (const [k, want] of steps) { const now = await press(k); if (now !== want) wrong.push(`${k}: ${now}, not ${want}`); }
+      check('arrow keys, Home, End, Enter and a first letter move as in any tree, with one row in the Tab order', wrong.length === 0 && (await panel.evaluate(() => document.querySelectorAll('#src-tree [tabindex="0"]').length)) === 1, wrong.join('; '));
+      const open = () => panel.evaluate(() => document.activeElement.getAttribute('aria-expanded'));
+      const space = [await open()];
+      await press(' ');
+      space.push(await open(), (await line()).length);
+      await press(' ');
+      space.push(await open());
+      check('Space closes and opens a row, and what was open in it stays open', JSON.stringify(space) === JSON.stringify(['true', 'false', (await line()).length - 7, 'true']) && (await line())[2] === '    - demo/', JSON.stringify(space));
+      await press('Home');
+      const top = await on();
+      await press('*');
+      check('* opens every row beside this one, and none in them', (await on()) === top && (await line()).includes('      + src/') && (await line()).filter((x) => /^- /.test(x)).length === 8 && !(await line()).some((x) => /^\+ /.test(x)), (await line()).join('\n'));
+      const aria = await panel.evaluate(() => {
+        const bad = [];
+        const l = [...document.querySelectorAll('#src-tree .src-row')];
+        const n = (r, a) => Number(r.getAttribute('aria-' + a));
+        l.forEach((r, i) => {
+          const sib = [];
+          for (let k = i; k >= 0 && n(l[k], 'level') >= n(r, 'level'); k--) if (n(l[k], 'level') === n(r, 'level')) sib.push(l[k]);
+          if (sib.length !== n(r, 'posinset') || n(r, 'posinset') > n(r, 'setsize') || r.getAttribute('role') !== 'treeitem') bad.push(r.textContent);
+          if (r.getAttribute('aria-expanded') === 'true' && !(l[i + 1] && n(l[i + 1], 'level') === n(r, 'level') + 1)) bad.push('open and empty: ' + r.textContent);
+        });
+        return bad;
+      });
+      check('a screen reader hears the right level and place of every row', aria.length === 0, aria.join('; '));
+      await press('Home', 'ArrowDown');
+      check('the line above the tree has the whole address of the row', (await panel.textContent('#src-at')) === `http://127.0.0.1:${port}`, await panel.textContent('#src-at'));
+
+      // The keyboard keeps its place when the list is read again, and when the user comes back to the tab.
+      await press('f');
+      const place = await on();
+      await panel.evaluate(() => { window.oldRow = document.activeElement; $('#src-read').onclick = null; $('#src-read').dispatchEvent(new MouseEvent('click')); });
+      await settled(panel, () => !window.oldRow.isConnected, null, 5000);
+      check('"Read again" keeps the open rows and the row the keyboard is on', (await on()) === place && place === 'frames' && (await line()).filter((x) => /^- /.test(x)).length === 8, place + ' ' + (await on()));
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      await settled(panel, () => !!document.querySelector('#src-tree .src-row'), null, 3000);
+      check('and so does another DevForge tab', (await line()).filter((x) => /^- /.test(x)).length === 8 && (await panel.evaluate(() => document.querySelector('#src-tree [tabindex="0"] .src-name').textContent)) === 'frames');
+
+      // A filter opens the way to what it finds and does not change what the user opened.
+      await panel.evaluate(() => { srcS.open.clear(); srcS.at = ''; });
+      await panel.fill('#src-filter', 'inner');
+      check('a filter shows what it finds, opened', JSON.stringify(await line()) === JSON.stringify([`- Frame: inner.html (example.com:${port})`, `  - example.com:${port}`, '    - demo/src/', '      inner.html']), (await line()).join('\n'));
+      await panel.click('#src-tree .src-frame');
+      check('a row can be closed there', (await line()).length === 1);
+      await panel.fill('#src-filter', '');
+      check('without the filter the tree is as it was', (await line()).length === 15 && (await line())[0] === '- This page', (await line()).join('\n'));
+
+      // A frame that goes to another page: "Read again" has the new one.
+      await target.evaluate(() => new Promise((r) => { const f = document.querySelector('iframe'); f.onload = r; f.src = '/demo/src/inner.html'; }));
+      await panel.click('#src-read');
+      check('a frame that went to another page is listed with what it is now', await settled(panel, () => [...document.querySelectorAll('.src-frame .src-name')].some((x) => x.textContent === 'Frame: inner.html'), null, 5000), (await line()).join('\n'));
+
+      // Two panels on two tabs, a page that goes away while its frames are read, and a closed tab.
+      const two = await openPanel(env, base);
+      await two.panel.evaluate(() => show('sources'));
+      const itsOwn = await wait('/demo/site.css', two.panel);
+      await panel.bringToFront();
+      await settled(panel, () => document.querySelectorAll('.src-frame').length > 1, null, 5000);
+      check('a second panel has the tree of its own tab', itsOwn && (await line(two.panel)).filter((x) => /^[-+] /.test(x)).length === 1 && (await line()).some((x) => /^[-+] Frame: box/.test(x)), JSON.stringify([itsOwn, await line(two.panel), await line()]));
+      await two.target.close();
+      await two.panel.close();
+      await panel.bringToFront();
+      const hold = () => panel.evaluate(() => {
+        const real = chrome.scripting.executeScript;
+        window.held = 0;
+        chrome.scripting.executeScript = async (o) => {
+          const r = await real.call(chrome.scripting, o);
+          if (!o.target.allFrames || window.held) return r;
+          window.held = 1;
+          await new Promise((ok) => (window.letGo = ok));
+          return r;
+        };
+        window.unhold = () => { chrome.scripting.executeScript = real; window.letGo(); };
+      });
+      await hold();
+      await panel.click('#src-read');
+      await settled(panel, () => window.held);
+      await target.goto(base);
+      await panel.waitForTimeout(800);
+      await panel.evaluate(() => window.unhold());
+      check('a page that goes while its frames are read leaves none of them behind', (await wait('/demo/site.css')) && !(await line()).some((x) => /Frame: (box|frame|stuck)/.test(x)), (await line()).join('\n'));
+
+      // The user is on a folder they opened; then the page goes away, and the next one while it is read.
+      await target.goto(base + 'frames', { waitUntil: 'commit' });
+      await settled(panel, () => document.querySelectorAll('.src-frame').length > 3, null, 8000);
+      await panel.evaluate(() => [...document.querySelectorAll('.src-folder')].find((r) => r.querySelector('.src-name').textContent === 'src/').click());
+      const was = [await on(), await open()];
+      await hold();
+      await target.goto(base);
+      await settled(panel, () => window.held);
+      await target.goto(base + 'sources');
+      await panel.waitForTimeout(500);
+      await panel.evaluate(() => window.unhold());
+      await settled(panel, () => srcS.scan && /sources$/.test(srcS.scan.page) && !!document.querySelector('.src-folder'), null, 8000);
+      check('the keyboard is at the top of the tree again when the page changed under it', was.join() === 'src/,true' && (await on()) === 'This page', was + ' ' + (await on()));
+      check('and what was open on the last page is not open on this one', (await line()).includes('      + src/'), (await line()).join('\n'));
+
+      // The line above the tree is about a row that is there.
+      const hint = 'Click a folder to open it, or use the arrow keys.';
+      const above = [await panel.textContent('#src-at')];
+      await panel.fill('#src-filter', 'no such file');
+      above.push(await panel.textContent('#src-at'));
+      await panel.fill('#src-filter', '');
+      await panel.click('.src-site');
+      above.push(await panel.textContent('#src-at'));
+      await panel.focus('#src-filter');
+
+      // A big page, on a slow processor: 4,000 pictures in 630 folders.
+      await target.goto(base + 'big');
+      await settled(panel, () => srcS.scan && /big$/.test(srcS.scan.page) && [...document.querySelectorAll('.src-folder .src-name')].some((x) => x.textContent === 'big/'), null, 15000);
+      above.push(await panel.textContent('#src-at'));
+      check('the address above the tree goes with its row: on a filter and on another page', JSON.stringify(above) === JSON.stringify([base + 'sources', hint, `http://127.0.0.1:${port}`, hint]), JSON.stringify(above));
+      const cdp = await env.ctx.newCDPSession(panel);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const speed = await panel.evaluate(async () => {
+        const time = async (f) => { const t = performance.now(); f(); void document.body.offsetHeight; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return Math.round(performance.now() - t); };
+        const type = (t) => { const i = document.querySelector('#src-filter'); i.value = t; i.dispatchEvent(new Event('input')); };
+        const row = (n) => [...document.querySelectorAll('#src-tree .src-row')].find((r) => r.querySelector('.src-name').textContent === n);
+        const out = { files: srcS.scan.files.length };
+        out.folder = await time(() => row('big/').click());
+        out.filter = await time(() => type('picture'));
+        out.rows = document.querySelectorAll('#src-tree .src-row').length;
+        out.count = document.querySelector('#src-count').textContent;
+        out.narrow = await time(() => type('picture-39'));
+        out.found = document.querySelectorAll('#src-tree .src-file').length;
+        out.back = await time(() => type(''));
+        return out;
+      });
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      console.log('       big page, processor 4 times slower (ms): ' + JSON.stringify(speed));
+      check('a page with 4,000 files opens a folder and filters without a long stop', speed.files > 4000 && speed.folder < 500 && speed.filter < 1000 && speed.narrow < 1500, JSON.stringify(speed));
+      check('a filter that finds more than 500 files leaves the folders closed, one that finds fewer opens them', speed.rows < 100 && /^4000 of 4\d\d\d files/.test(speed.count) && speed.found === 111, JSON.stringify(speed));
+
+      await target.close();
+      check('no page errors in the tree', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
     if (run('BackForward')) {
       // Its own browser, with the cache on as in real Chrome, so the other blocks are not affected.
       const bfEnv = await launch(extDir, path.join(scratch, 'profile-bf'), { bfcache: true });
@@ -8280,7 +8501,7 @@ async function main() {
           const to = vuln + '?step=' + i;
           await leave(to);
           const want = new URL(to).pathname + new URL(to).search;
-          if (!(await settled(panel, (w) => (document.querySelector('#src-list .src-name') || {}).textContent === w, want, 6000))) last = want + ' not shown: ' + (await panel.textContent('#src-list')).slice(0, 120);
+          if (!(await settled(panel, (w) => srcS.scan && srcS.scan.page.endsWith(w) && !!document.querySelector('#src-tree .src-row'), want, 6000))) last = want + ' not shown: ' + (await panel.textContent('#src-list')).slice(0, 120);
         }
         check('Sources: a link clicked while the list is being read does not hold it up, 12 times', last === '', last);
         // Chrome 116 leaves the port to the page in the cache open; the page in front needs its own.

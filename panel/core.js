@@ -242,7 +242,9 @@ function answerFrom(tabId, call) {
     call.then(resolve, reject).finally(() => waiting.delete(w));
   });
 }
-async function exec(func, args = [], world = 'ISOLATED', files) {
+// frames: run in every frame at once, without waiting for one that is still loading, and return the list
+// of [frame id, answer]. Chrome leaves out a frame it does not let DevForge into.
+async function exec(func, args = [], world = 'ISOLATED', files, frames) {
   const t = await activeTab();
   if (t.url && RESTRICTED.test(t.url))
     throw new Error(
@@ -271,9 +273,10 @@ async function exec(func, args = [], world = 'ISOLATED', files) {
       chrome.scripting.executeScript(
         files
           ? { target: { tabId: t.id }, files, world }
-          : { target: { tabId: t.id }, func, args, world }
+          : { target: { tabId: t.id, allFrames: !!frames }, func, args, world, injectImmediately: !!frames }
       )
     );
+    if (frames) return (r || []).map((x) => [x.frameId, x.result]);
     return r && r[0] ? r[0].result : undefined;
   } catch (e) {
     if (/^file:/i.test(t.url || '') && /Cannot access|permission/i.test(e.message))

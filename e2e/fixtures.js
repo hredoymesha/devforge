@@ -432,6 +432,24 @@ window.addEventListener('load',()=>setTimeout(()=>{window.ready=true},400));</sc
     if (p === '/demo/src/empty.css') return text(res, '', 'text/css');
     if (p === '/demo/src/dep.js' || p === '/demo/src/cdn.js' || p === '/demo/src/worker.js') return text(res, '/* ' + p + ' */', 'application/javascript');
     if (p === '/demo/src/frame.html') return html(res, '<!doctype html><title>Frame</title><script src="/demo/src/in-frame.js"></script>');
+    // Sources tab, frames: one of this site, one of another with a frame in it, one with its HTML in the
+    // page, an empty one, one that cannot load, one in a shadow root and one that never finishes loading.
+    if (p === '/demo/frames')
+      return html(
+        res,
+        `<!doctype html><title>Frames</title><link rel="icon" href="data:,"><script src="/demo/src/dep.js"></script><iframe src="/demo/src/frame.html"></iframe>
+<iframe src="http://example.com:${req.headers.host.split(':')[1]}/demo/src/box.html"></iframe><iframe srcdoc="<script>1;</script>"></iframe><iframe></iframe>
+<iframe src="http://127.0.0.1:1/"></iframe><iframe sandbox="allow-scripts" src="/demo/src/boxed.html"></iframe><div id="host"></div>
+<script>host.attachShadow({mode:'open'}).innerHTML='<iframe src="/demo/src/shadow.html"></iframe>';
+setTimeout(()=>{const f=document.createElement('iframe');f.src='/demo/src/stuck.html';document.body.append(f);window.ready=true},600)</script>`
+      );
+    if (p === '/demo/src/box.html') return html(res, '<!doctype html><title>Box</title><link rel="stylesheet" href="/demo/src/main.css"><style>p{}</style><img name="querySelectorAll" src="/demo/bean.png"><iframe src="/demo/src/inner.html"></iframe><script>fetch("/demo/src/data.json");fetch("/demo/src/calc.wasm")</script>');
+    if (p === '/demo/src/inner.html') return html(res, '<!doctype html><title>Inner</title><script src="/demo/src/worker.js"></script>');
+    if (p === '/demo/src/boxed.html') return html(res, '<!doctype html><title>Boxed</title><script src="/demo/src/dep.js"></script>');
+    if (p === '/demo/src/shadow.html') return html(res, '<!doctype html><title>Shadow</title><script src="/demo/src/dep.js"></script>');
+    if (p === '/demo/src/stuck.html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.write('<!doctype html><title>Stuck</title><script src="/demo/src/dep.js"></script><p>wait'); }
+    // A big page: 4,000 files in folders, for the time and memory of the list.
+    if (p === '/demo/big') return html(res, '<!doctype html><title>Big</title><h1>Big</h1>' + Array.from({ length: 4000 }, (_, i) => `<img loading="lazy" data-src="/demo/big/${i % 7}/part-${i % 90}/picture-${i}.png">`).join('') + '<script>window.ready=true</script>');
     if (p === '/demo/src/data.json') return text(res, '{"a":1}', 'application/json');
     if (p === '/demo/src/calc.wasm') return bin(Buffer.from('0061736d01000000', 'hex'), 'application/wasm');
     if (p === '/demo/src/missing.png') { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not here'); }
