@@ -8872,17 +8872,23 @@ async function main() {
       // Colours.
       const css = await open('/view/min.css');
       check('an open file has colours: comments, strings, numbers, words and names', css.ok && css.lit.comment.join() === '/*! c */' && css.lit.string.join('') === 'data:x;base64,A/+=' && css.lit.number.join() === '#fff,0,-1px' && css.lit.keyword.join() === '@media' && css.lit.name.join() === 'color,background,margin', JSON.stringify(css.lit));
-      const paint = async () => {
-        // What is on the screen, not what the styles say: the strongest colour in the place of a word.
-        const spot = await panel.evaluate(() => { const r = [...CSS.highlights.get('code-number')][0]; const l = document.createRange(); l.setStart(r.startContainer, r.startOffset); l.setEnd(r.endContainer, r.endOffset); const b = l.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
-        const png = (await panel.screenshot({ clip: spot })).toString('base64');
-        return panel.evaluate(async (data) => { const i = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob()).catch(() => null); if (!i) return null; const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); const p = c.getImageData(0, 0, i.width, i.height).data; let best = [0, 0, 0, -1]; for (let k = 0; k < p.length; k += 4) { const s = Math.max(p[k], p[k + 1], p[k + 2]) - Math.min(p[k], p[k + 1], p[k + 2]); if (s > best[3]) best = [p[k], p[k + 1], p[k + 2], s]; } return best; }, png);
+      // What is on the screen, not what the styles say: the pixels of a number, drawn 8 times larger so that the
+      // smoothing of the letters does not mix the colour with the background. An older Chrome can need a second look.
+      const lens = await env.ctx.newCDPSession(panel);
+      const paint = async (theme, color) => {
+        await panel.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+        const clip = await panel.evaluate(() => { const r = [...CSS.highlights.get('code-number')][0]; const l = document.createRange(); l.setStart(r.startContainer, r.startOffset); l.setEnd(r.endContainer, r.endOffset); const b = l.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, scale: 8 }; });
+        let n = 0;
+        for (const end = Date.now() + 5000; n < 100 && Date.now() < end; ) {
+          const { data } = await lens.send('Page.captureScreenshot', { clip });
+          n = await panel.evaluate(async ([png, want]) => { const i = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()); const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); const p = c.getImageData(0, 0, i.width, i.height).data; let same = 0; for (let k = 0; k < p.length; k += 4) if (want.every((x, m) => Math.abs(x - p[k + m]) < 3)) same++; return same; }, [data, color]);
+        }
+        return n;
       };
-      const dark = await paint();
-      await panel.evaluate(() => (document.documentElement.dataset.theme = 'light'));
-      const light = await paint();
-      await panel.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
-      check('they are on the screen, in both themes', dark && dark[0] > 150 && dark[0] > dark[2] + 80 && light && light[0] > light[2] + 80 && light[0] < 210, JSON.stringify([dark, light]));
+      const light = await paint('light', [161, 98, 7]);
+      const dark = await paint('dark', [251, 191, 36]);
+      await lens.detach();
+      check('they are on the screen, in both themes', light >= 100 && dark >= 100, light + ' and ' + dark + ' pixels');
       await panel.emulateMedia({ forcedColors: 'active' });
       await back();
       const forced = await open('/view/min.css');
