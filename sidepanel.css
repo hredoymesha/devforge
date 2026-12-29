@@ -746,6 +746,12 @@ th.sortable:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#src-pieces.off {
+  visibility: hidden;
+}
+#src-pieces:empty {
+  display: none;
+}
 #src-body {
   flex: 1;
   min-height: 0;

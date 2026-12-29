@@ -8540,7 +8540,64 @@ async function main() {
       check('one line of a megabyte is many rows with one number', line.rows[0].startsWith('1|f(a,b)?c:d;') && line.rows.slice(1).every((r) => r.startsWith('|')) && line.rows.length < 90 && /1 line · 1\.0 MB/.test(line.facts), line.facts + line.rows.length);
       await panel.click('#src-wrap');
       const cut = await shown();
-      check('and rows of 2,000 characters without wrapping', cut.rows[1].length === 2001 && cut.high <= 551 * 18, cut.rows[1].length + ' ' + cut.high);
+      check('and rows of 2,000 characters without wrapping', cut.rows[1].startsWith('↪|') && cut.rows[1].length === 2002 && cut.high <= 551 * 18, cut.rows[1].length + ' ' + cut.high);
+      await panel.click('#src-wrap');
+      await back();
+      // The cut at 2,000 characters can be seen, and is not taken for a line break of the file.
+      await open('/view/mixed.js');
+      const mixed = await (await fetch(base + 'view/mixed.js')).text();
+      const NOTE = 'Long lines are shown in pieces of 2,000 characters. Copy gives the real line.';
+      const cuts = () => panel.evaluate(() => {
+        const note = document.querySelector('#src-pieces');
+        const box = document.querySelector('#src-code');
+        const y = box.getBoundingClientRect();
+        const on = [...document.querySelectorAll('.code-row')].filter((r) => { const b = r.getBoundingClientRect(); return b.bottom > y.top + 1 && b.top < y.bottom - 1; });
+        return { note: note.checkVisibility({ checkVisibilityCSS: true }) ? note.textContent : '', marks: [...document.querySelectorAll('.code-row')].filter((r) => /↪/.test(r.textContent)).map((r) => r.dfRow + 1).join(), first: on[0].dfRow + 1, high: box.clientHeight, before: !!(note.compareDocumentPosition(box) & 4) };
+      });
+      await jump(180 * 18);
+      const folded = await cuts();
+      check('rows that only wrap have no mark and no note', folded.marks === '' && folded.note === '', JSON.stringify(folded));
+      await panel.click('#src-wrap');
+      await jump(0);
+      const above = await cuts();
+      await jump(195 * 18);
+      const onCut = await cuts();
+      check('without wrapping, a row that only goes on after 2,000 characters has a mark in the number column', onCut.marks === '202,203' && above.marks === '', JSON.stringify([above, onCut]));
+      check('and a note above the code says so while such a row is on show', onCut.note === NOTE && onCut.before && above.note === '', JSON.stringify([above, onCut]));
+      // The note must not push the row it speaks of out of sight, or it would come and go for ever.
+      const edge = [];
+      const bottom = (n) => jump(n * 18 - onCut.high);
+      for (const n of [201, 201.5, 202, 203]) { await bottom(n); await panel.waitForTimeout(160); const c = await cuts(); edge.push([n, !!c.note, c.high === above.high].join(':')); }
+      check('the note comes with the row and moves nothing', edge.join() === '201:false:true,201.5:true:true,202:true:true,203:true:true', edge.join());
+      await jump(203 * 18);
+      check('and goes with it', (await cuts()).note === '');
+      await jump(195 * 18);
+      await panel.focus('#src-code');
+      await panel.keyboard.press('Control+a');
+      const all2 = await copied();
+      await panel.evaluate(() => { const at = (n) => [...document.querySelectorAll('.code-row')].find((r) => r.dfRow === n).lastChild.firstChild; getSelection().setBaseAndExtent(at(200), 10, at(202), 5); });
+      const over = await copied();
+      check('mark and note are never in copied text', all2 === mixed && over === mixed.slice(1810, 5805), [(all2 || '').length, mixed.length, (over || '').length].join());
+      // A real drag from the code over the numbers of the next rows.
+      const mark = await panel.evaluate(() => { const r = [...document.querySelectorAll('.code-row')].find((x) => x.dfRow === 201); const b = r.firstChild.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + 9, hidden: r.firstChild.getAttribute('aria-hidden'), select: getComputedStyle(r.firstChild).userSelect, code: r.lastChild.textContent.length, fits: r.firstChild.scrollWidth <= r.firstChild.clientWidth }; });
+      await panel.evaluate(() => getSelection().removeAllRanges());
+      await panel.mouse.move(mark.x + 100, mark.y - 18);
+      await panel.mouse.down();
+      await panel.mouse.move(mark.x + 60, mark.y + 18, { steps: 5 });
+      await panel.mouse.move(mark.x, mark.y + 19, { steps: 5 });
+      await panel.mouse.up();
+      const byMouse = (await copied()) || '';
+      check('nor in what the mouse selects', byMouse.length > 1500 && mixed.includes(byMouse), byMouse.slice(0, 40) + byMouse.length);
+      check('a screen reader does not read the mark as code', mark.hidden === 'true' && mark.select === 'none' && mark.code === 2000 && mark.fits, JSON.stringify(mark));
+      const about = await panel.evaluate(() => { const b = document.querySelector('#src-code'); const d = document.getElementById(b.getAttribute('aria-describedby')); return d && d.textContent; });
+      await panel.click('#src-wrap');
+      const wrapAgain = await cuts();
+      check('it hears the note with the code instead, and only then', about === NOTE && wrapAgain.note === '' && (await panel.evaluate(() => document.querySelector('#src-pieces').textContent)) === '', about + JSON.stringify(wrapAgain));
+      await back();
+      await open('/view/long.js');
+      await panel.click('#src-wrap');
+      const none = await cuts();
+      check('a file with no line that long has neither', none.marks === '' && none.note === '' && (await panel.evaluate(() => document.querySelector('#src-pieces').getClientRects().length)) === 0, JSON.stringify(none));
       await panel.click('#src-wrap');
       await back();
       const latin = await open('/view/latin.css');

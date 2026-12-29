@@ -282,8 +282,11 @@ registerTab('sources', 'Sources', async (v) => {
   const name = h('span', { id: 'src-open-name', class: 'mono' });
   const about = h('div', { id: 'src-open-facts', class: 'sev-info', role: 'status' });
   const where = h('div', { id: 'src-open-at', class: 'mono' });
-  const code = codeBox((at) => srcS.view && (srcS.view.at = at));
+  // Keeps its room while its words are hidden: if the code moved, the row it speaks of could leave the screen.
+  const pieces = h('div', { id: 'src-pieces', class: 'sev-info off' });
+  const code = codeBox((at) => srcS.view && (srcS.view.at = at), (on) => pieces.classList.toggle('off', !on));
   code.el.id = 'src-code';
+  code.el.setAttribute('aria-describedby', 'src-pieces');
   const body = h('div', { id: 'src-body', tabindex: -1 });
   const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; if (srcS.view && srcS.view.got) tell(srcS.view, code.wrap(srcS.wrap)); } } });
   const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
@@ -293,13 +296,17 @@ registerTab('sources', 'Sources', async (v) => {
     h('div', { class: 'row' }, h('button', { id: 'src-back', on: { click: () => closeFile() } }, '← Files'), name, h('label', null, wrap, ' Wrap'), fresh),
     where,
     about,
+    pieces,
     body
   );
   // Puts something in the place of the code. The keyboard stays there.
   function fill(node) {
     const had = body.contains(document.activeElement);
     clear(body).append(node);
-    if (node !== code.el) code.empty();
+    if (node !== code.el) {
+      code.empty();
+      pieces.textContent = '';
+    }
     if (had) (node === code.el ? node : body).focus();
   }
   // Facts and what to know about the text. l: its layout.
@@ -319,6 +326,7 @@ registerTab('sources', 'Sources', async (v) => {
       text && (f.kind === 'page' || f.kind === 'frame') && 'This is what the server sends now. Scripts may have changed the page since.',
       got.own === false && 'Read without your cookies, so it can differ from what the page got.',
     ];
+    pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
     clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
   }
   function showFile(view) {

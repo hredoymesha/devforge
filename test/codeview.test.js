@@ -54,6 +54,17 @@ test('without wrapping a line goes on in the next row after 2,000 characters', (
   assert.equal(l.cut, false);
 });
 
+test('only a row that goes on because of the 2,000 characters is a piece, a wrapped one is not', () => {
+  const pieces = (l) => Array.from({ length: l.count }, (_, i) => C.isPiece(l, i));
+  const text = 'a\n' + 'x'.repeat(4500) + '\ny';
+  assert.deepEqual(pieces(C.layout(text)), [false, false, true, true, false]);
+  assert.equal(C.layout(text).pieces, true);
+  assert.equal(C.layout('a\n' + 'x'.repeat(2000) + '\ny').pieces, false);
+  const wrapped = C.layout(text, 80);
+  assert.ok(wrapped.count > 50 && !pieces(wrapped).includes(true));
+  assert.equal(wrapped.pieces, false);
+});
+
 test('a text of very many rows is cut and says so, with all its lines counted', () => {
   const l = C.layout('a\n'.repeat(50), 0, 20);
   assert.deepEqual([l.count, l.lineCount, l.cut, C.rowText(l, 19)], [20, 51, true, 'a']);

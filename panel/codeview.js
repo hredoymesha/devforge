@@ -2,8 +2,9 @@
 // costs no more than a short one.
 const CODE_MORE = 12; // rows drawn above and below the ones on screen
 
-// moved(at) hears which character is at the top. The box has to be in the page when it gets a text.
-function codeBox(moved) {
+// moved(at) hears which character is at the top, cut(on) whether a row that is only a piece of a long line
+// is on screen. The box has to be in the page when it gets a text.
+function codeBox(moved, cut) {
   const sheet = h('div', { class: 'code-sheet' });
   const probe = h('span', { class: 'code-probe', 'aria-hidden': 'true' }, 'x'.repeat(50));
   const box = h('div', { class: 'code-box', tabindex: 0, role: 'region' }, probe, sheet);
@@ -14,6 +15,7 @@ function codeBox(moved) {
   let cols = 0;
   let tall = 18; // px, one row; more when Chrome is set to a bigger smallest font
   let top = 0; // the character at the top, also while the rows change
+  let cutNow = false;
 
   const rowOf = (node) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
@@ -21,7 +23,7 @@ function codeBox(moved) {
   };
   function make(i) {
     const first = !i || l.lines[i - 1] !== l.lines[i];
-    const el = h('div', { class: 'code-row' }, h('span', { class: 'code-no', 'aria-hidden': 'true' }, first ? l.lines[i] : ''), h('span', { class: 'code-text' }, DFCode.rowDrawn(l, i) || h('br')));
+    const el = h('div', { class: 'code-row' }, h('span', { class: 'code-no', 'aria-hidden': 'true' }, first ? l.lines[i] : DFCode.isPiece(l, i) ? '↪' : ''), h('span', { class: 'code-text' }, DFCode.rowDrawn(l, i) || h('br')));
     el.dfRow = i;
     return el;
   }
@@ -55,6 +57,9 @@ function codeBox(moved) {
       el.style.marginTop = (el.dfRow - next) * tall + 'px';
       next = el.dfRow + 1;
     }
+    let on = false;
+    if (l.pieces) for (let i = Math.floor(box.scrollTop / tall); !on && i < l.count && i * tall < box.scrollTop + box.clientHeight; i++) on = DFCode.isPiece(l, i);
+    if (on !== cutNow) cut((cutNow = on));
   }
   // Selects from one place in the text to another. Both ends have to be in the page.
   function select(a, b) {
