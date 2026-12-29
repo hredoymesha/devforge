@@ -5865,7 +5865,8 @@ async function main() {
           .waitForFunction(
             () => {
               const c = document.querySelector('.ai-card');
-              return c && c.querySelector('.ai-status').textContent === '' && (c.querySelector('.ai-verdict').textContent || c.querySelector('.ai-answer.sev-warn'));
+              // The buttons of an answer come a moment after it: the votes are read first.
+              return c && c.querySelector('.ai-status').textContent === '' && (c.querySelector('.ai-verdict').textContent ? c.querySelector('.ai-buttons [aria-label="Bad answer"]') : c.querySelector('.ai-answer.sev-warn'));
             },
             null,
             { timeout: 20000 }
