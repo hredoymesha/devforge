@@ -8714,6 +8714,14 @@ async function main() {
       await panel.evaluate(() => show('sources'));
       const same = await shown();
       check('an open file is as it was after another DevForge tab, and is not read again', same.name === 'long.js' && half === (await topRow()) && (await first()) === spotted && asked.length === 0, spotted + ' ' + (await first()) + asked.join());
+      // Leaving in the same moment as the last turn of the wheel, before Chrome has told about it.
+      await jump(18 * 1200);
+      const wanted = await first();
+      await jump(18013);
+      await panel.evaluate(async () => { document.querySelector('#src-code').scrollTop = 18 * 1200; show('tokens'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); show('sources'); });
+      await shown();
+      check('nor is the place lost when the tab changes while the code still moves', (await first()) === wanted && wanted > spotted, [spotted, wanted, await first()].join());
+      await jump(18013);
       await panel.evaluate(() => { window.oldGot = srcS.view.got; window.oldScan = srcS.scan; pageTurned(); });
       await settled(panel, () => srcS.scan !== window.oldScan, null, 5000);
       await panel.waitForTimeout(300);

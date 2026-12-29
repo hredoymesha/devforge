@@ -161,18 +161,18 @@ function codeBox(moved, cut) {
     } else draw();
   }, 100);
   new ResizeObserver(refit).observe(box);
-  box.addEventListener(
-    'scroll',
-    () => {
-      if (!l) return;
-      draw();
-      const row = Math.min(l.count - 1, Math.floor(box.scrollTop / tall + 0.1));
-      if (row === DFCode.rowAt(l, top)) return;
-      top = l.starts[row];
-      moved(top);
-    },
-    { passive: true }
-  );
+  // Chrome tells about scrolling a moment later. Out of the page the box is at 0, and that is not where the
+  // user was: the place is taken when the tab closes, and nothing after it counts.
+  function track() {
+    if (!l || !box.isConnected) return;
+    draw();
+    const row = Math.min(l.count - 1, Math.floor(box.scrollTop / tall + 0.1));
+    if (row === DFCode.rowAt(l, top)) return;
+    top = l.starts[row];
+    moved(top);
+  }
+  box.addEventListener('scroll', track, { passive: true });
+  onLeave(track);
 
   // Where a selection starts or ends, as a place in the text.
   function placeOf(node, offset) {
