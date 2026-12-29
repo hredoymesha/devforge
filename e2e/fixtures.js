@@ -458,7 +458,7 @@ setTimeout(()=>{const f=document.createElement('iframe');f.src='/demo/src/stuck.
         res,
         `<!doctype html><title>Viewer</title><link rel="stylesheet" href="/demo/view/latin.css"><script>document.cookie='viewer=1;path=/';</script>
 <script src="/demo/view/long.js"></script><script src="/demo/view/line.js"></script><script src="/demo/view/mine.js"></script><script src="http://example.com:${req.headers.host.split(':')[1]}/demo/view/mine.js"></script>
-<img src="/demo/view/pic.png"><img data-src="/demo/view/slow.js"><img data-src="/demo/view/huge.js"><img data-src="/demo/view/gone.js"><img data-src="/demo/view/mixed.js"><audio preload="none" src="/demo/view/song.mp3"></audio>
+<img src="/demo/view/pic.png"><img data-src="/demo/view/slow.js"><img data-src="/demo/view/huge.js"><img data-src="/demo/view/gone.js"><img data-src="/demo/view/mixed.js"><img data-src="/demo/view/min.js"><img data-src="/demo/view/min.css"><img data-src="/demo/view/min.json"><img data-src="/demo/view/odd.js"><img data-src="/demo/view/notes.txt"><audio preload="none" src="/demo/view/song.mp3"></audio>
 <iframe src="http://example.com:${req.headers.host.split(':')[1]}/demo/view/box.html"></iframe><script>let first = 1;
 let second = '<b>';
 fetch('/demo/src/calc.wasm').then(() => (window.ready = true));</script>`
@@ -466,6 +466,11 @@ fetch('/demo/src/calc.wasm').then(() => (window.ready = true));</script>`
     if (p === '/demo/view/long.js') return text(res, Array.from({ length: 3000 }, (_, i) => `const n${i + 1} = ${i}; // ${i % 10 ? 'short' : 'a comment that is too long for one row of a side panel, however wide the user makes it, so it has to go on in the next one'}`).join('\n'), 'application/javascript');
     if (p === '/demo/view/line.js') return text(res, 'f(a,b)?c:d;'.repeat(100000), 'application/javascript');
     if (p === '/demo/view/mixed.js') return text(res, 'short();\n'.repeat(200) + 'call(1);'.repeat(600) + '\n' + 'last();\n'.repeat(200), 'application/javascript');
+    if (p === '/demo/view/min.js') return text(res, Array.from({ length: 4000 }, (_, i) => `function f${i}(a,b){return a&&b?a.g(b,"s${i}"):/[/]x/.test(b)}`).join(''), 'application/javascript');
+    if (p === '/demo/view/min.css') return text(res, '/*! c */.a:hover,.b>c{color:#fff;background:url(data:x;base64,A/+=)}@media print{.d{margin:0 -1px}}', 'text/css');
+    if (p === '/demo/view/min.json') return text(res, '{"big":12345678901234567890,"list":[1,2,3],"o":{"k":"v, w"},"big":null}', 'application/json');
+    if (p === '/demo/view/odd.js') return text(res, 'let s=1\\`x`;f(s)', 'application/javascript; charset=utf-8');
+    if (p === '/demo/view/notes.txt') return text(res, 'just a note', 'text/plain');
     if (p === '/demo/view/latin.css') return bin(Buffer.from('/* caf\xe9 */\n', 'latin1'), 'text/css; charset=iso-8859-1');
     if (p === '/demo/view/mine.js') return text(res, '// ' + (/viewer=1/.test(req.headers.cookie) ? 'with' : 'without') + ' the cookie, request ' + ++mine, 'application/javascript');
     if (p === '/demo/view/slow.js') return setTimeout(() => text(res, 'slow', 'application/javascript'), 1500);

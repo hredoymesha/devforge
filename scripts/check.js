@@ -32,7 +32,7 @@ function listFiles() {
 }
 const tracked = listFiles();
 
-for (const file of tracked.filter((f) => f.endsWith('.js'))) {
+for (const file of tracked.filter((f) => /\.m?js$/.test(f))) {
   try {
     execFileSync(process.execPath, ['--check', file], { cwd: root, stdio: 'pipe' });
   } catch (e) {
@@ -138,4 +138,4 @@ if (problems.length) {
   console.error(problems.map((p) => '✗ ' + p).join('\n'));
   process.exit(1);
 }
-console.log(`ok: ${tracked.filter((f) => f.endsWith('.js')).length} JS files, manifest and references`);
+console.log(`ok: ${tracked.filter((f) => /\.m?js$/.test(f)).length} JS files, manifest and references`);

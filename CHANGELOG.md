@@ -142,8 +142,9 @@ Not released yet.
   WebAssembly, the manifest, service workers and inline code), as a tree by frame, site and folder, with
   type, size and status. Files inside frames are listed too, also in frames of other sites. Filter by name
   or type, and move with the mouse or the keyboard. The list follows the tab you are on. Click a file
-  to read its code, with line numbers and wrapping, and copy any part of it. Nothing is downloaded until
-  you open a file.
+  to read its code in colour, with line numbers and wrapping, and copy any part of it. Pretty print makes
+  minified JavaScript, CSS, HTML and JSON readable; the file as it came stays one click away. Nothing is
+  downloaded until you open a file.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at

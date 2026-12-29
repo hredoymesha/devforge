@@ -74,6 +74,12 @@ module.exports = [
     },
   },
   {
+    // The worker of the Sources tab and what it loads: the only modules of the extension.
+    files: ['lib/*.mjs', 'panel/*.mjs'],
+    languageOptions: { sourceType: 'module', ecmaVersion: 'latest', globals: { ...globals.worker } },
+    rules: { ...security, 'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none' }], 'no-empty': ['error', { allowEmptyCatch: false }] },
+  },
+  {
     // Page agent: injected into the page's isolated world.
     files: ['agent.js', 'agent/*.js'],
     languageOptions: { sourceType: 'script', ecmaVersion: 'latest', globals: { ...globals.browser, chrome: 'readonly', ...agentGlobals } },

@@ -223,6 +223,13 @@ function measure() {
     await panel.waitForSelector('#src-code .code-row');
     await settle();
     note('sources > open file' + tag, w, await panel.evaluate(measure));
+    await panel.click('#src-pretty');
+    await panel.waitForFunction(() => srcS.view.print && srcS.view.print.marks);
+    // The note on long lines, which this page has none of.
+    await panel.evaluate(() => { const p = document.querySelector('#src-pieces'); p.textContent = 'Long lines are shown in pieces of 2,000 characters. Copy gives the real line.'; p.classList.remove('off'); });
+    await settle();
+    note('sources > pretty printed file' + tag, w, await panel.evaluate(measure));
+    await panel.click('#src-pretty');
     await panel.click('#src-back');
     // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
     for (const stage of ['answer', 'checks']) {
@@ -259,7 +266,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 10} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 12} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();

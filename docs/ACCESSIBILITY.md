@@ -39,6 +39,8 @@ automated test presses those keys yet.
 * Touch-target sizes were not measured.
 * The code of a file opened in the Sources tab holds only the lines on screen, so that long files stay fast.
   A screen reader gets the other lines as you scroll. Copying always takes the real text.
+* Lines cut at 2,000 characters have a mark in the column of line numbers. A screen reader does not read it;
+  it reads the note above the code instead. Code has no colours in a high-contrast (forced colours) mode.
 
 ## Manual checklist (about 20 minutes)
 

@@ -83,6 +83,38 @@ test('rowAt finds the row of a character', () => {
   assert.deepEqual([0, 7, 8, 16, 17, 18, 99].map((n) => C.rowAt(l, n)), [0, 0, 1, 1, 2, 2, 2]);
 });
 
+test('langOf: the server first, then the type in the list, the ending and the text', () => {
+  const of = (kind, url, type, text = '') => C.langOf({ kind, url }, type, text);
+  assert.equal(of('other', 'https://a.b/x', 'application/ld+json; charset=utf-8'), 'json');
+  assert.equal(of('js', 'https://a.b/app.js', 'text/html'), 'html'); // the page a server sends for a file it does not have
+  assert.equal(of('js', 'https://a.b/app.js', 'text/plain'), 'js');
+  assert.equal(of('image', 'https://a.b/x.svg', 'image/svg+xml'), 'html');
+  assert.equal(of('other', 'https://a.b/m.ts?v=1#x.css', ''), 'js');
+  assert.equal(of('manifest', 'https://a.b/site', ''), 'json');
+  assert.equal(of('other', '', undefined, ' <p>{{ name }}</p>'), 'html');
+  assert.equal(of('other', 'https://a.b/readme.txt', 'text/plain', 'a < b'), null);
+});
+
+test('moveTo finds the same character in a text with other white space', () => {
+  const [a, b] = ['if(a){b(1)}c', 'if (a) {\n  b(1)\n}\nc'];
+  for (let i = 0; i < a.length; i++) assert.equal(b[C.moveTo(a, b, i)], a[i], String(i));
+  assert.equal(C.moveTo(b, a, b.indexOf('b(1)') - 2), a.indexOf('b(1)'));
+  assert.equal(C.moveTo(a, b, a.length), b.length);
+  assert.equal(C.moveTo(a, b, 0), 0);
+});
+
+test('colorsOf: the parts of one row, cut at its ends and at the columns on screen', () => {
+  const l = C.layout('ab"0123456789"cd\n12', 8); // ab"01234 | 56789"cd | 12
+  const marks = Uint32Array.of((2 << 3) | 2, 14 << 3, (17 << 3) | 3);
+  assert.deepEqual([0, 1, 2].map((i) => C.colorsOf(l, i, marks)), [[[2, 8, 2]], [[0, 6, 2]], [[0, 2, 3]]]);
+  assert.deepEqual(C.colorsOf(l, 0, Uint32Array.of()), []);
+  const flat = C.layout('"' + 'x'.repeat(1998) + '"');
+  assert.deepEqual(C.colorsOf(flat, 0, Uint32Array.of(2), 100, 200), [[100, 200, 2]]);
+  // With wide characters a column is not a character, so more is coloured rather than too little.
+  const wide = C.layout('"' + '漢'.repeat(500) + '"');
+  assert.deepEqual(C.colorsOf(wide, 0, Uint32Array.of(2), 100, 200), [[50, 400, 2]]);
+});
+
 test('decode: the file\'s own mark, then the server, then what the text says', () => {
   const d = (b, type) => C.decode(b, type);
   assert.deepEqual(d(bytes('é'), 'text/css'), { text: 'é', charset: 'utf-8' });

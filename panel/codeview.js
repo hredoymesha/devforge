@@ -1,6 +1,27 @@
 // A read-only box for a long text. Only the rows on screen are in the page, so a file of 100,000 lines
 // costs no more than a short one.
 const CODE_MORE = 12; // rows drawn above and below the ones on screen
+const CODE_KINDS = ['', 'comment', 'string', 'number', 'keyword', 'name']; // as in lib/codecolor.mjs
+const CODE_WAIT = 60000; // ms for one piece of work on a file
+
+// One piece of work in panel/codeworker.mjs. done hears { text } when it was pretty printed, then { marks },
+// or { failed } or { slow }. Returns a function that stops it.
+function codeWork(job, done) {
+  const worker = new Worker(DFTrusted.scriptUrl('panel/codeworker.mjs'), { type: 'module' });
+  const stop = () => {
+    clearTimeout(timer);
+    worker.terminate();
+  };
+  const end = (answer) => {
+    stop();
+    done(answer);
+  };
+  const timer = setTimeout(() => end({ slow: true }), CODE_WAIT);
+  worker.onmessage = ({ data }) => (data.text === undefined ? end(data) : done(data));
+  worker.onerror = () => end({ failed: true });
+  worker.postMessage(job);
+  return stop;
+}
 
 // moved(at) hears which character is at the top, cut(on) whether a row that is only a piece of a long line
 // is on screen. The box has to be in the page when it gets a text.
@@ -13,9 +34,27 @@ function codeBox(moved, cut) {
   let text = '';
   let wrap = true;
   let cols = 0;
+  let chr = 7; // px, one column
   let tall = 18; // px, one row; more when Chrome is set to a bigger smallest font
   let top = 0; // the character at the top, also while the rows change
   let cutNow = false;
+  let marks = null;
+  // The colours are drawn over the text without an element for each word: a row stays one piece of text.
+  const lights = CODE_KINDS.map((kind) => kind && new Highlight());
+  lights.forEach((light, n) => n && CSS.highlights.set('code-' + CODE_KINDS[n], light));
+  onLeave(() => lights.forEach((_, n) => n && CSS.highlights.delete('code-' + CODE_KINDS[n])));
+  let side = [0, Infinity]; // the columns that have colours
+  function paint(el) {
+    const code = el.lastChild.firstChild;
+    // With the high contrast colours of Windows every part would look selected.
+    if (!marks || code.nodeType !== 3 || matchMedia('(forced-colors: active)').matches) return;
+    el.dfColors = DFCode.colorsOf(l, el.dfRow, marks, ...side).map(([from, to, kind]) => {
+      const range = new StaticRange({ startContainer: code, startOffset: from, endContainer: code, endOffset: to });
+      lights[kind].add(range);
+      return [kind, range];
+    });
+  }
+  const unpaint = (el) => (el.dfColors || []).forEach(([kind, range]) => lights[kind].delete(range));
 
   const rowOf = (node) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
@@ -27,9 +66,19 @@ function codeBox(moved, cut) {
     el.dfRow = i;
     return el;
   }
+  // Without wrapping the rows are long, so only the part on screen gets colours, and a screen on each side.
+  function sideways() {
+    const fit = box.clientWidth / chr;
+    const left = wrap ? 0 : box.scrollLeft / chr;
+    if (wrap ? side[1] === Infinity : left >= side[0] && left + fit <= side[1]) return;
+    side = wrap ? [0, Infinity] : [Math.max(0, Math.floor(left - fit)), Math.ceil(left + fit * 2)];
+    drawn.forEach(unpaint);
+    drawn.forEach(paint);
+  }
   // also: rows to draw besides the ones on screen.
   function draw(also = []) {
     if (!l) return;
+    sideways();
     const from = Math.max(0, Math.floor(box.scrollTop / tall) - CODE_MORE);
     const to = Math.min(l.count, Math.ceil((box.scrollTop + box.clientHeight) / tall) + CODE_MORE);
     const want = new Set(also);
@@ -39,6 +88,7 @@ function codeBox(moved, cut) {
     for (const n of s.isCollapsed ? [] : [s.anchorNode, s.focusNode]) if (rowOf(n)) want.add(rowOf(n).dfRow);
     for (const [i, el] of drawn)
       if (!want.has(i)) {
+        unpaint(el);
         el.remove();
         drawn.delete(i);
       }
@@ -47,6 +97,7 @@ function codeBox(moved, cut) {
       if (!drawn.has(i)) {
         drawn.set(i, make(i));
         sheet.insertBefore(drawn.get(i), after);
+        paint(drawn.get(i));
       }
       after = drawn.get(i);
     }
@@ -75,7 +126,9 @@ function codeBox(moved, cut) {
     const s = getSelection();
     const chosen = l && !s.isCollapsed && rowOf(s.anchorNode) && rowOf(s.focusNode) ? [placeOf(s.anchorNode, s.anchorOffset), placeOf(s.focusNode, s.focusOffset)] : null;
     l = DFCode.layout(text, wrap ? cols : 0);
+    lights.forEach((light) => light && light.clear());
     drawn.clear();
+    side = [0, -1];
     clear(sheet);
     let long = 0;
     for (let i = 0; i < l.count; i++) long = Math.max(long, (i + 1 < l.count ? l.starts[i + 1] : l.end) - l.starts[i]);
@@ -93,10 +146,10 @@ function codeBox(moved, cut) {
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++;
     const digits = String(lines).length;
     const one = probe.getBoundingClientRect();
-    const ch = one.width / 50;
+    if (one.width) chr = one.width / 50;
     if (one.height) tall = Math.round(one.height);
     box.style.setProperty('--row', tall + 'px');
-    return ch ? Math.floor(box.clientWidth / ch - digits - 3) : 0;
+    return one.width ? Math.floor(box.clientWidth / chr - digits - 3) : 0;
   }
   const refit = debounce(() => {
     if (!l || !box.isConnected || !box.clientWidth) return;
@@ -153,9 +206,10 @@ function codeBox(moved, cut) {
 
   return {
     el: box,
-    // Shows a text with the character `at` at the top.
-    show(t, at, wrapped) {
+    // Shows a text with the character `at` at the top. colors: its marks, or null when they come later.
+    show(t, at, wrapped, colors) {
       l = null;
+      marks = colors;
       text = t;
       wrap = wrapped;
       top = at;
@@ -169,10 +223,16 @@ function codeBox(moved, cut) {
       lay();
       return l;
     },
+    color(colors) {
+      marks = colors;
+      drawn.forEach(paint);
+    },
     // Lets go of the text.
     empty() {
       l = null;
       text = '';
+      marks = null;
+      lights.forEach((light) => light && light.clear());
       drawn.clear();
       clear(sheet);
     },

@@ -58,9 +58,11 @@ an extension, so host-name checks and the redirect rule do not catch it.
 - The extension-page content security policy is `script-src 'self'` with `require-trusted-types-for 'script'`.
   The browser refuses a plain string at an HTML or script-URL sink (`innerHTML`, `srcdoc`, `DOMParser`,
   `<script src>`). Two named policies exist (`lib/trusted.js`): `devforge-html` for the sandboxed Recreate
-  preview and Site's HTML rewrite, and `devforge-url`, which accepts only a relative path to a saved
-  file. The manifest lists those two names and no others. `test/trusted.test.js` fails if a file
-  writes to a sink, and every browser suite records Trusted Types violations. Only the Playground
+  preview and Site's HTML rewrite, and `devforge-url`, which accepts only a relative path: a saved file,
+  or the worker of the Sources tab. The manifest lists those two names and no others. The worker makes no
+  policy of its own. It gets the text of the open file as a message, never runs it, and has no access to
+  the page or to extension APIs. `test/trusted.test.js` fails if a file writes to a sink, and every
+  browser suite records Trusted Types violations. Only the Playground
   sandbox page allows `eval`, and it runs on an opaque origin with no extension APIs. It accepts a run
   message only from the panel that embeds it.
 - Anything from page data that ends up in a saved file passes through the agent's

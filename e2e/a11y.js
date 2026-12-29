@@ -52,8 +52,14 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
       await panel.evaluate(() => show('sources'));
       await panel.click('#src-tree .src-file');
       await panel.waitForSelector('#src-code .code-row');
-      const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.html.slice(0, 150)) })); });
-      for (const v of res) rows.push({ theme, w, tab: 'sources > open file', ...v });
+      const look = () => panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.html.slice(0, 150)) })); });
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > open file', ...v });
+      await panel.click('#src-pretty');
+      await panel.waitForFunction(() => srcS.view.print && srcS.view.print.marks);
+      // The note on long lines, which this page has none of.
+      await panel.evaluate(() => { const p = document.querySelector('#src-pieces'); p.textContent = 'Long lines are shown in pieces of 2,000 characters. Copy gives the real line.'; p.classList.remove('off'); });
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > pretty printed file', ...v });
+      await panel.click('#src-pretty');
       await panel.click('#src-back');
     }
   }
@@ -96,7 +102,7 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
   }
   const bad = rows.filter((r) => r.impact === 'serious' || r.impact === 'critical' || process.argv.includes('--strict'));
   for (const r of rows) console.log(`${r.impact || '?'}\t${r.id}\t${r.tab}/${r.theme}/${r.w}px\t${plural(r.n, 'node')}\t${r.sample[0] || ''}`);
-  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels and the answer card (CSS, Audit, Security, Perf, Guide and AI) x 2 themes x 2 widths`);
+  console.log(`${plural(rows.length, 'violation')} across ${ids.length} panels, an open file and the answer card (CSS, Audit, Security, Perf, Guide and AI) x 2 themes x 2 widths`);
   process.exitCode = bad.length ? 1 : 0;
   await ctx.close(); srv.close(); fs.rmSync(dest, { recursive: true, force: true });
 })().catch((e) => { console.error('ERR', e); process.exit(1); });

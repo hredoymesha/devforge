@@ -739,7 +739,23 @@ th.sortable:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+#src-open-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+#src-switches {
+  display: flex;
+  flex: none;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+#src-switches[hidden] {
+  display: none;
+}
 #src-open-at {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   color: var(--mut);
   font-size: 11px;
@@ -798,6 +814,37 @@ th.sortable:hover {
 .code-text {
   flex: 1;
   padding-inline-start: 1ch;
+}
+/* The colours of code. Written out: Chrome 116 does not read var() here. */
+::highlight(code-comment) {
+  color: #a1a1aa;
+}
+::highlight(code-string) {
+  color: #4ade80;
+}
+::highlight(code-number) {
+  color: #fbbf24;
+}
+::highlight(code-keyword) {
+  color: #6b9bff;
+}
+::highlight(code-name) {
+  color: #c4b5fd;
+}
+:root[data-theme='light'] ::highlight(code-comment) {
+  color: #52525b;
+}
+:root[data-theme='light'] ::highlight(code-string) {
+  color: #15803d;
+}
+:root[data-theme='light'] ::highlight(code-number) {
+  color: #a16207;
+}
+:root[data-theme='light'] ::highlight(code-keyword) {
+  color: #2563eb;
+}
+:root[data-theme='light'] ::highlight(code-name) {
+  color: #7e22ce;
 }
 
 /* ---------- tags & severity ---------- */

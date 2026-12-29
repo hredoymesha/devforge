@@ -1,8 +1,9 @@
 // Sources tab: the files the page in front is made of. The list is read from the page and from the
 // browser's own load records; nothing is downloaded for it.
 // open and found: what the user opened or closed in the tree, and in the list a filter leaves. at: the row
-// the keyboard is on. view: the one file that is open, with its text and the character at the top.
-const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true };
+// the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
+// and the character at the top. Both texts get their colours in `marks`.
+const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 
@@ -289,12 +290,14 @@ registerTab('sources', 'Sources', async (v) => {
   code.el.setAttribute('aria-describedby', 'src-pieces');
   const body = h('div', { id: 'src-body', tabindex: -1 });
   const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; if (srcS.view && srcS.view.got) tell(srcS.view, code.wrap(srcS.wrap)); } } });
+  const pretty = h('input', { id: 'src-pretty', type: 'checkbox', checked: srcS.pretty, on: { change: (e) => turn(e.target.checked) } });
+  const switches = h('span', { id: 'src-switches' }, h('label', { id: 'src-pretty-label' }, pretty, ' Pretty print'), h('label', null, wrap, ' Wrap'));
   const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
     'div',
     { id: 'src-view', hidden: true, on: { keydown: (e) => { if (e.key !== 'Escape' || pageMode || e.ctrlKey || e.altKey || e.metaKey) return; e.preventDefault(); e.stopPropagation(); closeFile(); } } },
-    h('div', { class: 'row' }, h('button', { id: 'src-back', on: { click: () => closeFile() } }, '← Files'), name, h('label', null, wrap, ' Wrap'), fresh),
-    where,
+    h('div', { class: 'row' }, h('button', { id: 'src-back', on: { click: () => closeFile() } }, '← Files'), name, fresh),
+    h('div', { id: 'src-open-bar' }, where, switches),
     about,
     pieces,
     body
@@ -309,8 +312,47 @@ registerTab('sources', 'Sources', async (v) => {
     }
     if (had) (node === code.el ? node : body).focus();
   }
+  // The text on show: as the server sent it, or pretty printed once that is ready.
+  const formOf = (view) => (srcS.pretty && view.print) || view.got;
+  let stop = () => {};
+  // What is still missing for the text on show comes from the worker. The text can be read meanwhile.
+  function work(view) {
+    stop();
+    const { got } = view;
+    const print = srcS.pretty && !view.print && !view.unprinted;
+    if (!got.lang || (!print && formOf(view).marks)) return;
+    view.printing = print;
+    let form = print ? null : formOf(view);
+    stop = codeWork({ text: form ? form.text : got.text, lang: got.lang, print }, (answer) => {
+      view.printing = false;
+      if (answer.marks) {
+        form.marks = answer.marks;
+        code.color(form.marks);
+      } else if (answer.text !== undefined) {
+        view.at = DFCode.moveTo(got.text, answer.text, view.at);
+        form = view.print = { text: answer.text, marks: null };
+        tell(view, code.show(form.text, view.at, srcS.wrap, null));
+      } else if (print && !form) {
+        view.unprinted = answer.slow ? 'Pretty printing took too long, so this is the file as it came.' : 'This file cannot be pretty-printed without changing its code, so it is shown as it came.';
+        tell(view, code.wrap(srcS.wrap));
+        work(view);
+      }
+    });
+  }
+  // Pretty print on or off, at the same place in the code.
+  function turn(on) {
+    const view = srcS.view;
+    const old = formOf(view);
+    srcS.pretty = on;
+    const now = formOf(view);
+    view.printing = false;
+    if (now !== old) view.at = DFCode.moveTo(old.text, now.text, view.at);
+    work(view);
+    tell(view, now === old ? code.wrap(srcS.wrap) : code.show(now.text, view.at, srcS.wrap, now.marks));
+  }
   // Facts and what to know about the text. l: its layout.
-  function tell({ file: f, got }, l) {
+  function tell(view, l) {
+    const { file: f, got } = view;
     const text = got.text !== undefined;
     const facts = [
       DFSources.TYPES[f.kind],
@@ -324,6 +366,7 @@ registerTab('sources', 'Sources', async (v) => {
       f.truncated && 'Only the first 2 MB are shown.',
       l && l.cut && 'Only the first ' + DFCode.MAX.rows.toLocaleString('en-US') + ' rows are shown.',
       text && (f.kind === 'page' || f.kind === 'frame') && 'This is what the server sends now. Scripts may have changed the page since.',
+      srcS.pretty && got.lang && (view.printing ? 'Pretty printing…' : view.unprinted || 'Pretty-printed. Line numbers and copied text are not the file’s own.'),
       got.own === false && 'Read without your cookies, so it can differ from what the page got.',
     ];
     pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
@@ -335,12 +378,16 @@ registerTab('sources', 'Sources', async (v) => {
     where.textContent = where.title = f.url || 'In the page itself, not a file of its own';
     fresh.hidden = !!f.inline;
     const text = got && got.text !== undefined;
-    wrap.parentElement.hidden = !text;
+    switches.hidden = !text;
+    pretty.parentElement.hidden = !text || !got.lang;
     if (!got) return;
     if (text) {
       code.el.setAttribute('aria-label', 'Code of ' + label);
       if (!code.el.isConnected) fill(code.el);
-      tell(view, code.show(got.text, view.at, srcS.wrap));
+      const form = formOf(view);
+      const l = code.show(form.text, view.at, srcS.wrap, form.marks);
+      work(view);
+      tell(view, l);
     } else {
       fill(emptyState('Nothing to read here', f.kind === 'media' ? 'Sound and video are not downloaded.' : 'This file is not text.'));
       tell(view);
@@ -349,7 +396,7 @@ registerTab('sources', 'Sources', async (v) => {
   // Reads the file of a view. The text that is there stays until the new one comes.
   async function load(view) {
     const { file } = view;
-    const turn = (view.turn = {});
+    const mine = (view.turn = {});
     if (!view.got) {
       about.textContent = '';
       fill(loading('Reading the file'));
@@ -361,12 +408,17 @@ registerTab('sources', 'Sources', async (v) => {
       error = e;
     }
     // Closed, another file, another page, or asked again meanwhile.
-    if (srcS.view !== view || view.turn !== turn) return;
+    if (srcS.view !== view || view.turn !== mine) return;
+    stop();
+    // The place in the new text: the old one can have been pretty printed.
+    if (view.print && srcS.pretty) view.at = DFCode.moveTo(view.print.text, view.got.text, view.at);
     view.got = got;
+    view.print = view.unprinted = null;
+    if (got && got.text !== undefined) got.lang = DFCode.langOf(file, got.type, got.text);
     if (left) return;
     if (!error) return showFile(view);
     about.textContent = '';
-    wrap.parentElement.hidden = true;
+    switches.hidden = true;
     fill(h('div', { class: 'card sev-error', role: 'alert' }, error.message));
   }
   const swap = (open) => {
@@ -384,6 +436,7 @@ registerTab('sources', 'Sources', async (v) => {
   function closeFile() {
     const had = viewer.contains(document.activeElement) || document.activeElement === document.body;
     srcS.view = null;
+    stop();
     code.empty();
     clear(body);
     swap(false);
@@ -455,7 +508,10 @@ registerTab('sources', 'Sources', async (v) => {
     list
   );
   v.append(all, viewer);
-  onLeave(() => (left = true));
+  onLeave(() => {
+    left = true;
+    stop();
+  });
   onPage(read);
   if (srcS.scan && srcS.scan.of === pageKey()) {
     kinds(srcS.scan.files);

@@ -8810,6 +8810,267 @@ async function main() {
       check('no page errors in the viewer', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
+    if (run('SourcesPretty')) {
+      // Sources tab: colours and pretty print of the open file.
+      const base = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, base + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(base + 'viewer');
+      await target.waitForFunction(() => window.ready === true);
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const { wait } = sourceRows(panel);
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
+      target.on('request', log);
+      panel.on('request', log);
+      // Every worker is counted, and whether it was ended.
+      const watch = (p) => p.evaluate(() => {
+        window.refused = [];
+        document.addEventListener('securitypolicyviolation', (e) => window.refused.push(e.violatedDirective));
+        const Real = window.Worker;
+        window.made = [];
+        window.Worker = class extends Real {
+          constructor(...a) { super(...a); made.push(this); }
+          terminate() { this.over = true; super.terminate(); }
+        };
+      });
+      await watch(panel);
+      const workers = () => panel.evaluate(() => window.made.length + ',' + window.made.filter((w) => !w.over).length);
+      await panel.evaluate(() => show('sources'));
+      await wait('/demo/view/min.js');
+      const pick = (what, p = panel) => p.evaluate((w) => [...document.querySelectorAll('.src-file')].find((x) => { const n = x.querySelector('.src-name'); return n.title.endsWith(w) || n.textContent === w; }).click(), what);
+      // The file is there, and what the worker does for it is done.
+      const done = async (p = panel) => {
+        const ok = await settled(p, () => { const v = srcS.view; if (!v || !v.got || v.printing) return !!v && !v.got && !document.querySelector('#src-body .spin'); const form = (srcS.pretty && v.print) || v.got; return !v.got.lang || !!form.marks; }, null, 15000);
+        return p.evaluate((ok) => {
+          const rows = [...document.querySelectorAll('.code-row')];
+          const lit = {};
+          for (const [name, light] of CSS.highlights) lit[name.slice(5)] = [...light].map((r) => [r.startContainer.parentElement.parentElement.dfRow, r.startOffset, r.startContainer.data.slice(r.startOffset, r.endOffset)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+          return {
+            ok,
+            rows: rows.map((r) => r.children[0].textContent + '|' + r.children[1].textContent),
+            facts: document.querySelector('#src-open-facts').textContent,
+            pretty: document.querySelector('#src-pretty').checked,
+            offered: document.querySelector('#src-pretty').getClientRects().length > 0,
+            lit,
+            one: rows.every((r) => r.children[1].childNodes.length === 1),
+          };
+        }, ok);
+      };
+      const open = async (what, p = panel) => { await pick(what, p); return done(p); };
+      const back = () => panel.click('#src-back');
+      const tick = async () => { await panel.click('#src-pretty'); return done(); };
+      const copied = async () => {
+        await panel.focus('#src-code');
+        await panel.keyboard.press('Control+a');
+        return panel.evaluate(() => { const d = new DataTransfer(); const e = new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true }); document.querySelector('.code-row').dispatchEvent(e); getSelection().removeAllRanges(); return d.getData('text/plain'); });
+      };
+      const NOTE = 'Pretty-printed. Line numbers and copied text are not the file’s own.';
+      const bare = (t) => t.replace(/\s/g, '');
+
+      // Colours.
+      const css = await open('/view/min.css');
+      check('an open file has colours: comments, strings, numbers, words and names', css.ok && css.lit.comment.join() === '/*! c */' && css.lit.string.join('') === 'data:x;base64,A/+=' && css.lit.number.join() === '#fff,0,-1px' && css.lit.keyword.join() === '@media' && css.lit.name.join() === 'color,background,margin', JSON.stringify(css.lit));
+      const paint = async () => {
+        // What is on the screen, not what the styles say: the strongest colour in the place of a word.
+        const spot = await panel.evaluate(() => { const r = [...CSS.highlights.get('code-number')][0]; const l = document.createRange(); l.setStart(r.startContainer, r.startOffset); l.setEnd(r.endContainer, r.endOffset); const b = l.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
+        const png = (await panel.screenshot({ clip: spot })).toString('base64');
+        return panel.evaluate(async (data) => { const i = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob()).catch(() => null); if (!i) return null; const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0); const p = c.getImageData(0, 0, i.width, i.height).data; let best = [0, 0, 0, -1]; for (let k = 0; k < p.length; k += 4) { const s = Math.max(p[k], p[k + 1], p[k + 2]) - Math.min(p[k], p[k + 1], p[k + 2]); if (s > best[3]) best = [p[k], p[k + 1], p[k + 2], s]; } return best; }, png);
+      };
+      const dark = await paint();
+      await panel.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+      const light = await paint();
+      await panel.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+      check('they are on the screen, in both themes', dark && dark[0] > 150 && dark[0] > dark[2] + 80 && light && light[0] > light[2] + 80 && light[0] < 210, JSON.stringify([dark, light]));
+      await panel.emulateMedia({ forcedColors: 'active' });
+      await back();
+      const forced = await open('/view/min.css');
+      await panel.emulateMedia({ forcedColors: 'none' });
+      check('with the high contrast colours of Windows there are none: they would look selected', forced.ok && Object.values(forced.lit).every((x) => !x.length) && forced.rows.length > 1, JSON.stringify(forced.lit));
+      await back();
+      await open('/view/min.css');
+      check('and every row stays one piece of text', css.one && (await copied()) === (await (await fetch(base + 'view/min.css')).text()));
+      check('the file is shown as the server sent it until the user asks for more', !css.pretty && css.offered && css.rows[0].startsWith('1|/*! c */.a:hover,.b>c{') && !/Pretty/.test(css.facts), css.facts);
+
+      // Pretty print.
+      asked.length = 0;
+      const nice = await tick();
+      check('"Pretty print" puts CSS on lines of its own', nice.rows.join('\n') === ['1|/*! c */', '2|.a:hover,', '3|.b>c {', '4|  color: #fff;', '5|  background: url(data:x;base64,A/+=)', '6|}', '7|@media print {', '8|  .d {', '9|    margin: 0 -1px', '10|  }', '11|}'].join('\n'), nice.rows.join('\n'));
+      check('with colours, the new number of lines and a word about it', nice.lit.number.join() === '#fff,0,-1px' && /· 11 lines · 99 B ·/.test(nice.facts) && nice.facts.endsWith(NOTE), nice.facts);
+      check('without a request', asked.length === 0, asked.join());
+      const plain = await tick();
+      check('and back it is the file as it came', plain.rows.join() === css.rows.join() && plain.facts === css.facts, plain.facts);
+      check('each piece of work has a worker of its own, and none is left', (await workers()) === '4,0', await workers());
+      await tick();
+      check('what was done once is not done again', (await workers()) === '4,0', await workers());
+      await back();
+      const json = await open('/view/min.json');
+      check('the choice stays for the next file, and JSON keeps every digit', json.pretty && json.rows.join('\n') === ['1|{', '2|  "big": 12345678901234567890,', '3|  "list": [1, 2, 3],', '4|  "o": {', '5|    "k": "v, w"', '6|  },', '7|  "big": null', '8|}'].join('\n') && json.lit.name.join() === '"big","list","o","k","big"' && json.lit.string.join() === '"v, w"', json.rows.join('\n') + JSON.stringify(json.lit));
+      await back();
+      const html = await open('/demo/viewer');
+      check('HTML and the scripts in it too', html.rows.some((r) => /\|\s+let first = 1;$/.test(r)) && html.lit.keyword.includes('let') && html.lit.name.includes('href') && /This is what the server sends now\./.test(html.facts), html.rows.join('\n').slice(0, 900));
+      await back();
+      const inline = await open('Inline script 2');
+      check('and inline code', inline.rows[0] === '1|let first = 1;' && inline.lit.number.join() === '1,true' && inline.facts.endsWith(NOTE), JSON.stringify(inline));
+      await back();
+      const notes = await open('/view/notes.txt');
+      check('a file that is not code has no such switch and no colours', !notes.offered && notes.rows.join() === '1|just a note' && !/Pretty/.test(notes.facts) && Object.values(notes.lit).every((x) => !x.length), JSON.stringify(notes));
+      await back();
+      const pic = await open('/view/pic.png');
+      check('nor has a picture', !pic.offered && !/Pretty/.test(pic.facts), JSON.stringify(pic));
+      await back();
+      const odd = await open('/view/odd.js');
+      check('code that would not stay the same is shown as it came, with the reason', odd.rows.length === 1 && odd.rows[0].endsWith('f(s)') && odd.facts.endsWith('This file cannot be pretty-printed without changing its code, so it is shown as it came.') && odd.lit.keyword.join() === 'let' && (await copied()) === 'let s=1\\`x`;f(s)', JSON.stringify(odd));
+      await back();
+
+      // A long file: the same place in both forms.
+      const source = await (await fetch(base + 'view/min.js')).text();
+      const jump = (top) => panel.evaluate(async (y) => { document.querySelector('#src-code').scrollTop = y; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, top);
+      const near = () => panel.evaluate(() => { const y = document.querySelector('#src-code').getBoundingClientRect().top + 2; const on = [...document.querySelectorAll('.code-row')].filter((r) => r.getBoundingClientRect().bottom > y); return Number(/f(\d+)\(|"s(\d+)"/.exec(on.slice(0, 6).map((r) => r.lastChild.textContent).join('')).slice(1).find(Boolean)); });
+      const long = await open('/view/min.js');
+      check('minified JavaScript gets lines', long.rows.slice(0, 5).join('\n') === '1|function f0(a, b) {\n2|  return a && b ? a.g(b, "s0") : /[/]x/\n|.test(b)\n3|}\n4|' && /· 15999 lines ·/.test(long.facts), long.rows.slice(0, 4).join('\n') + long.facts);
+      const all = await copied();
+      check('Ctrl+A and copy give the pretty text, whole', all.split('\n').length === 15999 && bare(all) === bare(source), all.length + ' ' + source.length);
+      await jump(7000 * 18);
+      const here = await near();
+      await tick();
+      const there = await near();
+      await tick();
+      check('the same code stays in view when pretty print goes off and on', here > 1000 && Math.abs(there - here) <= 1 && Math.abs((await near()) - here) <= 1, [here, there, await near()].join());
+      const made = await workers();
+      await panel.evaluate(() => show('tokens'));
+      const gone = await panel.evaluate(() => CSS.highlights.size);
+      await panel.evaluate(() => show('sources'));
+      const again = await done();
+      check('after another DevForge tab it is as it was, without new work', gone === 0 && again.pretty && /15999 lines/.test(again.facts) && again.lit.keyword.length > 5 && Math.abs((await near()) - here) <= 1 && (await workers()) === made, [gone, again.facts, await near(), await workers(), made].join());
+      const was = await panel.evaluateHandle(() => srcS.view.got);
+      await target.reload();
+      await panel.waitForFunction((g) => srcS.view && srcS.view.got && srcS.view.got !== g, was, { timeout: 10000 });
+      const fresh = await done();
+      check('after a reload too, and it is read and printed again', /15999 lines/.test(fresh.facts) && fresh.facts.endsWith(NOTE) && Math.abs((await near()) - here) <= 1, fresh.facts + (await near()));
+
+      // Without wrapping only the part on screen has colours.
+      await tick();
+      await panel.click('#src-wrap');
+      await jump(0);
+      const side = async (x) => panel.evaluate(async (x) => {
+        const b = document.querySelector('#src-code');
+        b.scrollLeft = x;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const row = [...document.querySelectorAll('.code-row')].find((r) => r.dfRow === 1);
+        const seen = b.getBoundingClientRect();
+        let n = 0, on = 0, all = 0;
+        for (const light of CSS.highlights.values()) for (const r of light) { all++; if (r.startContainer !== row.lastChild.firstChild) continue; n++; const l = document.createRange(); l.setStart(r.startContainer, r.startOffset); l.setEnd(r.endContainer, r.endOffset); const q = l.getBoundingClientRect(); if (q.right > seen.left && q.left < seen.right) on++; }
+        return { n, on, all };
+      }, x);
+      const sides = [await side(0), await side(6000), await side(1e6), await side(0)];
+      check('without wrapping a long row has colours where it is on screen, and few others', sides.every((s) => s.on >= 3 && s.n <= s.on * 5 && s.all < 3000), JSON.stringify(sides));
+      await panel.click('#src-wrap');
+
+      // Work that is not wanted any more is stopped.
+      await back();
+      const hold = (how) => panel.evaluate((how) => { window.made.length = 0; const Real = window.Worker; window.Worker = class extends Real { postMessage(m) { if (how === 'never') return; if (how === 'fails') return setTimeout(() => this.onerror(new Event('error'))); super.postMessage(m); } }; window.unhold = () => (window.Worker = Real); }, how);
+      const free = () => panel.evaluate(() => window.unhold());
+      await hold('never');
+      await pick('/view/min.css');
+      await settled(panel, () => srcS.view.got, null, 5000);
+      await panel.click('#src-pretty');
+      const busy = await panel.evaluate(() => [document.querySelector('#src-open-facts').textContent.split('text/css')[1], document.querySelector('.code-row').textContent.slice(0, 9), made.length, made.filter((w) => !w.over).length].join());
+      check('while it works the file can be read as it came', busy === 'Pretty printing…,1/*! c */,2,1', busy);
+      const stops = {};
+      await panel.click('#src-pretty');
+      stops.off = [await workers(), await panel.evaluate(() => /Pretty/.test(document.querySelector('#src-open-facts').textContent))].join();
+      await back();
+      stops.back = await workers();
+      await pick('/view/min.css');
+      await settled(panel, () => srcS.view.got && made.some((w) => !w.over), null, 5000);
+      await panel.evaluate(() => show('tokens'));
+      stops.tab = await workers();
+      await panel.evaluate(() => show('sources'));
+      await settled(panel, () => made.some((w) => !w.over), null, 5000);
+      stops.again = await workers();
+      await target.goto(base + 'sources');
+      await settled(panel, () => srcS.view === null, null, 8000);
+      stops.page = await workers();
+      check('switching it off, closing the file, another DevForge tab and another page end the work', JSON.stringify(stops) === '{"off":"3,1,false","back":"3,0","tab":"4,0","again":"5,1","page":"5,0"}', JSON.stringify(stops));
+      await target.goBack();
+      await wait('/demo/view/min.css');
+      await panel.evaluate(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === CODE_WAIT ? 60 : ms, ...a); window.clock = () => (window.setTimeout = real); });
+      await pick('/view/min.css');
+      await settled(panel, () => srcS.view.got, null, 5000);
+      await panel.click('#src-pretty');
+      const slow = await settled(panel, () => /Pretty printing took too long, so this is the file as it came\.$/.test(document.querySelector('#src-open-facts').textContent) && made.every((w) => w.over), null, 5000);
+      check('work without end is stopped, with the reason', slow, await panel.textContent('#src-open-facts'));
+      await panel.evaluate(() => window.clock());
+      await free();
+      await back();
+      await hold('fails');
+      await pick('/view/min.css');
+      const failed = await settled(panel, () => /This file cannot be pretty-printed/.test(document.querySelector('#src-open-facts').textContent) && document.querySelector('.code-row').textContent.startsWith('1/*! c */'), null, 5000);
+      check('a worker that does not start leaves the file as it came', failed, await panel.textContent('#src-open-facts'));
+      await free();
+      await back();
+
+      // Back and forward, two panels, another window, a closed tab.
+      await target.goForward();
+      await wait('/demo/src/main.css');
+      const main = await open('/src/main.css');
+      check('back and forward: the next page has its own files, still pretty', main.ok && main.pretty && main.facts.endsWith(NOTE), main.facts);
+      const two = await openPanel(env, base + 'viewer');
+      await two.panel.evaluate(() => show('sources'));
+      await sourceRows(two.panel).wait('/demo/view/min.css');
+      const second = await open('/view/min.css', two.panel);
+      await panel.bringToFront();
+      check('two panels choose on their own', !second.pretty && second.rows.length < 8 && second.lit.number.length === 3 && (await done()).pretty, JSON.stringify(second.rows));
+      const far = await env.sw.evaluate((url) => chrome.windows.create({ url }).then((w) => w.id), base + 'src/frame.html');
+      await two.panel.waitForTimeout(500);
+      const still = await done(two.panel);
+      check('another window changes nothing', still.rows.join() === second.rows.join() && still.lit.number.length === 3);
+      await env.sw.evaluate((id) => chrome.windows.remove(id), far);
+      await two.panel.close();
+      await two.target.close();
+      const saved = await env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      check('nothing of it is saved', !/pretty|a:hover|12345678901234567890/i.test(saved), saved.slice(0, 200));
+
+      // On a slow processor, with the longest rows and the most colours.
+      await target.goto(base + 'viewer');
+      await wait('/demo/view/min.js');
+      await open('/view/min.js');
+      const cdp = await env.ctx.newCDPSession(panel);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const speed = await panel.evaluate(async () => {
+        const time = async (f) => { const t = performance.now(); f(); void document.body.offsetHeight; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return Math.round(performance.now() - t); };
+        const b = document.querySelector('#src-code');
+        const out = { pretty: 0, flat: 0, side: 0 };
+        for (let i = 1; i <= 8; i++) out.pretty = Math.max(out.pretty, await time(() => (b.scrollTop = (b.scrollHeight * i) / 9)));
+        out.off = await time(() => document.querySelector('#src-pretty').click());
+        out.wrap = await time(() => document.querySelector('#src-wrap').click());
+        for (let i = 1; i <= 8; i++) out.flat = Math.max(out.flat, await time(() => (b.scrollTop = (b.scrollHeight * i) / 9)));
+        for (let i = 1; i <= 8; i++) out.side = Math.max(out.side, await time(() => (b.scrollLeft = 1500 * i)));
+        out.back = await time(() => document.querySelector('#src-wrap').click());
+        out.on = await time(() => document.querySelector('#src-pretty').click());
+        return out;
+      });
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      console.log('       processor 4 times slower (ms): ' + JSON.stringify(speed));
+      check('colours and pretty print do not hold up a slow PC', speed.pretty < 300 && speed.flat < 500 && speed.side < 300 && speed.off < 900 && speed.on < 900 && speed.wrap < 900, JSON.stringify(speed));
+
+      const next = await env.ctx.newPage();
+      await next.goto(base + 'src/frame.html');
+      await panel.bringToFront();
+      await wait('/demo/view/min.css');
+      await pick('/view/min.css');
+      if ((await done()).pretty) await tick();
+      await panel.evaluate(() => (srcS.view.print = null));
+      await target.close();
+      const after = await tick();
+      check('the open file can still be pretty printed when its tab is closed', after.pretty && after.rows.length === 11, JSON.stringify(after.rows));
+      await next.close();
+      check("the page's security rules refused nothing", (await panel.evaluate(() => window.refused.join())) === '' && (await panel.evaluate(() => chrome.runtime.getManifest().content_security_policy.extension_pages)) === "script-src 'self'; object-src 'self'; require-trusted-types-for 'script'; trusted-types devforge-html devforge-url");
+      check('no page errors with colours and pretty print', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
     if (run('BackForward')) {
       // Its own browser, with the cache on as in real Chrome, so the other blocks are not affected.
       const bfEnv = await launch(extDir, path.join(scratch, 'profile-bf'), { bfcache: true });

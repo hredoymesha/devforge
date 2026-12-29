@@ -75,6 +75,7 @@ test('no extension-page file writes to an HTML sink', () => {
     .concat(fs.readdirSync(path.join(root, 'panel')).map((f) => 'panel/' + f))
     .concat(fs.readdirSync(path.join(root, 'lib')).filter((f) => !/^(acorn|beautifier)/.test(f)).map((f) => 'lib/' + f));
   const sinks = [
+    /\bnew (Shared)?Worker\s*\((?!DFTrusted\.scriptUrl\()/,
     /\.(innerHTML|outerHTML)\s*(\+|\|\||\?\?)?=(?!=)/,
     /\binsertAdjacentHTML\s*\(/,
     /\bdocument\.write(ln)?\s*\(/,
