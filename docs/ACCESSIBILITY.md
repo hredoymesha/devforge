@@ -37,6 +37,8 @@ automated test presses those keys yet.
   colours and each badge were not measured one by one.
 * Zoom above 150% and the operating system's text scaling were not tried in the real side panel.
 * Touch-target sizes were not measured.
+* The code of a file opened in the Sources tab holds only the lines on screen, so that long files stay fast.
+  A screen reader gets the other lines as you scroll. Copying always takes the real text.
 
 ## Manual checklist (about 20 minutes)
 

@@ -342,6 +342,7 @@ document.dispatchEvent(new CustomEvent('devforge:netcap-ready'));
   const FONT_BYTES = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'fonts', 'source-serif-4-latin.woff2'));
   const PNG_BYTES = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082', 'hex');
   const CASCADE_CASES = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'tools', 'ai-eval', 'golden', 'cases.json'), 'utf8')).cases.filter((c) => c.feature === 'css');
+  let mine = 0; // requests for /demo/view/mine.js
   const demo = await listen((req, res, u) => {
     const p = u.pathname;
     const bin = (body, type) => {
@@ -450,6 +451,27 @@ setTimeout(()=>{const f=document.createElement('iframe');f.src='/demo/src/stuck.
     if (p === '/demo/src/stuck.html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.write('<!doctype html><title>Stuck</title><script src="/demo/src/dep.js"></script><p>wait'); }
     // A big page: 4,000 files in folders, for the time and memory of the list.
     if (p === '/demo/big') return html(res, '<!doctype html><title>Big</title><h1>Big</h1>' + Array.from({ length: 4000 }, (_, i) => `<img loading="lazy" data-src="/demo/big/${i % 7}/part-${i % 90}/picture-${i}.png">`).join('') + '<script>window.ready=true</script>');
+    // Sources tab, one open file: long, on one line, in an old encoding, changing with every request, only for
+    // who has the cookie, slow, too big, and in a frame of another site.
+    if (p === '/demo/viewer')
+      return html(
+        res,
+        `<!doctype html><title>Viewer</title><link rel="stylesheet" href="/demo/view/latin.css"><script>document.cookie='viewer=1;path=/';</script>
+<script src="/demo/view/long.js"></script><script src="/demo/view/line.js"></script><script src="/demo/view/mine.js"></script><script src="http://example.com:${req.headers.host.split(':')[1]}/demo/view/mine.js"></script>
+<img src="/demo/view/pic.png"><img data-src="/demo/view/slow.js"><img data-src="/demo/view/huge.js"><img data-src="/demo/view/gone.js"><audio preload="none" src="/demo/view/song.mp3"></audio>
+<iframe src="http://example.com:${req.headers.host.split(':')[1]}/demo/view/box.html"></iframe><script>let first = 1;
+let second = '<b>';
+fetch('/demo/src/calc.wasm').then(() => (window.ready = true));</script>`
+      );
+    if (p === '/demo/view/long.js') return text(res, Array.from({ length: 3000 }, (_, i) => `const n${i + 1} = ${i}; // ${i % 10 ? 'short' : 'a comment that is too long for one row of a side panel, however wide the user makes it, so it has to go on in the next one'}`).join('\n'), 'application/javascript');
+    if (p === '/demo/view/line.js') return text(res, 'f(a,b)?c:d;'.repeat(100000), 'application/javascript');
+    if (p === '/demo/view/latin.css') return bin(Buffer.from('/* caf\xe9 */\n', 'latin1'), 'text/css; charset=iso-8859-1');
+    if (p === '/demo/view/mine.js') return text(res, '// ' + (/viewer=1/.test(req.headers.cookie) ? 'with' : 'without') + ' the cookie, request ' + ++mine, 'application/javascript');
+    if (p === '/demo/view/slow.js') return setTimeout(() => text(res, 'slow', 'application/javascript'), 1500);
+    if (p === '/demo/view/huge.js') return text(res, 'x'.repeat(9 * 1024 * 1024), 'application/javascript');
+    if (p === '/demo/view/pic.png') return bin(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'icons', 'icon48.png')), 'image/png');
+    if (p === '/demo/view/box.html') return bin(Buffer.from('<!doctype html><title>Box</title><style>p{}</style><script>let inBox = 1;\nlet more = 2;</script><script src="/demo/view/old.js"></script>'), 'text/html; charset=windows-1252');
+    if (p === '/demo/view/old.js') return bin(Buffer.from('// caf\xe9', 'latin1'), 'application/javascript');
     if (p === '/demo/src/data.json') return text(res, '{"a":1}', 'application/json');
     if (p === '/demo/src/calc.wasm') return bin(Buffer.from('0061736d01000000', 'hex'), 'application/wasm');
     if (p === '/demo/src/missing.png') { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('not here'); }

@@ -1,8 +1,8 @@
 // Sources tab: the files the page in front is made of. The list is read from the page and from the
 // browser's own load records; nothing is downloaded for it.
 // open and found: what the user opened or closed in the tree, and in the list a filter leaves. at: the row
-// the keyboard is on.
-const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '' };
+// the keyboard is on. view: the one file that is open, with its text and the character at the top.
+const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 
@@ -23,6 +23,7 @@ async function readFrame(only) {
     path,
     url: location.href,
     kids: window.length,
+    charset: document.characterSet,
     nav: nav && { size: nav.decodedBodySize, status: nav.responseStatus },
     timing: performance.getEntriesByType('resource').map((e) => ({ url: e.name, by: e.initiatorType, size: e.decodedBodySize, status: e.responseStatus })),
   };
@@ -66,6 +67,46 @@ async function scanSources() {
   const late = await call('lateList').catch(() => null);
   if (of !== pageKey()) throw new Error('The page changed while it was being read. Click "Read again".');
   return { of, tab: DF.state.tabId, ...DFSources.join({ ...found, nav, timing, workers, late: late ? DFLate.merge(late.timing || [], late.observed || []) : [] }, frames) };
+}
+
+// The text of inline code number i, read in its frame. Runs there too, and only on the site it was on.
+function readInline(sel, i, site) {
+  if (site && location.origin !== site) return null;
+  const el = document.querySelectorAll(sel)[i];
+  return { url: location.href, text: el ? el.textContent : null };
+}
+
+// What is in one file: { text, charset, type, size, own }, or { type, size, width, height } when it is not text.
+async function readSource(f, scan) {
+  if (f.inline) {
+    if (f.frame === 'f') return { text: f.text, size: f.size };
+    const [, what, i] = /inline:(\w+):(\d+)$/.exec(f.id);
+    const frame = scan.frames.find((x) => x.key === f.frame);
+    const r = await exec(readInline, [what === 'style' ? 'style' : 'script:not([src])', +i, frame.page && new URL(frame.page).origin], 'ISOLATED', null, frame.id).catch(() => null);
+    if (!r || r.text === null || (frame.page && DFSite.norm(r.url) !== frame.page) || new TextEncoder().encode(r.text).length !== f.size)
+      throw new Error('The frame changed since the list was read. Go back and click "Read again".');
+    return { text: r.text, size: f.size };
+  }
+  if (f.kind === 'media') return { size: f.size };
+  const big = 'This file is over ' + fmtBytes(DFCode.MAX.bytes) + ', too big to show here. The Site tab downloads files up to 25 MB.';
+  if (f.size > DFCode.MAX.bytes) throw new Error(big);
+  const off = new URL(f.url).origin !== new URL(scan.page).origin;
+  // Must stay the first await, or Chrome does not ask.
+  if (off) await ensureOrigins([f.url]);
+  let r;
+  try {
+    r = await fetchPageFile(f.url, scan.page, DFCode.MAX.bytes, DFCode.MAX.bytes, 20000);
+  } catch (e) {
+    if (/too large/.test(e.message)) throw new Error(big);
+    throw new Error('The file could not be read: ' + e.message + (off && !/HTTP|blocked|redirect|timed out/.test(e.message) ? '. DevForge may have no access to ' + new URL(f.url).host + '.' : ''));
+  }
+  const got = { type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, (scan.frames.find((x) => x.key === f.frame) || {}).charset) };
+  if (got.text === undefined && /^image\//.test(got.type)) {
+    const pic = await createImageBitmap(new Blob([r.bytes], { type: got.type })).catch(() => null);
+    if (pic) Object.assign(got, { width: pic.width, height: pic.height });
+    if (pic) pic.close();
+  }
+  return got;
 }
 
 registerTab('sources', 'Sources', async (v) => {
@@ -138,6 +179,7 @@ registerTab('sources', 'Sources', async (v) => {
     if (!x.more) el(i).setAttribute('aria-expanded', String(!x.open));
     mark(i, true);
   }
+  const act = (i) => (rows[i].file ? openFile(rows[i]) : toggle(i));
   function key(e) {
     const i = indexOf(document.activeElement);
     const x = rows[i];
@@ -150,8 +192,8 @@ registerTab('sources', 'Sources', async (v) => {
       End: () => go(rows.length - 1),
       ArrowRight: () => (x.open ? go(i + 1) : toggle(i)),
       ArrowLeft: () => (x.open ? toggle(i) : go(rows.findIndex((r) => r.key === x.parent))),
-      Enter: () => toggle(i),
-      ' ': () => toggle(i),
+      Enter: () => act(i),
+      ' ': () => act(i),
       // Every closed row beside this one.
       '*': () => {
         for (let n = rows.length - 1; n >= 0; n--) if (rows[n].parent === x.parent && rows[n].open === false) toggle(n);
@@ -170,7 +212,7 @@ registerTab('sources', 'Sources', async (v) => {
     e.preventDefault();
     e.stopPropagation(); // the panel's own shortcuts can be single keys too
   }
-  const HINT = 'Click a folder to open it, or use the arrow keys.';
+  const HINT = 'Click a folder or a file to open it, or use the arrow keys.';
   const at = h('div', { id: 'src-at', class: 'mono' }, HINT);
   const say = (address) => (at.textContent = at.title = address || HINT);
   const tree = h('div', {
@@ -183,7 +225,7 @@ registerTab('sources', 'Sources', async (v) => {
         const i = indexOf(e.target.closest('.src-row'));
         if (i < 0) return;
         mark(i, true);
-        toggle(i);
+        act(i);
       },
       focusin: (e) => {
         const x = rows[indexOf(e.target)];
@@ -236,6 +278,123 @@ registerTab('sources', 'Sources', async (v) => {
       unread.empty && plural(unread.empty, 'frame has', 'frames have') + ' no files.',
     ].filter(Boolean);
 
+  // One file, in place of the list.
+  const name = h('span', { id: 'src-open-name', class: 'mono' });
+  const about = h('div', { id: 'src-open-facts', class: 'sev-info', role: 'status' });
+  const where = h('div', { id: 'src-open-at', class: 'mono' });
+  const code = codeBox((at) => srcS.view && (srcS.view.at = at));
+  code.el.id = 'src-code';
+  const body = h('div', { id: 'src-body', tabindex: -1 });
+  const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; if (srcS.view && srcS.view.got) tell(srcS.view, code.wrap(srcS.wrap)); } } });
+  const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
+  const viewer = h(
+    'div',
+    { id: 'src-view', hidden: true, on: { keydown: (e) => { if (e.key !== 'Escape' || pageMode || e.ctrlKey || e.altKey || e.metaKey) return; e.preventDefault(); e.stopPropagation(); closeFile(); } } },
+    h('div', { class: 'row' }, h('button', { id: 'src-back', on: { click: () => closeFile() } }, '← Files'), name, h('label', null, wrap, ' Wrap'), fresh),
+    where,
+    about,
+    body
+  );
+  // Puts something in the place of the code. The keyboard stays there.
+  function fill(node) {
+    const had = body.contains(document.activeElement);
+    clear(body).append(node);
+    if (node !== code.el) code.empty();
+    if (had) (node === code.el ? node : body).focus();
+  }
+  // Facts and what to know about the text. l: its layout.
+  function tell({ file: f, got }, l) {
+    const text = got.text !== undefined;
+    const facts = [
+      DFSources.TYPES[f.kind],
+      got.width && got.width + ' × ' + got.height + ' px',
+      text && plural(l.lineCount, 'line'),
+      f.truncated ? 'over 2 MB' : got.size === null ? 'size unknown' : fmtBytes(got.size),
+      got.type,
+      text && got.charset && got.charset !== 'utf-8' && got.charset,
+    ];
+    const notes = [
+      f.truncated && 'Only the first 2 MB are shown.',
+      l && l.cut && 'Only the first ' + DFCode.MAX.rows.toLocaleString('en-US') + ' rows are shown.',
+      text && (f.kind === 'page' || f.kind === 'frame') && 'This is what the server sends now. Scripts may have changed the page since.',
+      got.own === false && 'Read without your cookies, so it can differ from what the page got.',
+    ];
+    clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
+  }
+  function showFile(view) {
+    const { file: f, label, got } = view;
+    name.textContent = name.title = label;
+    where.textContent = where.title = f.url || 'In the page itself, not a file of its own';
+    fresh.hidden = !!f.inline;
+    const text = got && got.text !== undefined;
+    wrap.parentElement.hidden = !text;
+    if (!got) return;
+    if (text) {
+      code.el.setAttribute('aria-label', 'Code of ' + label);
+      if (!code.el.isConnected) fill(code.el);
+      tell(view, code.show(got.text, view.at, srcS.wrap));
+    } else {
+      fill(emptyState('Nothing to read here', f.kind === 'media' ? 'Sound and video are not downloaded.' : 'This file is not text.'));
+      tell(view);
+    }
+  }
+  // Reads the file of a view. The text that is there stays until the new one comes.
+  async function load(view) {
+    const { file } = view;
+    const turn = (view.turn = {});
+    if (!view.got) {
+      about.textContent = '';
+      fill(loading('Reading the file'));
+    }
+    let got, error;
+    try {
+      got = await readSource(file, srcS.scan);
+    } catch (e) {
+      error = e;
+    }
+    // Closed, another file, another page, or asked again meanwhile.
+    if (srcS.view !== view || view.turn !== turn) return;
+    view.got = got;
+    if (left) return;
+    if (!error) return showFile(view);
+    about.textContent = '';
+    wrap.parentElement.hidden = true;
+    fill(h('div', { class: 'card sev-error', role: 'alert' }, error.message));
+  }
+  const swap = (open) => {
+    all.hidden = open;
+    viewer.hidden = !open;
+  };
+  function openFile({ file, label }) {
+    const view = (srcS.view = { file, label, got: null, at: 0 });
+    const done = load(view);
+    showFile(view);
+    swap(true);
+    body.focus();
+    return done;
+  }
+  function closeFile() {
+    const had = viewer.contains(document.activeElement) || document.activeElement === document.body;
+    srcS.view = null;
+    code.empty();
+    clear(body);
+    swap(false);
+    const i = rows.findIndex((x) => x.key === srcS.at);
+    if (had) mark(Math.max(0, i), true);
+  }
+  // The list was read again. The file is too when the page was loaded again, if it is still there.
+  function follow(same) {
+    const view = srcS.view;
+    if (!view) return;
+    const file = srcS.scan.files.find((f) => f.id === view.file.id);
+    if (file) {
+      view.file = file;
+      return same || load(view);
+    }
+    closeFile();
+    toast('That file is not on this page any more.');
+  }
+
   // One reading at a time. A page that changes meanwhile is read once more at the end.
   let busyNow = false,
     next = false,
@@ -255,16 +414,22 @@ registerTab('sources', 'Sources', async (v) => {
         srcS.found.clear();
         srcS.at = '';
         say('');
+        if (srcS.view) closeFile();
         back = back || tree.contains(document.activeElement);
         count.textContent = '';
         clear(list).append(loading('Reading the page'));
       }
+      const of = srcS.scan && srcS.scan.of;
       try {
         srcS.scan = await scanSources();
         kinds(srcS.scan.files);
-        if (!next) draw();
+        if (!next) {
+          draw();
+          follow(of === srcS.scan.of);
+        }
       } catch (e) {
         srcS.scan = null;
+        if (srcS.view) closeFile();
         count.textContent = '';
         if (!next) clear(list).append(h('div', { class: 'card sev-error', role: 'alert' }, e.message));
       }
@@ -272,18 +437,27 @@ registerTab('sources', 'Sources', async (v) => {
     busyNow = false;
   }
 
-  v.append(
-    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded for this list.'),
+  const all = h(
+    'div',
+    null,
+    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open a file.'),
     h('div', { class: 'row src-bar' }, text, kind, again),
     count,
     at,
     list
   );
+  v.append(all, viewer);
   onLeave(() => (left = true));
   onPage(read);
   if (srcS.scan && srcS.scan.of === pageKey()) {
     kinds(srcS.scan.files);
     draw();
+    const view = srcS.view;
+    if (view) {
+      swap(true);
+      showFile(view);
+      if (!view.got) await load(view);
+    }
   } else {
     kinds([]);
     await read();

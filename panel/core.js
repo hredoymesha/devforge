@@ -244,6 +244,7 @@ function answerFrom(tabId, call) {
 }
 // frames: run in every frame at once, without waiting for one that is still loading, and return the list
 // of [frame id, answer]. Chrome leaves out a frame it does not let DevForge into.
+// frames: true for every frame (answers as [frame id, result]), or the id of one frame.
 async function exec(func, args = [], world = 'ISOLATED', files, frames) {
   const t = await activeTab();
   if (t.url && RESTRICTED.test(t.url))
@@ -273,10 +274,10 @@ async function exec(func, args = [], world = 'ISOLATED', files, frames) {
       chrome.scripting.executeScript(
         files
           ? { target: { tabId: t.id }, files, world }
-          : { target: { tabId: t.id, allFrames: !!frames }, func, args, world, injectImmediately: !!frames }
+          : { target: typeof frames === 'number' ? { tabId: t.id, frameIds: [frames] } : { tabId: t.id, allFrames: !!frames }, func, args, world, injectImmediately: !!frames }
       )
     );
-    if (frames) return (r || []).map((x) => [x.frameId, x.result]);
+    if (frames === true) return (r || []).map((x) => [x.frameId, x.result]);
     return r && r[0] ? r[0].result : undefined;
   } catch (e) {
     if (/^file:/i.test(t.url || '') && /Cannot access|permission/i.test(e.message))
@@ -490,6 +491,28 @@ const fetchBytes = (url, maxBytes = 25 * 1024 * 1024, timeoutMs = 20000) =>
     followRedirects: DF.state.settings.followRedirects === true,
     guard: (pageUrl) => DFNetGuard.install(chrome, chrome.runtime.id, pageUrl),
   });
+
+// One file of the page at pageUrl. On the page's own site the page reads it, with its cookies; elsewhere, or
+// when the page cannot, the extension does, without cookies.
+async function fetchPageFile(url, pageUrl, inPage, limit, timeoutMs) {
+  const own = new URL(url).origin === new URL(pageUrl).origin;
+  if (!own && blocksPrivate(url, pageUrl)) throw new Error('blocked: private/loopback address the page itself is not on');
+  if (own) {
+    try {
+      const r = await call('fetchInPage', url, inPage, timeoutMs);
+      if (!r.ok) {
+        const e = new Error('HTTP ' + r.status);
+        e.http = true;
+        throw e;
+      }
+      return { bytes: b64ToBytes(r.b64), type: r.type, own };
+    } catch (e) {
+      // Trying again helps when the page could not reach the file, or the limit is higher here.
+      if (e.http || (limit <= inPage && /too large|timed out/.test(e.message))) throw e;
+    }
+  }
+  return { ...(await fetchBytes(url, limit)), own: false };
+}
 
 // tab/command registry
 function registerTab(id, label, render, opts = {}) {

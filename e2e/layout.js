@@ -217,6 +217,13 @@ function measure() {
       await settle();
       note(t + tag, w, await panel.evaluate(measure));
     }
+    // One file open in the Sources tab.
+    await panel.evaluate(() => show('sources'));
+    await panel.click('#src-tree .src-file');
+    await panel.waitForSelector('#src-code .code-row');
+    await settle();
+    note('sources > open file' + tag, w, await panel.evaluate(measure));
+    await panel.click('#src-back');
     // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
     for (const stage of ['answer', 'checks']) {
       await panel.evaluate(() => show('css'));

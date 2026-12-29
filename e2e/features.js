@@ -8383,7 +8383,7 @@ async function main() {
       check('and what was open on the last page is not open on this one', (await line()).includes('      + src/'), (await line()).join('\n'));
 
       // The line above the tree is about a row that is there.
-      const hint = 'Click a folder to open it, or use the arrow keys.';
+      const hint = 'Click a folder or a file to open it, or use the arrow keys.';
       const above = [await panel.textContent('#src-at')];
       await panel.fill('#src-filter', 'no such file');
       above.push(await panel.textContent('#src-at'));
@@ -8420,6 +8420,337 @@ async function main() {
 
       await target.close();
       check('no page errors in the tree', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+    if (run('SourcesView')) {
+      // Sources tab, one open file: what is shown, what is asked for, and when it goes away.
+      const site = `http://127.0.0.1:${fx.demo.port}`;
+      const base = site + '/demo/';
+      const { panel, target, tabId, errors } = await openPanel(env, base + 'src/frame.html');
+      await followFront(panel, tabId);
+      // The demo pages of other blocks leave a service worker.
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(base + 'viewer');
+      await target.waitForFunction(() => window.ready === true);
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const { wait } = sourceRows(panel);
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
+      target.on('request', log);
+      panel.on('request', log);
+      const kept = () => env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      await panel.evaluate(() => show('sources'));
+      const listed = await wait('/demo/view/long.js');
+      await panel.waitForTimeout(300);
+      check('the list alone downloads nothing', listed && asked.length === 0, asked.join(' '));
+
+      const click = (what, p = panel) => p.evaluate((w) => { const r = [...document.querySelectorAll('.src-file')].find((x) => { const n = x.querySelector('.src-name'); return n.title.endsWith(w) || n.textContent === w; }); r.click(); return !!r; }, what);
+      // What the viewer shows, once it has read the file.
+      const shown = async (p = panel) => {
+        await settled(p, () => !document.querySelector('#src-body .spin'), null, 8000);
+        return p.evaluate(() => {
+          const box = document.querySelector('#src-code');
+          const rows = [...document.querySelectorAll('.code-row')];
+          return {
+            open: !document.querySelector('#src-view').hidden,
+            list: document.querySelector('#src-tree') ? document.querySelector('#src-tree').getClientRects().length > 0 : false,
+            name: document.querySelector('#src-open-name').textContent,
+            at: document.querySelector('#src-open-at').textContent,
+            facts: document.querySelector('#src-open-facts').textContent,
+            body: box ? '' : document.querySelector('#src-body').textContent,
+            rows: rows.map((r) => r.children[0].textContent + '|' + r.children[1].textContent),
+            wide: box && box.scrollWidth > box.clientWidth,
+            scroll: box && box.scrollTop,
+            high: box && box.scrollHeight,
+            focus: document.activeElement.id || document.activeElement.className,
+          };
+        });
+      };
+      const open = async (what, p = panel) => { await click(what, p); return shown(p); };
+      const back = () => panel.click('#src-back');
+
+      const long = await open('/view/long.js');
+      const source = await (await fetch(base + 'view/long.js')).text();
+      check('a click on a file reads that file, once, and nothing else', asked.join(' ') === '127.0.0.1/demo/view/long.js', asked.join(' '));
+      check('it opens in place of the list, with its name, address and facts', long.open && !long.list && long.name === 'long.js' && long.at === base + 'view/long.js' && /^Script · 3000 lines · \d+ KB · application\/javascript$/.test(long.facts), JSON.stringify({ ...long, rows: 0 }));
+      check('with line numbers, a long line on several rows and one number', long.rows[0] === '1|const n1 = 0; // a comment that ' + long.rows[0].slice(34) && /^\|\S/.test(long.rows[1]) && long.rows.some((r) => r === '2|const n2 = 1; // short') && !long.wide, JSON.stringify(long.rows.slice(0, 6)));
+      check('only the rows on screen are in the page', long.rows.length > 10 && long.rows.length < 90 && long.high > 3000 * 18, long.rows.length + ' of ' + long.high / 18);
+      const jump = (top) => panel.evaluate(async (y) => { document.querySelector('#src-code').scrollTop = y; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, top);
+      await jump(1e9);
+      const end = await shown();
+      check('the end is there too', end.rows[end.rows.length - 1] === '3000|const n3000 = 2999; // short' && end.rows.length < 90, JSON.stringify(end.rows.slice(-2)));
+      check('the code cannot be changed', await panel.evaluate(() => !document.querySelector('#src-view :is(textarea, [contenteditable])')));
+
+      // Wrap: the same place stays at the top.
+      const first = () => panel.evaluate(() => { const b = document.querySelector('#src-code'); const y = b.getBoundingClientRect().top; const r = [...document.querySelectorAll('.code-row')].sort((p, q) => p.dfRow - q.dfRow).filter((x) => x.getBoundingClientRect().bottom > y + 3); return (r.find((x) => x.firstChild.textContent) || r[0]).firstChild.textContent; });
+      await jump(20000);
+      const before = await first();
+      await panel.click('#src-wrap');
+      const flat = await shown();
+      const after = await first();
+      check('without wrapping every line is one row, and the box scrolls sideways', flat.wide && flat.rows.every((r) => /^\d+\|const/.test(r)) && flat.high < 3000 * 18 + 40, JSON.stringify(flat.rows.slice(0, 3)) + flat.high);
+      await panel.click('#src-wrap');
+      check('and the same lines stay in view', before === after && Number(before) > 500 && (await first()) === before, [before, after, await first()].join(' '));
+      // A wider panel wraps later.
+      const size = panel.viewportSize();
+      await panel.setViewportSize({ width: 900, height: 700 });
+      const wider = await settled(panel, (h) => document.querySelector('#src-code').scrollHeight <= h - 300 * 18, long.high, 3000);
+      check('a wider panel wraps later, at the same place', wider && Math.abs((await first()) - before) <= 1, before + ' ' + (await first()));
+      await panel.setViewportSize(size);
+      await settled(panel, (h) => document.querySelector('#src-code').scrollHeight === h, long.high, 3000);
+
+      // Chrome set to a bigger smallest font: the rows grow with it.
+      const big = await panel.evaluate(async () => { const b = document.querySelector('#src-code'); b.style.fontSize = '24px'; document.querySelector('#src-wrap').click(); document.querySelector('#src-wrap').click(); await new Promise((r) => setTimeout(r, 200)); const l = [...document.querySelectorAll('.code-row')].map((r) => r.getBoundingClientRect()); const out = [l[1].top - l[0].top, l[0].height, b.scrollWidth - b.clientWidth, b.scrollHeight / srcS.view.got.text.split('\n').length > 36].join(); b.style.fontSize = ''; document.querySelector('#src-wrap').click(); document.querySelector('#src-wrap').click(); return out; });
+      check('with a bigger font the rows are higher and hold less', big === '36,36,0,true', big);
+
+      // Copy. The clipboard event is made here; the keys are real.
+      const copied = () => panel.evaluate(() => { const d = new DataTransfer(); const node = getSelection().focusNode; const el = node.nodeType === 1 ? node : node.parentElement; const e = new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true }); el.dispatchEvent(e); return e.defaultPrevented ? d.getData('text/plain') : null; });
+      await panel.focus('#src-code');
+      await panel.keyboard.press('Control+a');
+      const whole = await copied();
+      check('Ctrl+A and copy give the whole file as it is', whole === source, (whole || '').length + ' of ' + source.length);
+      check('and only the code is selected', await panel.evaluate(() => !getSelection().containsNode(document.querySelector('#src-back'), true) && getComputedStyle(document.querySelector('.code-no')).userSelect === 'none'));
+      // A real drag past the lower edge of the box, which scrolls it.
+      await panel.evaluate(() => getSelection().removeAllRanges());
+      await jump(0);
+      const spotOf = await panel.locator('#src-code').boundingBox();
+      await panel.mouse.move(spotOf.x + 80, spotOf.y + 10);
+      await panel.mouse.down();
+      await panel.mouse.move(spotOf.x + 120, spotOf.y + 200, { steps: 4 });
+      for (let i = 0; i < 12; i++) { await panel.mouse.move(spotOf.x + 120 + (i % 2), spotOf.y + spotOf.height + 4); await panel.waitForTimeout(80); }
+      await panel.mouse.up();
+      const dragged = (await copied()) || '';
+      check('a drag past the lower edge scrolls on and selects all the way', dragged.length > 1500 && source.indexOf(dragged) > 0 && source.indexOf(dragged) < 12, dragged.length + ' ' + source.indexOf(dragged));
+      await panel.evaluate(() => getSelection().removeAllRanges());
+      await jump(0);
+      await panel.evaluate(() => { const t = document.querySelector('.code-row .code-text').firstChild; getSelection().setBaseAndExtent(t, 6, t, 6); });
+      await panel.evaluate(() => { const s = getSelection(); s.extend(document.querySelectorAll('.code-row .code-text')[5].firstChild, 4); });
+      await jump(30000);
+      await panel.evaluate(() => { const b = document.querySelector('#src-code').getBoundingClientRect(); const r = [...document.querySelectorAll('.code-row')].find((x) => x.getBoundingClientRect().top > b.top); window.endAt = r.dfRow; getSelection().extend(r.lastChild.firstChild, 3); });
+      const part = await copied();
+      check('a selection that goes far beyond the screen is copied whole', part.length > 20000 && source.indexOf(part) === 6, part.length + ' ' + source.indexOf(part));
+      await panel.click('#src-wrap');
+      const still = await copied();
+      await panel.click('#src-wrap');
+      check('and stays when the rows change', still === part && (await copied()) === part, (still || '').length + ' of ' + part.length);
+      await back();
+
+      // Other files.
+      const line = await open('/view/line.js');
+      check('one line of a megabyte is many rows with one number', line.rows[0].startsWith('1|f(a,b)?c:d;') && line.rows.slice(1).every((r) => r.startsWith('|')) && line.rows.length < 90 && /1 line · 1\.0 MB/.test(line.facts), line.facts + line.rows.length);
+      await panel.click('#src-wrap');
+      const cut = await shown();
+      check('and rows of 2,000 characters without wrapping', cut.rows[1].length === 2001 && cut.high <= 551 * 18, cut.rows[1].length + ' ' + cut.high);
+      await panel.click('#src-wrap');
+      await back();
+      const latin = await open('/view/latin.css');
+      check('a file in an old encoding is read as the server says', latin.rows[0] === '1|/* café */' && latin.rows[1] === '2|' && /windows-1252/.test(latin.facts), JSON.stringify(latin.rows) + latin.facts);
+      await back();
+      const old = await open('/view/old.js');
+      check('one that does not say its encoding is read in that of its frame', old.rows.join() === '1|// café', JSON.stringify(old.rows));
+      await back();
+      asked.length = 0;
+      const own = await open(site + '/demo/view/mine.js');
+      check("a file of the page's site is read as the page sees it, with its cookies", /^1\|\/\/ with the cookie/.test(own.rows[0]) && !/cookies/.test(own.facts), own.rows[0] + own.facts);
+      await panel.click('#src-reload');
+      await settled(panel, (t) => document.querySelector('.code-text').textContent !== t.slice(2), own.rows[0], 4000);
+      const newer = await shown();
+      check('"Read again" reads it again', /request \d+$/.test(newer.rows[0]) && newer.rows[0] !== own.rows[0] && asked.length === 2, newer.rows[0] + asked.length);
+      await back();
+      const other = await open(`example.com:${fx.demo.port}/demo/view/mine.js`);
+      check('a file of another site is read without cookies, and the tab says so', /^1\|\/\/ without the cookie/.test(other.rows[0]) && /Read without your cookies, so it can differ from what the page got\./.test(other.facts), other.rows[0] + other.facts);
+      await back();
+      const facts = {};
+      for (const f of ['/pic.png', '/calc.wasm', '/song.mp3', '/huge.js', '/gone.js']) { asked.length = 0; const s = await open(f); facts[f] = [s.facts, s.body, asked.length, s.rows.length].join(' # '); await back(); }
+      check('a picture has its size in pixels, not text', /^Image · 48 × 48 px · [\d.]+ K?B · image\/png # Nothing to read hereThis file is not text\. # 1 # 0$/.test(facts['/pic.png']), facts['/pic.png']);
+      check('nor has a binary file text', facts['/calc.wasm'] === 'WebAssembly · 8 B · application/wasm # Nothing to read hereThis file is not text. # 1 # 0', facts['/calc.wasm']);
+      check('sound is not downloaded', facts['/song.mp3'] === 'Media · size unknown # Nothing to read hereSound and video are not downloaded. # 0 # 0', facts['/song.mp3']);
+      check('a file over 8 MB is not shown, with the reason', facts['/huge.js'] === ' # This file is over 8.0 MB, too big to show here. The Site tab downloads files up to 25 MB. # 1 # 0', facts['/huge.js']);
+      check('a file that is gone says what the server answers', /^ # The file could not be read: HTTP 404 # 1 # 0$/.test(facts['/gone.js']), facts['/gone.js']);
+      await panel.evaluate(() => (srcS.scan.files.find((f) => /huge/.test(f.url)).size = 9e6));
+      asked.length = 0;
+      const known = await open('/huge.js');
+      check('one that is known to be too big is not even asked for', /over 8\.0 MB/.test(known.body) && asked.length === 0, known.body + asked);
+      await back();
+      await target.evaluate(() => history.replaceState(0, '', '/demo/viewer/'));
+      await settled(panel, () => /viewer\/$/.test((srcS.scan || {}).page), null, 5000);
+      await wait('/demo/viewer/');
+      const index = await open('(index)');
+      check('an open file has the name of its row', index.name === '(index)' && index.at === base + 'viewer/', index.name + ' ' + index.at);
+      await back();
+      await target.evaluate(() => history.replaceState(0, '', '/demo/viewer'));
+      await settled(panel, () => /viewer$/.test((srcS.scan || {}).page), null, 5000);
+      await wait('/demo/viewer');
+      const doc = await open('/demo/viewer');
+      check('the document says that scripts may have changed the page', doc.rows[0].startsWith('1|<!doctype html>') && /This is what the server sends now\. Scripts may have changed the page since\./.test(doc.facts), doc.facts);
+      await back();
+
+      // Inline code: the page's comes with the list, a frame's is read in the frame.
+      asked.length = 0;
+      const inline = await open('Inline script 2');
+      check('inline code opens without a request', JSON.stringify(inline.rows) === JSON.stringify(['1|let first = 1;', "2|let second = '<b>';", "3|fetch('/demo/src/calc.wasm').then(() => (", '|window.ready = true));']) && asked.length === 0 && inline.at === 'In the page itself, not a file of its own' && (await panel.isHidden('#src-reload')), JSON.stringify(inline));
+      await back();
+      const inFrame = async () => { await panel.evaluate(() => [...document.querySelectorAll('.src-file')].filter((r) => r.querySelector('.src-name').textContent === 'Inline script 1').pop().click()); return shown(); };
+      const boxed = await inFrame();
+      check('also in a frame of another site', boxed.rows.join() === '1|let inBox = 1;,2|let more = 2;' && asked.length === 0, JSON.stringify(boxed));
+      await back();
+      const frame = target.frames().find((f) => /box\.html/.test(f.url()));
+      await frame.evaluate(() => (document.querySelector('script').textContent = 'other'));
+      const gone = await inFrame();
+      check('a frame whose code changed says so instead of showing other code', /^The frame changed since the list was read\. Go back and click "Read again"\.$/.test(gone.body), JSON.stringify(gone));
+      await back();
+      await target.evaluate(() => new Promise((r) => { const f = document.querySelector('iframe'); f.onload = r; f.src = '/demo/src/inner.html'; }));
+      check('so does a frame that went elsewhere', /^The frame changed/.test((await inFrame()).body));
+      check('and nothing is read in a frame that is on another site by then', (await panel.evaluate(() => exec(readInline, ['script:not([src])', 0, 'http://example.com'], 'ISOLATED', null, 0))) === null);
+      await back();
+
+      // Keyboard.
+      await click('/view/long.js');
+      await shown();
+      await panel.keyboard.press('Escape');
+      const spot = () => panel.evaluate(() => (document.activeElement.querySelector('.src-name') || document.activeElement).textContent);
+      const seen = [await spot()];
+      await panel.keyboard.press('Enter');
+      const byKey = await shown();
+      await panel.keyboard.press('PageDown');
+      const moved = await settled(panel, () => document.querySelector('#src-code').scrollTop > 200, null, 2000);
+      await panel.keyboard.press('Escape');
+      seen.push(await spot());
+      await panel.keyboard.press(' ');
+      seen.push((await shown()).name);
+      await back();
+      seen.push(await spot());
+      // The file cannot be read any more: the keyboard is still in the viewer.
+      await open('/view/latin.css');
+      const holds = await panel.evaluate(async () => { const real = window.call; window.call = async () => ({ ok: false, status: 500 }); $('#src-reload').click(); await new Promise((r) => setTimeout(r, 200)); window.call = real; return [$('#src-body').textContent, document.activeElement.id].join(); });
+      await panel.keyboard.press('Escape');
+      check('after an error too', holds === 'The file could not be read: HTTP 500,src-body' && (await spot()) === 'latin.css', holds + (await spot()));
+      // While Pick waits for a click on the page, Escape ends that first.
+      await open('/view/latin.css');
+      const picking = await panel.evaluate(async () => { pageMode = 'pick'; $('#src-code').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); const open = !!srcS.view; await new Promise((r) => setTimeout(r, 300)); return [open, pageMode].join(); });
+      check('Escape ends Pick before it closes a file', picking === 'true,', picking);
+      await back();
+      check('Enter and Space open a file, the keys scroll it, Escape and "Files" go back to its row', seen.join() === 'long.js,long.js,long.js,long.js' && byKey.open && byKey.focus === 'src-code' && moved, seen.join() + byKey.focus + moved);
+
+      // Another file, another DevForge tab or a reload while a file is on its way.
+      await click('/view/slow.js');
+      const waiting = await panel.evaluate(() => [document.querySelector('#src-body').textContent, document.querySelector('#src-open-name').textContent].join());
+      await back();
+      await open('/view/latin.css');
+      await panel.waitForTimeout(2000);
+      const late = await shown();
+      check('a slow file does not take the place of the one opened after it', waiting === ' Reading the file,slow.js' && late.name === 'latin.css' && late.rows[0] === '1|/* café */', waiting + JSON.stringify(late.rows));
+      await back();
+      await click('/view/slow.js');
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      const again = await shown();
+      check('a file that was on its way opens when the user comes back to the tab', again.rows.join() === '1|slow' && !again.list, JSON.stringify(again));
+      await back();
+      await open('/view/long.js');
+      await jump(18013); // the first row is cut in half
+      const spotted = await first();
+      const topRow = () => panel.evaluate(() => { const b = document.querySelector('#src-code').getBoundingClientRect().top; return [...document.querySelectorAll('.code-row')].find((r) => r.getBoundingClientRect().bottom > b + 2).textContent; });
+      const half = await topRow();
+      asked.length = 0;
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      const same = await shown();
+      check('an open file is as it was after another DevForge tab, and is not read again', same.name === 'long.js' && half === (await topRow()) && (await first()) === spotted && asked.length === 0, spotted + ' ' + (await first()) + asked.join());
+      await panel.evaluate(() => { window.oldGot = srcS.view.got; window.oldScan = srcS.scan; pageTurned(); });
+      await settled(panel, () => srcS.scan !== window.oldScan, null, 5000);
+      await panel.waitForTimeout(300);
+      check('nor when the user comes back to the window: the page is still the same', asked.length === 0 && (await panel.evaluate(() => srcS.view.got === window.oldGot)) && (await first()) === spotted, asked.join());
+      await target.reload();
+      const re = await settled(panel, () => srcS.view && srcS.view.got && srcS.view.got !== window.oldGot, null, 8000);
+      const reread = await shown();
+      check('a reload reads the file again and keeps the place', re && reread.name === 'long.js' && (await first()) === spotted, spotted + ' ' + (await first()));
+
+      await panel.evaluate(async () => { const real = window.call; window.call = async () => { throw new Error('no answer'); }; pageTurned(); await new Promise((r) => setTimeout(r, 300)); window.call = real; });
+      check('when the list cannot be read any more, the reason is in sight', (await panel.evaluate(() => srcS.view === null && document.querySelector('#src-list .sev-error').getClientRects().length)) === 1);
+
+      // Another page, back and forward, a page nothing can be read on, a closed tab.
+      await target.goto(base + 'sources');
+      const swept = await settled(panel, () => srcS.view === null && document.querySelector('#src-view').hidden && [...document.querySelectorAll('.src-name')].some((x) => x.textContent === 'sources'), null, 8000);
+      check('another page closes the file and shows its own list', swept && (await shown()).list, JSON.stringify(await shown()));
+      await panel.evaluate(() => { for (let r; (r = document.querySelector('#src-tree [aria-expanded="false"]')); ) r.click(); });
+      await open('/src/main.css');
+      await target.goto(base + 'src/box.html');
+      await settled(panel, () => srcS.scan && /box\.html$/.test(srcS.scan.page), null, 8000);
+      await panel.waitForTimeout(300);
+      check('also when that page has the same file', (await wait('/demo/src/main.css')) && (await panel.evaluate(() => srcS.view === null)));
+      await target.goBack();
+      await wait('/demo/src/dep.js');
+      await target.goBack();
+      const went = await wait('/demo/view/long.js');
+      const atBack = await panel.evaluate(() => [srcS.view === null, document.querySelector('#src-view').hidden].join());
+      await open('/view/latin.css');
+      await target.goForward();
+      check('back and forward too', went && atBack === 'true,true' && (await wait('/demo/src/main.css')) && (await panel.evaluate(() => srcS.view === null && document.querySelector('#src-view').hidden)), atBack);
+      await open('/src/main.css');
+      await target.goto('chrome://version');
+      const barred = await settled(panel, () => document.querySelector('#src-list .sev-error') && srcS.view === null && document.querySelector('#src-view').hidden, null, 8000);
+      check('a page that cannot be read closes it, with the reason', barred, await panel.textContent('#src-list'));
+      await target.goto(base + 'viewer');
+      await wait('/demo/view/slow.js');
+      await click('/view/slow.js');
+      await target.goto(base + 'sources');
+      await panel.waitForTimeout(2200);
+      check('a file that arrives after its page is gone is not shown', (await panel.evaluate(() => srcS.view === null && document.querySelector('#src-view').hidden)) && (await wait('/demo/src/main.css')));
+
+      // Two panels, then two windows.
+      const two = await openPanel(env, base + 'viewer');
+      await two.panel.evaluate(() => show('sources'));
+      await sourceRows(two.panel).wait('/demo/view/latin.css');
+      const second = await open('/view/latin.css', two.panel);
+      await panel.bringToFront();
+      await wait('/demo/src/main.css');
+      await open('/src/main.css');
+      check('two panels have their own file each', second.name === 'latin.css' && (await panel.evaluate(() => srcS.view && srcS.view.file.name)) === 'main.css' && (await shown(two.panel)).name === 'latin.css', second.name);
+      const far = await env.sw.evaluate((url) => chrome.windows.create({ url }).then((w) => w.id), base + 'src/frame.html');
+      await two.panel.waitForTimeout(700);
+      check('another window leaves the open file alone', (await two.panel.evaluate(() => srcS.view && srcS.view.file.name)) === 'latin.css' && (await shown(two.panel)).rows.length === 2);
+      await env.sw.evaluate((id) => chrome.windows.remove(id), far);
+      await two.panel.close();
+      await two.target.close();
+      const saved = await kept();
+      check('nothing of an open file is saved', !/view\/|café|n1500|inBox/.test(saved), saved.slice(0, 300));
+
+      // On a slow processor.
+      await target.goto(base + 'viewer');
+      await wait('/demo/view/line.js');
+      const cdp = await env.ctx.newCDPSession(panel);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const speed = {};
+      for (const f of ['/view/line.js', '/view/long.js']) {
+        await open(f);
+        speed[f] = await panel.evaluate(async () => {
+          const time = async (f) => { const t = performance.now(); f(); void document.body.offsetHeight; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); return Math.round(performance.now() - t); };
+          const b = document.querySelector('#src-code');
+          const out = { scroll: 0 };
+          for (let i = 1; i <= 10; i++) out.scroll = Math.max(out.scroll, await time(() => (b.scrollTop = (b.scrollHeight * i) / 10)));
+          out.wrap = await time(() => document.querySelector('#src-wrap').click());
+          out.back = await time(() => document.querySelector('#src-wrap').click());
+          return out;
+        });
+        await back();
+      }
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      console.log('       processor 4 times slower (ms): ' + JSON.stringify(speed));
+      check('a long file scrolls and wraps without a long stop', Object.values(speed).every((s) => s.scroll < 250 && s.wrap < 800 && s.back < 800), JSON.stringify(speed));
+
+      const next = await env.ctx.newPage();
+      await next.goto(base + 'src/frame.html');
+      await panel.bringToFront();
+      await wait('/demo/view/latin.css');
+      await open('/view/latin.css');
+      await target.close();
+      await panel.click('#src-reload');
+      check('with the tab closed, "Read again" reads the file without cookies and says so', await settled(panel, () => /Read without your cookies/.test($('#src-open-facts').textContent), null, 5000), JSON.stringify(await shown()));
+      await next.bringToFront();
+      check('the tab that comes to the front then closes the file and shows its own list', (await settled(panel, () => srcS.view === null && document.querySelector('#src-view').hidden, null, 8000)) && (await wait('/demo/src/frame.html')), JSON.stringify(await shown()));
+      await next.close();
+      check('no page errors in the viewer', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
     if (run('BackForward')) {

@@ -48,6 +48,13 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
         const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.target.join(' ') + ' :: ' + (n.any[0] || n.all[0] || n.none[0] || {}).message) })); });
         for (const v of res) rows.push({ theme, w, tab: t, ...v });
       }
+      // One file open in the Sources tab.
+      await panel.evaluate(() => show('sources'));
+      await panel.click('#src-tree .src-file');
+      await panel.waitForSelector('#src-code .code-row');
+      const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.html.slice(0, 150)) })); });
+      for (const v of res) rows.push({ theme, w, tab: 'sources > open file', ...v });
+      await panel.click('#src-back');
     }
   }
   // The AI answer card on the CSS tab, with a checked answer, then with its Checks list open. It needs a

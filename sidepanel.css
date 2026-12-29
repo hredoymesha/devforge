@@ -721,6 +721,79 @@ th.sortable:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* One open file. It fills the tab, and only its code scrolls. */
+#view:has(> .view-host > #src-view:not([hidden])) {
+  height: 100%;
+}
+#src-view:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 260px;
+}
+#src-open-name {
+  flex: 1 1 60px;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#src-open-at {
+  overflow: hidden;
+  color: var(--mut);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#src-body {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--s2);
+}
+#src-body:focus {
+  outline: none;
+}
+.code-box {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto scroll;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius);
+  font: 12px/1.5 var(--mono);
+  tab-size: 2;
+}
+.code-probe {
+  position: fixed;
+  visibility: hidden;
+}
+.code-sheet {
+  display: flow-root;
+  box-sizing: border-box;
+}
+.code-row {
+  display: flex;
+  height: var(--row);
+  white-space: pre;
+}
+.code-no {
+  position: sticky;
+  left: 0;
+  flex: none;
+  box-sizing: content-box;
+  width: calc(var(--digits) * 1ch);
+  padding: 0 1ch;
+  background: var(--bg2);
+  color: var(--mut);
+  text-align: right;
+  user-select: none;
+}
+.code-text {
+  flex: 1;
+  padding-inline-start: 1ch;
+}
+
 /* ---------- tags & severity ---------- */
 .tag {
   display: inline-block;

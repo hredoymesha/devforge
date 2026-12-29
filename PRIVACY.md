@@ -43,6 +43,8 @@ Only requests that you start:
   and have size and time limits. They tell those sites which site the page is on (the `Referer` header,
   set to the page's origin such as `https://www.apple.com/`, never the path), as the browser does when it
   loads the page; some sites refuse files to requests without it.
+- A file you open in the Sources tab is downloaded in the same way. A file of the site you are on is
+  requested through the open tab, so the site sees it as a request from your own visit (with its cookies).
 - "Mirror this site" (Site tab) requests pages and files of the site in the open tab only, through that tab,
   so the site sees them as requests from your own visit (with its cookies). It reads the site's
   robots.txt first, keeps out what it asks, and requests one page at a time with a pause between them.

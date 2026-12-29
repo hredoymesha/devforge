@@ -115,7 +115,6 @@ async function scanSite() {
 
 async function runSiteDownload(scan, opts, ui) {
   const pageUrl = scan.page,
-    pageOrigin = new URL(pageUrl).origin,
     pageHost = new URL(pageUrl).hostname;
   const LIM = { files: 1500, total: 150 * 1048576, file: 25 * 1048576, inPage: 8 * 1048576 };
   const used = new Map(),
@@ -205,32 +204,13 @@ async function runSiteDownload(scan, opts, ui) {
   );
   if (scan.doc !== (await siteDoc().catch(() => null))) throw new Error('Another page came to the front while DevForge was reading this one, so nothing was saved. Press Download again.');
 
-  async function fetchOne(it) {
-    const sameOrigin = new URL(it.url).origin === pageOrigin;
-    if (!sameOrigin && blocksPrivate(it.url, pageUrl))
-      throw new Error('blocked: private/loopback address the page itself is not on');
-    if (sameOrigin) {
-      try {
-        const r = await call('fetchInPage', it.url, LIM.inPage);
-        if (!r.ok) {
-          const e = new Error('HTTP ' + r.status);
-          e.http = true;
-          throw e;
-        }
-        return { bytes: b64ToBytes(r.b64), type: r.type };
-      } catch (e) {
-        if (e.http) throw e; /* too large / transient: retry via the extension with host access */
-      }
-    }
-    return await fetchBytes(it.url, LIM.file);
-  }
   const dec = new TextDecoder('utf-8'),
     enc = new TextEncoder();
   async function handle(it) {
     ui.update({ current: it.url });
     let r;
     try {
-      r = await fetchOne(it);
+      r = await fetchPageFile(it.url, pageUrl, LIM.inPage, LIM.file);
     } catch (e) {
       counts.failed++;
       report.push({
