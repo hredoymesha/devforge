@@ -141,6 +141,8 @@ Not released yet.
   darker there now.
 - Secrets check: "Mask them" broke the accented letters in a file that is not UTF-8 and dropped the mark
   at the start of some files. It now changes the masked values only. Files in UTF-16 are checked too.
+- Panel: after you switched to another browser tab, a slow answer from the tab you left could be taken for
+  one of the new tab. The Site tab then said that the page had changed after the last scan, though it had not.
 - Site ZIP: when a site had a file and a folder at the same address (`/docs` and `/docs/a.js`), the ZIP
   could not be unpacked completely. The folder now gets a slightly different name.
 

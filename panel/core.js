@@ -244,9 +244,11 @@ function answerFrom(tabId, call) {
 }
 // frames: run in every frame at once, without waiting for one that is still loading, and return the list
 // of [frame id, answer]. Chrome leaves out a frame it does not let DevForge into.
-// frames: true for every frame (answers as [frame id, result]), or the id of one frame.
-async function exec(func, args = [], world = 'ISOLATED', files, frames) {
+// frames: true for every frame (answers as [frame id, result]), or the id of one frame. ran: gets the id of the
+// tab it runs in; another one can be in front when the answer comes.
+async function exec(func, args = [], world = 'ISOLATED', files, frames, ran) {
   const t = await activeTab();
+  if (ran) ran(t.id);
   if (t.url && RESTRICTED.test(t.url))
     throw new Error(
       'Browsers do not allow extensions to run on this kind of page (' +
@@ -378,21 +380,23 @@ function selectAndShow(hnd) {
   };
 }
 async function call(name, ...args) {
-  let r = await exec(invokeAgent, [name, args, AGENT_VERSION]);
+  let tabId;
+  const run = () => exec(invokeAgent, [name, args, AGENT_VERSION], 'ISOLATED', null, false, (id) => (tabId = id));
+  let r = await run();
   if (r && r.missing) {
     await injectAgent();
-    r = await exec(invokeAgent, [name, args, AGENT_VERSION]);
+    r = await run();
     if (r && r.missing)
       throw new Error('Could not start the page agent (the page may block script injection).');
   }
   if (!r) throw new Error('No response from the page (it may have navigated). Try again.');
   if (!r.ok) throw new Error(r.e);
-  if (typeof r.t === 'number' && !navPending.has(DF.state.tabId)) {
-    docOrigin.set(DF.state.tabId, r.t);
-    pageHeld[r.held ? 'add' : 'delete'](DF.state.tabId);
-    if (name === 'record' || name === 'mutStart') pageLogs.add(DF.state.tabId);
+  if (typeof r.t === 'number' && !navPending.has(tabId)) {
+    docOrigin.set(tabId, r.t);
+    pageHeld[r.held ? 'add' : 'delete'](tabId);
+    if (name === 'record' || name === 'mutStart') pageLogs.add(tabId);
   }
-  linkPage(DF.state.tabId, r.t);
+  linkPage(tabId, r.t);
   return r.v;
 }
 const ensureAgent = () => call('ping');
