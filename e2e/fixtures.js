@@ -451,6 +451,7 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p === '/demo/orig/boxed.js') return script('window.boxed = 1;', inside(map(['boxed.ts'], ['let boxed;'])));
       // Twelve scripts that take their time.
       if (p === '/demo/orig-slow') return html(res, '<!doctype html><html><head><title>Slow maps</title></head><body><h1>Slow maps</h1>' + scripts(Array.from({ length: 12 }, (_, i) => '/demo/orig/slow-' + i + '.js')) + '<script>window.ready = true;</script></body></html>');
+      if (p === '/demo/orig/late.js') return void setTimeout(() => script('window.late = 1;'), 1500);
       const slow = /^\/demo\/orig\/slow-(\d+)\.(js|map)$/.exec(p);
       if (slow) return void setTimeout(() => (slow[2] === 'js' ? script('window.s' + slow[1] + ' = 1;', 'slow-' + slow[1] + '.map') : text(res, map(['slow/' + slow[1] + '.ts'], ['let s' + slow[1] + ';']), 'application/json')), 300);
     }

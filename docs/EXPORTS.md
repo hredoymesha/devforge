@@ -186,6 +186,8 @@ original-sources/<script>/   original files from source maps, when they were rea
 
 - The limits and the rule for private addresses are those of the Site download. Files of other sites are
   read without your cookies, and so are files over 8 MB; the README names those of the page's own site.
+- The Secrets check reads every file before the ZIP is made. For a very big ZIP (139 MB in our test) the panel does
+  not answer for two to three seconds, longer on a slow computer. The Site download does the same.
 - Reading stops, and nothing is saved, when you click **Stop** or another page comes to the front.
 - **Save as served** in an open file gives its exact bytes. **Save pretty-printed** gives the same code with
   line breaks and spaces, under a name that ends in `.pretty.js`, `.pretty.css` and so on.

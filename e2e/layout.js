@@ -253,7 +253,17 @@ function measure() {
     });
     await settle();
     note('sources > original files' + tag, w, await panel.evaluate(measure));
+    // The longest text of the first row, and a page that cannot be read.
+    await panel.evaluate(() => { srcS.scan.maps.of = ''; srcS.tell(); document.querySelector('.src-ask').scrollIntoView(); });
+    await settle();
+    note('sources > page loaded again' + tag, w, await panel.evaluate(measure));
     await panel.click('.src-maps');
+    await panel.evaluate(() => { window.realCall = window.call; window.call = async () => { throw new Error(NO_ACCESS_MSG); }; document.querySelector('#src-read').click(); });
+    await panel.waitForSelector('#src-list .sev-error');
+    await settle();
+    note('sources > page that cannot be read' + tag, w, await panel.evaluate(measure));
+    await panel.evaluate(() => { window.call = window.realCall; document.querySelector('#src-read').click(); });
+    await panel.waitForSelector('.src-maps');
     // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
     for (const stage of ['answer', 'checks']) {
       await panel.evaluate(() => show('css'));
@@ -289,7 +299,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 13} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 15} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();

@@ -3,14 +3,15 @@
 // open and found: what the user opened or closed in the tree, and in the list a filter leaves. at: the row
 // the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
 // and the character at the top. Both texts get their colours in `marks`.
+// kept: the original files of tabs behind the one in front, by tab id, the newest last: see putAway().
 // save is the ZIP that is being made and said how the last one ended: see panel/sourcesave.js.
 // tell draws what changed in the maps, tellSave what changed in save and said; both do nothing while another tab
 // of the panel is open.
-const srcS = { save: null, said: '', tellSave: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
+const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
-const MAP_ALL = 50 * 1024 * 1024; // of maps read in one go; each one after that waits for a click
+const MAP_ALL = 50 * 1024 * 1024; // of maps read in one go; each one after that waits for a click. Also of what is kept for tabs behind
 
 // Runs in the page and in each frame of it, so it needs all it uses inside. only: the sites Settings
 // allows, or null. In a frame of another site it stops before it reads anything.
@@ -71,8 +72,10 @@ async function scanSources() {
   const { nav, timing, workers } = frames.find((f) => f.id === 0) || {};
   // What the page loaded after its first render, when the user watched for it (agent/late.js).
   const late = await call('lateList').catch(() => null);
-  if (of !== pageKey()) throw new Error('The page changed while it was being read. Click "Read again".');
-  return { of, tab: DF.state.tabId, ...DFSources.join({ ...found, nav, timing, workers, late: late ? DFLate.merge(late.timing || [], late.observed || []) : [] }, frames) };
+  const all = DFSources.join({ ...found, nav, timing, workers, late: late ? DFLate.merge(late.timing || [], late.observed || []) : [] }, frames);
+  // The first answer can still be from the tab before.
+  if (of !== pageKey() || all.page !== DFSite.norm(DF.state.url)) throw new Error('The page changed while it was being read. Click "Read again".');
+  return { of, tab: DF.state.tabId, ...all };
 }
 
 // The text of inline code number i, read in its frame. Runs there too, and only on the site it was on.
@@ -134,6 +137,45 @@ async function fetchWhole(url, scan, wait = 20000, inPage = DFCode.MAX.bytes) {
   }
 }
 
+// Another tab came to the front, or the page could not be read. The list costs nothing to read again, but the
+// original files were downloaded, so they stay with their tab, with the rows the user opened: until it closes, goes
+// to another page, or newer ones need the room (takeBack).
+function putAway() {
+  const { scan, open, at } = srcS;
+  srcS.scan = null;
+  if (!scan || !scan.maps) return;
+  srcS.kept.set(scan.tab, { page: scan.page, maps: scan.maps, open: new Map(open), at });
+  // The page can be gone already, by a click in it, or the next tab came to the front because this one was closed.
+  chrome.tabs.get(scan.tab).then((t) => checkKept(scan.tab, t), () => checkKept(scan.tab));
+}
+function checkKept(id, tab) {
+  const own = srcS.kept.get(id);
+  if (own && (!tab || DFSite.norm(tab.url || '') !== own.page)) srcS.kept.delete(id);
+}
+chrome.tabs.onUpdated.addListener((id, ch, tab) => checkKept(id, tab));
+chrome.tabs.onRemoved.addListener((id) => checkKept(id));
+// Chrome put a tab behind to sleep to save memory: the same page, under a new id.
+chrome.tabs.onReplaced.addListener((id, was) => {
+  const own = srcS.kept.get(was);
+  if (own) srcS.kept.set(id, own);
+  srcS.kept.delete(was);
+  if (srcS.scan && srcS.scan.tab === was) srcS.scan.tab = id;
+});
+function takeBack(scan) {
+  const own = srcS.kept.get(scan.tab);
+  srcS.kept.delete(scan.tab);
+  // Of those that stay behind, only the newest may be over MAP_ALL.
+  let room = MAP_ALL;
+  [...srcS.kept].reverse().forEach(([id, { maps }], i) => {
+    for (const m of maps.list) for (const f of m.files) room -= f.size || 0;
+    if (i && room < 0) srcS.kept.delete(id);
+  });
+  if (!own || own.page !== scan.page) return;
+  scan.maps = own.maps;
+  srcS.open = own.open;
+  srcS.at = own.at;
+}
+
 // texts: one map, or those of all modules in a bundle that has one for each.
 function fillMap(map, texts, base) {
   const got = texts.map((t) => DFOriginals.read(t, base));
@@ -161,13 +203,20 @@ async function mapOf(f, id, scan) {
 }
 
 async function readMap(map, maps, scan) {
+  const was = map.state;
   map.state = 'busy';
+  let bytes, error;
   try {
-    const { bytes } = await fetchWhole(map.url, scan);
+    ({ bytes } = await fetchWhole(map.url, scan));
+  } catch (e) {
+    error = e.message.replace(/\.$/, '');
+  }
+  // With another tab in front, what came can be that page's answer.
+  if (!mapsHere(maps)) map.state = was;
+  else if (error) Object.assign(map, { state: 'failed', why: error });
+  else {
     maps.bytes += bytes.length;
     fillMap(map, [new TextDecoder().decode(bytes)], map.url);
-  } catch (e) {
-    Object.assign(map, { state: 'failed', why: e.message.replace(/\.$/, '') });
   }
 }
 
@@ -183,6 +232,7 @@ async function lookForMaps() {
       while (next < list.length && live()) {
         const n = next++;
         await work(list[n], n);
+        if (!mapsHere(maps)) return;
         maps.done++;
         srcS.tell(true);
       }
@@ -195,11 +245,10 @@ async function lookForMaps() {
   if (off.length) await ensureOrigins(off);
   const found = [];
   await each(files, 4, async (f, n) => {
-    try {
-      found[n] = await mapOf(f, n, scan);
-    } catch (e) {
-      maps.missed.push(f.name + ' (' + e.message.replace(/\.$/, '') + ')');
-    }
+    const { map, error } = await mapOf(f, n, scan).then((m) => ({ map: m }), (e) => ({ error: e }));
+    if (!mapsHere(maps)) return;
+    if (error) maps.missed.push(f.name + ' (' + error.message.replace(/\.$/, '') + ')');
+    else found[n] = map;
   });
   // Two files can name one map.
   const seen = new Set();
@@ -225,8 +274,8 @@ async function askForMap(map) {
   map.state = 'busy';
   srcS.tell();
   if (offPage(map.url, scan)) await ensureOrigins([map.url]);
+  map.state = was;
   if (mapsHere(maps)) await readMap(map, maps, scan);
-  else map.state = was;
   if (mapsHere(maps)) srcS.tell();
 }
 
@@ -382,11 +431,11 @@ registerTab('sources', 'Sources', async (v) => {
     const over = saveTop.getBoundingClientRect().bottom - row.getBoundingClientRect().top;
     if (row === document.activeElement && over > 0) $('main').scrollTop -= over;
   }
-  // The folder the keyboard is on, or the one around its file.
+  // The folder the keyboard is on, or the one around its file. Nothing on a row that has no files yet.
   function folderHere() {
     const x = rows.find((r) => r.key === srcS.at);
-    const own = x && (x.count ? x : rows.find((r) => r.key === x.parent));
-    return own && own.count ? own : null;
+    if (!x || x.count) return x || null;
+    return x.file || x.more ? rows.find((r) => r.key === x.parent) : null;
   }
   let listed = []; // the files a filter leaves
   const saveFolder = h('button', { id: 'src-save-folder', on: { click: () => { const x = folderHere(); saveAll.focus(); saveFiles(DFSave.inside(x), { cut: DFSave.cutOf(x), what: x.label }); } } });
@@ -398,8 +447,9 @@ registerTab('sources', 'Sources', async (v) => {
   function saves() {
     const x = folderHere();
     saveBar.hidden = !srcS.scan;
+    at.hidden = !srcS.scan || !listed.length;
     saveFolder.disabled = !x || !!srcS.save;
-    saveFolder.textContent = 'Save ' + (x ? x.label : 'a folder') + ' as ZIP';
+    saveFolder.textContent = 'Save ' + (!x ? 'a folder' : x.label === 'This page' ? 'this page' : x.label) + ' as ZIP';
     saveFolder.title = x ? x.title || x.label : 'Click a folder in the list first';
     saveAll.disabled = !srcS.save && !listed.length;
     saveAll.textContent = srcS.save ? 'Stop' : narrowed() ? 'Save the ' + listed.length + ' found as ZIP' : 'Save all as ZIP';
@@ -709,7 +759,7 @@ registerTab('sources', 'Sources', async (v) => {
       next = false;
       // The list of the same address stays until the new one is there.
       if (!srcS.scan || srcS.scan.tab !== DF.state.tabId || srcS.scan.page !== DFSite.norm(DF.state.url)) {
-        srcS.scan = null;
+        putAway();
         srcS.open.clear();
         srcS.found.clear();
         srcS.at = '';
@@ -727,6 +777,7 @@ registerTab('sources', 'Sources', async (v) => {
         const scan = await scanSources();
         // The maps stay with the address, also when the page was loaded again: the user asks for new ones.
         if (srcS.scan && srcS.scan.page === scan.page) scan.maps = srcS.scan.maps;
+        else takeBack(scan);
         srcS.scan = scan;
         kinds();
         if (!next) {
@@ -734,7 +785,7 @@ registerTab('sources', 'Sources', async (v) => {
           follow(of === srcS.scan.of);
         }
       } catch (e) {
-        srcS.scan = null;
+        putAway();
         if (srcS.view) closeFile();
         count.textContent = '';
         if (!next) clear(list).append(h('div', { class: 'card sev-error', role: 'alert' }, e.message));
@@ -783,3 +834,24 @@ registerTab('sources', 'Sources', async (v) => {
     await read();
   }
 });
+
+// The palette's ways into the tab. They open the list and put the keyboard there; the click stays with the user.
+async function goInSources(find) {
+  srcS.view = null;
+  show('sources');
+  for (let i = 0; i < 100 && DF.state.tab === 'sources' && !$('#src-list .sev-error'); i++) {
+    const el = find();
+    if (el) return el.focus();
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+registerCommand('sources-find', 'Sources: find a file of this page', () => goInSources(() => $('#src-filter')), '', 'script stylesheet css js image font code viewer search filter');
+registerCommand('sources-maps', 'Sources: original files from source maps', () => {
+  srcS.text = srcS.kind = '';
+  return goInSources(() => {
+    const row = $('#src-tree .src-maps');
+    if (row && row.getAttribute('aria-expanded') === 'false') row.click();
+    return $('#src-tree .src-ask') || row;
+  });
+}, '', 'typescript scss vue svelte jsx webpack sourcemap unminify');
+registerCommand('sources-zip', 'Sources: save the files of this page as a ZIP', () => goInSources(() => $('#src-save-all:enabled')), '', 'download folder code');

@@ -84,6 +84,12 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       });
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > original files', ...v });
       await panel.click('.src-maps');
+      // A page that cannot be read: the reason only.
+      await panel.evaluate(async () => { window.realCall = window.call; window.call = async () => { throw new Error(NO_ACCESS_MSG); }; document.querySelector('#src-read').click(); });
+      await panel.waitForSelector('#src-list .sev-error');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > page that cannot be read', ...v });
+      await panel.evaluate(() => { window.call = window.realCall; document.querySelector('#src-read').click(); });
+      await panel.waitForSelector('.src-maps');
     }
   }
   // The AI answer card on the CSS tab, with a checked answer, then with its Checks list open. It needs a

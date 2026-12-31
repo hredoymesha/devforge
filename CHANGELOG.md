@@ -157,7 +157,8 @@ Not released yet.
   in their folders, to read in the same way. An open file can be saved as the server sent it or pretty
   printed, and it and its address can be copied. One folder, or every file, can be saved as a ZIP; its
   README names what could not be read. Nothing is downloaded until you open or save a file, or look for
-  source maps.
+  source maps. The original files stay listed when you switch to another browser tab and come back. The
+  command palette can go to the file filter, the original files and the ZIP button.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at
@@ -233,6 +234,14 @@ Not released yet.
 - Inspect keeps its search text and mode, and the AI tab its question and last answer, when you go to
   another tab and come back. An answer still being written when you left is asked for again when you
   return. When the page navigates the answer goes, since it was about the old page; the question stays.
+
+### Known limits
+- Sources: a line over 2,000 characters is shown in pieces, marked in the number column, unless Wrap is on.
+  Copying gives the real line.
+- Sources and Site: while the Secrets check reads a very big ZIP (over 100 MB), the panel does not answer
+  for a few seconds.
+- Sources: original files are listed only after you ask for them, and only where the site gives source maps.
+  Pages of the browser itself, such as a new tab, cannot be read.
 
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 82 cases with known answers, an answer

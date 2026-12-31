@@ -1487,7 +1487,7 @@ async function main() {
         return { n: all.length, adjacent: all.length === 2 && all[0].nextElementSibling === all[1], ids: new Set(all.map((e) => e.dataset.dfBuild)).size };
       });
       check('Duplicate puts a copy right below the section', dup.n === 2 && dup.adjacent && dup.ids === 2, JSON.stringify(dup));
-      check('the copy is listed', (await panel.locator('#build-list tr', { hasText: 'Hero' }).count()) === 2);
+      check('the copy is listed', await settled(panel, () => [...document.querySelectorAll('#build-list tr')].filter((r) => /Hero/i.test(r.textContent)).length === 2, null, 4000));
       await panel.click('#build-undo');
       await settle();
       check('Undo takes the copy away', (await heroAt()).n === 1 && (await panel.locator('#build-list tr', { hasText: 'Hero' }).count()) === 1);
@@ -9055,6 +9055,348 @@ async function main() {
       check('no page errors with source maps', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
+    if (run('SourcesKeep')) {
+      // Sources tab: the original files stay with their page while other tabs of the browser are in front.
+      const port = fx.demo.port;
+      const base = `http://127.0.0.1:${port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, base + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(base + 'originals');
+      await target.waitForFunction(() => window.ready === true);
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
+      target.on('request', log);
+      panel.on('request', log);
+      const at = (page, p = panel) => settled(p, (w) => srcS.scan && srcS.scan.page.endsWith(w) && document.querySelector('#src-tree .src-row') && !document.querySelector('#src-list .spin'), page, 8000);
+      const rows = (p = panel) => p.evaluate(() => [...document.querySelectorAll('#src-tree .src-row')].map((r) => r.getAttribute('aria-level') + ({ true: '-', false: '+' }[r.getAttribute('aria-expanded')] || ' ') + r.querySelector('.src-name').textContent + ' | ' + r.querySelector('.src-facts').textContent).join('\n'));
+      const press = (what, p = panel) => p.evaluate((w) => { const r = [...document.querySelectorAll('#src-tree .src-row')].find((x) => x.querySelector('.src-name').textContent === w || (w === 'ask' && x.classList.contains('src-ask')) || (w === 'maps' && x.classList.contains('src-maps'))); if (r) r.click(); return !!r; }, what);
+      const openMaps = (p = panel) => p.evaluate(() => { const r = document.querySelector('.src-maps[aria-expanded="false"]'); if (r) r.click(); });
+      const done = (p = panel) => settled(p, () => srcS.scan && srcS.scan.maps && !srcS.scan.maps.busy, null, 12000);
+      const label = (p = panel) => p.evaluate(() => (document.querySelector('.src-ask .src-name') || {}).textContent);
+      const look = async (p = panel) => { await openMaps(p); await press('ask', p); await done(p); };
+      const read = () => asked.filter((x) => /\/orig\//.test(x)).join(' ');
+      const fresh = /^Look in \d+ scripts and stylesheets$/;
+
+      await panel.evaluate(() => show('sources'));
+      await at('/originals');
+      await look();
+      await press('app.js');
+      await press('shop/');
+      await panel.evaluate(() => [...document.querySelectorAll('.src-map')].find((r) => /app\.js/.test(r.textContent)).focus());
+      const before = await rows();
+      check('the original files are listed to begin with', /Original sources \(maps\) \| 16 files/.test(before) && /shop\//.test(before), before);
+
+      // Another tab of the browser and back.
+      const other = await env.ctx.newPage();
+      await other.goto(base + 'src/frame.html');
+      asked.length = 0;
+      const away = async () => { await other.bringToFront(); return at('/src/frame.html'); };
+      const home = async () => { await target.bringToFront(); return at('/originals'); };
+      check('another browser tab shows its own files', (await away()) && !/app\.css/.test(await rows()), await rows());
+      await home();
+      check('back in the first tab its original files are there, with the same rows open', (await rows()) === before, await rows());
+      check('and nothing of them was downloaded again', !read(), read());
+      check('the row does not say that the page was loaded again', (await label()) === 'Look again', await label());
+      check('the row the keyboard was on is the one Tab goes to', /^app\.js/.test(await panel.evaluate(() => document.querySelector('#src-tree [tabindex="0"]').textContent)));
+      await panel.evaluate(() => [...document.querySelectorAll('.src-row')].find((r) => /^away\.js/.test(r.querySelector('.src-name').textContent) && r.classList.contains('src-map')).click());
+      for (const dir of await panel.evaluate(() => { const all = [...document.querySelectorAll('#src-tree .src-row')]; return all.slice(all.findIndex((r) => /^away\.js/.test(r.textContent) && r.classList.contains('src-map')) + 1).filter((r) => r.matches('.src-folder[aria-expanded="false"]')).map((r) => r.querySelector('.src-name').textContent).slice(0, 1); })) await press(dir);
+      await press('index.ts');
+      await settled(panel, () => document.querySelector('.code-row'), null, 5000);
+      const text = await panel.evaluate(() => [...document.querySelectorAll('.code-row')].map((r) => r.lastChild.textContent).join('\n'));
+      check('a file of the kept list opens without a request', text === 'without the cookie' && !read(), text + ' ' + read());
+      await panel.click('#src-back');
+      const now = await rows();
+      for (let i = 0; i < 4; i++) {
+        await other.bringToFront();
+        await target.bringToFront();
+      }
+      await home();
+      await panel.waitForTimeout(500);
+      check('nor are they lost when tabs change fast', (await rows()) === now && !read(), (await rows()) + read());
+
+      // The tab changes right after the page behind gave its first answer.
+      await away();
+      await panel.evaluate(() => {
+        window.realCall = window.call;
+        const from = DF.state.tabId;
+        window.call = async (name, ...rest) => {
+          const r = await window.realCall(name, ...rest);
+          while (name === 'siteResources' && DF.state.tabId === from) await new Promise((next) => setTimeout(next, 20));
+          return r;
+        };
+      });
+      await panel.click('#src-read');
+      await home();
+      await settled(panel, () => /originals$/.test(srcS.scan.page), null, 4000);
+      await panel.waitForTimeout(300);
+      await panel.evaluate(() => (window.call = window.realCall));
+      check('nor when one reading began in the other tab', (await rows()) === now && !read(), (await rows()) + read());
+
+      // Another tab of the panel is open while the browser tab changes, and a page nothing can be read on.
+      await panel.evaluate(() => show('tokens'));
+      await other.bringToFront();
+      await panel.waitForTimeout(300);
+      await panel.evaluate(() => show('sources'));
+      await at('/src/frame.html');
+      await panel.evaluate(() => show('tokens'));
+      await target.bringToFront();
+      await panel.waitForTimeout(300);
+      await panel.evaluate(() => show('sources'));
+      await home();
+      check('they stay when another DevForge tab was open meanwhile', (await rows()) === now && !read(), await rows());
+      await other.goto('chrome://version');
+      await other.bringToFront();
+      const shut = await settled(panel, () => document.querySelector('#src-list .sev-error'), null, 8000);
+      const bare = await panel.evaluate(() => [...document.querySelectorAll('#src-at, #src-saves button')].filter((x) => x.checkVisibility()).map((x) => x.textContent).join());
+      check('a page DevForge cannot read has no hint about a list and no save buttons', shut && bare === '', bare);
+      await home();
+      check('they stay after a page nothing can be read on', (await rows()) === now && !read(), await rows());
+      check('and the hint is back with the list', await panel.isVisible('#src-at'));
+
+      // What else could take the list away.
+      const themes = [];
+      for (let i = 0; i < 3; i++) {
+        await panel.click('#btn-theme');
+        await panel.waitForTimeout(150);
+        themes.push(await rows());
+      }
+      check('a change of theme keeps them', themes.every((x) => x === now) && !read(), themes.find((x) => x !== now));
+      await target.evaluate(() => { const f = document.createElement('iframe'); f.src = '/demo/src/frame.html'; document.body.append(f); });
+      // Chrome says nothing to the panel about it, so "Read again" adds it.
+      await target.waitForFunction(() => { const d = document.querySelector('iframe[src$="frame.html"]').contentDocument; return d && d.readyState === 'complete' && /frame\.html$/.test(d.URL); });
+      await panel.click('#src-read');
+      const late = await settled(panel, () => /Frame: frame\.html/.test(document.querySelector('#src-tree').textContent), null, 8000);
+      check('a frame that loads late joins the list, and they stay', late && /Original sources \(maps\) \| 16 files/.test(await rows()) && (await label()) === 'Look again' && !read(), (await rows()) + read());
+      await target.evaluate(() => { location.hash = 'part'; });
+      await panel.waitForTimeout(500);
+      check('a link to a part of the page keeps them', /\| 16 files/.test(await rows()) && !read(), await rows());
+      await panel.evaluate(() => { window.realScan = window.readFrame; window.readFrame = () => { throw new Error('no'); }; });
+      await panel.evaluate(() => { window.realCall = window.call; window.call = async () => { throw new Error('No response from the page (it may have navigated). Try again.'); }; });
+      await panel.click('#src-read');
+      const failed = await settled(panel, () => document.querySelector('#src-list .sev-error'), null, 4000);
+      await panel.evaluate(() => { window.call = window.realCall; window.readFrame = window.realScan; });
+      await panel.click('#src-read');
+      await at('/originals');
+      check('one reading that fails does not take them away', failed && /\| 16 files/.test(await rows()) && !read(), failed + ' ' + (await rows()));
+      const wide = await env.sw.evaluate((url) => chrome.windows.create({ url }).then((w) => w.id), base + 'src/frame.html');
+      await panel.waitForTimeout(500);
+      await env.sw.evaluate((id) => chrome.windows.remove(id), wide);
+      await home();
+      check('another window keeps them', /\| 16 files/.test(await rows()) && !read(), await rows());
+
+      // The page behind is loaded again, or goes somewhere else.
+      await other.goto(base + 'src/frame.html');
+      await away();
+      await target.reload();
+      await target.waitForFunction(() => window.ready === true);
+      asked.length = 0;
+      await home();
+      check('loaded again behind another tab: they stay and the row says so, as in front', /\| 16 files/.test(await rows()) && (await label()) === 'Look again (the page was reloaded)' && !asked.some((x) => /\.map$/.test(x)), (await label()) + asked);
+      await away();
+      await target.goto(base + 'src/frame.html');
+      await target.goBack();
+      await panel.waitForTimeout(300);
+      await home();
+      await openMaps();
+      check('a page that went somewhere else behind another tab and came back is asked anew', fresh.test(await label()), await label());
+      await look();
+      await target.goto(base + 'src/frame.html');
+      await at('/src/frame.html');
+      await away();
+      await target.bringToFront();
+      await panel.waitForTimeout(300);
+      await target.goto(base + 'originals');
+      await at('/originals');
+      await openMaps();
+      check('so is one that did it in front', fresh.test(await label()), await label());
+
+      // Chrome puts a tab behind to sleep to save memory, which gives it a new id. An older Chrome closes when that
+      // happens to a tab Playwright holds.
+      if ((await panel.evaluate(() => Number(/Chrome\/(\d+)/.exec(navigator.userAgent)[1]))) >= 158) {
+        const sleeper = await env.sw.evaluate((url) => chrome.tabs.create({ url }).then((t) => t.id), base + 'originals?asleep');
+        await at('/originals?asleep');
+        await look();
+        const awake = await panel.evaluate(() => srcS.scan.maps.list.length);
+        const sleep = (id) => env.sw.evaluate((n) => chrome.tabs.discard(n).then((t) => t.id), id);
+        await away();
+        const slept = await sleep(sleeper);
+        asked.length = 0;
+        await env.sw.evaluate((id) => chrome.tabs.update(id, { active: true }), slept);
+        await at('/originals?asleep');
+        const woke = [await label(), await panel.evaluate(() => (srcS.scan.maps ? srcS.scan.maps.list.length : 0))];
+        check('a tab that Chrome put to sleep has them when it wakes', awake === 12 && woke.join() === 'Look again (the page was reloaded),12' && !asked.some((x) => /\.map$/.test(x)), sleeper + ' ' + slept + ' ' + awake + ' ' + woke);
+        await panel.evaluate(() => show('tokens'));
+        await other.bringToFront();
+        await settled(panel, () => /src\/frame\.html$/.test(DF.state.url), null, 4000);
+        const again = await sleep(slept);
+        await env.sw.evaluate((id) => chrome.tabs.update(id, { active: true }), again);
+        await settled(panel, () => /asleep$/.test(DF.state.url), null, 4000);
+        await panel.evaluate(() => show('sources'));
+        await at('/originals?asleep');
+        check('also when another DevForge tab was open', (await panel.evaluate(() => (srcS.scan.maps ? srcS.scan.maps.list.length : 0))) === 12, await label());
+        await target.bringToFront();
+        await env.sw.evaluate((id) => chrome.tabs.remove(id), again);
+        await at('/originals');
+      }
+
+      // Left in the middle of the reading.
+      await target.goto(base + 'orig-slow');
+      await at('/orig-slow');
+      await openMaps();
+      await press('ask');
+      await settled(panel, () => srcS.scan.maps && srcS.scan.maps.done > 1, null, 5000);
+      await away();
+      await panel.waitForTimeout(1500);
+      await target.bringToFront();
+      await at('/orig-slow');
+      const half = [await label(), await panel.evaluate(() => JSON.stringify([srcS.scan.maps && [srcS.scan.maps.busy, srcS.scan.maps.missed.length, srcS.scan.maps.list.filter((m) => m.state === 'failed' || m.state === 'busy').length], [...document.querySelectorAll('.src-note')].map((x) => x.textContent)]))];
+      check('left while it reads, it stops, says so on return and blames no file', half[0] === 'Look again' && half[1] === '[[false,0,0],["Stopped before every file was looked at."]]', half.join(' '));
+      await press('ask');
+      await done();
+      check('and the next look finds all', /Original sources \(maps\) \| 12 files/.test(await rows()), await rows());
+
+      // A file that fails because its tab is no longer in front is not one that has no map.
+      const leftWith = async (part) => {
+        await panel.evaluate((w) => {
+          window.realFetch = window.fetchPageFile;
+          const from = DF.state.tabId;
+          window.fetchPageFile = async (url, ...rest) => {
+            if (!url.endsWith(w)) return window.realFetch(url, ...rest);
+            window.held = true;
+            while (DF.state.tabId === from) await new Promise((r) => setTimeout(r, 20));
+            throw new Error('HTTP 403');
+          };
+        }, part);
+        await press('ask');
+        await settled(panel, (all) => window.held && srcS.scan.maps.done >= srcS.scan.maps.all - all, 1, 8000);
+        await away();
+        await home2();
+        await panel.evaluate(() => { window.fetchPageFile = window.realFetch; window.held = false; });
+        return panel.evaluate(() => JSON.stringify([srcS.scan.maps.missed.length, srcS.scan.maps.list.filter((m) => m.state !== 'read').map((m) => m.name + ' ' + m.state), [...document.querySelectorAll('.src-note')].map((x) => x.textContent)]));
+      };
+      const home2 = async () => { await target.bringToFront(); return at('/orig-slow'); };
+      const [script, itsMap] = [await leftWith('/slow-11.js'), await leftWith('/slow-11.map')];
+      check('a script that could not be read because of that is not blamed', /^\[0,/.test(script) && /"Stopped before every file was looked at\."/.test(script), script);
+      check('nor is a map, which waits for the next look', itsMap === '[0,["slow-11.js waiting"],["Stopped before every file was looked at."]]', itsMap);
+
+      // An answer that comes late is about the tab it was asked in.
+      await panel.evaluate((url) => { window.slowAnswer = call('fetchInPage', url, 1e6, 9000); }, base + 'orig/late.js');
+      await panel.waitForTimeout(100);
+      await away();
+      const own = () => panel.evaluate(() => docOrigin.get(DF.state.tabId));
+      const mine = await own();
+      const came = await panel.evaluate(() => window.slowAnswer.then((r) => r.ok));
+      check('a late answer from the tab behind does not pass for the page in front', came && mine === (await own()) && mine === (await other.evaluate(() => performance.timeOrigin)), mine + ' ' + (await own()));
+      await home2();
+
+      // The command palette goes to the parts of the tab, and clicks nothing for the user.
+      const go = async (words) => {
+        await panel.keyboard.press('Control+k');
+        await panel.fill('#pal-input', words);
+        const first = await panel.textContent('#pal-list li');
+        await panel.keyboard.press('Enter');
+        await panel.waitForTimeout(150);
+        await settled(panel, () => document.querySelector('#src-filter') && document.activeElement !== document.body, null, 5000);
+        return first + ' | ' + (await panel.evaluate(() => document.activeElement.id || document.activeElement.className));
+      };
+      await target.goto(base + 'originals');
+      await at('/originals');
+      await panel.fill('#src-filter', 'nothing has this name');
+      await panel.evaluate(() => show('tokens'));
+      asked.length = 0;
+      const ways = [await go('typescript'), await go('source save zip'), await go('find a file of this page')];
+      await openMaps();
+      check('the palette goes to the original files, the ZIP button and the filter', ways[0] === 'Sources: original files from source maps | src-row src-ask' && /^Sources: save the files of this page as a ZIP *\| src-save-all$/.test(ways[1]) && /^Sources: find a file of this page *\| src-filter$/.test(ways[2]), ways.join('\n'));
+      check('and starts nothing by itself', !asked.length && fresh.test(await label()) && (await panel.evaluate(() => !srcS.save && srcS.text === '')), asked.join(' ') + (await label()));
+      await panel.evaluate(() => [...document.querySelectorAll('#src-tree .src-file')][0].click());
+      const overFile = await go('typescript');
+      check('also from an open file, back to the list', overFile === ways[0] && (await panel.isHidden('#src-view')), overFile);
+      await target.goto('chrome://version');
+      await settled(panel, () => document.querySelector('#src-list .sev-error'), null, 8000);
+      await go('typescript');
+      check('on a page DevForge cannot read it shows why', await panel.isVisible('#src-list .sev-error'));
+      await target.goto(base + 'orig-slow');
+      await at('/orig-slow');
+      await look();
+
+      // Memory: a closed tab, and more than the limit.
+      const held = () => panel.evaluate(() => (srcS.kept ? srcS.kept.size : -1));
+      await away();
+      const one = await held();
+      await target.close();
+      const gone = await settled(panel, () => srcS.kept && srcS.kept.size === 0, null, 4000);
+      check('a closed tab takes its original files with it', one === 1 && gone, one + ' ' + (await held()));
+      const tabs = [];
+      for (let i = 0; i < 3; i++) {
+        const t = await env.ctx.newPage();
+        tabs.push(t);
+        await t.goto(base + 'orig-slow?n=' + i);
+        await t.bringToFront();
+        await at('/orig-slow?n=' + i);
+        await look();
+        await panel.evaluate(() => srcS.scan.maps.list.forEach((m) => m.files.forEach((f) => (f.size = 2.2e6))));
+      }
+      await away();
+      const most = await held();
+      await tabs[2].bringToFront();
+      await at('/orig-slow?n=2');
+      const newest = await rows();
+      await tabs[0].bringToFront();
+      await at('/orig-slow?n=0');
+      await openMaps();
+      check('of several tabs the newest are kept, up to 50 MB together', most === 1 && /\| 12 files/.test(newest) && fresh.test(await label()), most + ' ' + (await label()) + '\n' + newest);
+      const third = await env.sw.evaluate((url) => chrome.tabs.query({}).then((all) => all.find((t) => t.url === url).id), base + 'orig-slow?n=2');
+      await look();
+      await panel.evaluate(() => srcS.scan.maps.list.forEach((m) => m.files.forEach((f) => (f.size = 2.2e6))));
+      await tabs[2].bringToFront();
+      await at('/orig-slow?n=2');
+      await panel.evaluate(() => srcS.scan.maps.list.forEach((m) => m.files.forEach((f) => (f.size = 5e6))));
+      await tabs[0].bringToFront();
+      await at('/orig-slow?n=0');
+      await panel.waitForTimeout(300);
+      const alone = await held();
+      check('one that is over 50 MB by itself is kept', alone === 1, alone);
+      await tabs[0].close();
+      await away();
+      await panel.waitForTimeout(300);
+      const left = await panel.evaluate(() => [...srcS.kept.keys()].join());
+      check('a tab closed in front is not kept, and pushes no other out', left === String(third), left + ' ' + third);
+      await tabs[1].close();
+      await tabs[2].close();
+
+      // Should the news of another page be missed, the address decides.
+      await other.goto(base + 'originals');
+      await other.bringToFront();
+      await at('/originals');
+      await panel.evaluate(() => {
+        const maps = { of: 'x', busy: false, done: 0, all: 0, list: [], missed: [], bytes: 0 };
+        srcS.kept.set(DF.state.tabId, { page: location.href, maps, open: new Map(), at: '' });
+        srcS.scan = null;
+      });
+      await panel.click('#src-read');
+      await at('/originals');
+      await openMaps();
+      check('what was kept for another address is not shown', fresh.test(await label()) && (await held()) === 0, await label());
+      await other.goto(base + 'src/frame.html');
+
+      // Two panels.
+      const two = await openPanel(env, base + 'originals');
+      await two.panel.evaluate(() => show('sources'));
+      await at('/originals', two.panel);
+      await look(two.panel);
+      await other.bringToFront();
+      await at('/src/frame.html');
+      check('two panels keep their own', /\| 16 files/.test(await rows(two.panel)) && (await held()) === 0, await held());
+      await two.panel.close();
+      await two.target.close();
+      const saved = await env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      check('nothing of them is saved', !/cart\.ts|webpack:|orig\//.test(saved), saved.slice(0, 300));
+      check('no page errors with kept lists', errors.length === 0, errors.join(' | '));
+      await other.close();
+      await panel.close();
+    }
     if (run('SourcesSave')) {
       // Sources tab: one file saved as it came or pretty-printed, a folder or everything as a ZIP, copy.
       const port = fx.demo.port;
@@ -9090,6 +9432,14 @@ async function main() {
       await listed('/demo/save');
       const bar = () => panel.evaluate(() => [...document.querySelectorAll('#src-save-bar button')].map((b) => b.textContent + (b.disabled ? ' (off)' : '')).join(', '));
       check('the list offers everything as a ZIP, and a folder once one is chosen', (await bar()) === 'Save a folder as ZIP (off), Save all as ZIP', await bar());
+      const onRow = async (cls) => { await panel.evaluate((c) => document.querySelector(c).focus(), cls); return bar(); };
+      const pageRow = await onRow('.src-frame');
+      const groupRow = await onRow('.src-maps');
+      await press('Original sources (maps)');
+      const askRow = await onRow('.src-ask');
+      await press('Original sources (maps)');
+      check('the row of the page reads well on the button', pageRow === 'Save this page as ZIP, Save all as ZIP', pageRow);
+      check('a row that holds no files yet offers no folder', groupRow === 'Save a folder as ZIP (off), Save all as ZIP' && askRow === groupRow, groupRow + ' ' + askRow);
       await openAll();
       await press('js/');
       const chosen = await bar();
@@ -9317,7 +9667,9 @@ async function main() {
       await panel.evaluate(() => show('tokens'));
       await target.goForward();
       await settled(panel, () => DF.state.url.endsWith('/demo/save'), null, 4000);
-      // A file that was on its way in the page is asked for once more, by the panel.
+      // A file that was on its way in the page is asked for once more, by the panel. The news of the last ones
+      // that began can come a moment after the new address.
+      await panel.waitForTimeout(200);
       const begun = asked.splice(0);
       await panel.waitForTimeout(1500);
       const ended = await panel.evaluate(() => !srcS.save && srcS.said);

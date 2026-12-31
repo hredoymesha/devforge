@@ -7,10 +7,11 @@ const CAPS = [
     ['Stylesheets and files from other sites', 'Only for sites you allow; otherwise the browser blocks them (CORS).'],
     ['Blocking, mocking, delaying and redirecting requests', 'Only requests made by page scripts (fetch, XHR, beacon), while capture is on. Set them in Network → Interception rules.'],
     ['Request bodies and headers', 'Only after you turn capture on. Earlier requests, and ones the browser makes itself, show timing only.'],
+    ['Files of the page and their original sources', 'The Sources tab lists and opens them. Original files only when the site gives source maps, and only after you ask for them.'],
     ['Frames and shadow DOM', 'Same-site frames and open shadow roots only.'],
   ]],
   ['Only in some cases', [
-    ['Real :hover and :focus, console capture, full source maps, blocking images and styles', 'These need the debugger permission, which DevForge does not ask for. It offers emulation or paste-in instead.'],
+    ['Real :hover and :focus, console capture, blocking images and styles', 'These need the debugger permission, which DevForge does not ask for. It offers emulation or paste-in instead.'],
     ['Reading AI replies by itself', 'There is no API or scraping. You paste the reply.'],
   ]],
   ['Not possible in an extension', [
