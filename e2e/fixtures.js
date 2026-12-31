@@ -494,6 +494,15 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p === '/demo/find-slow') return html(res, '<!doctype html><title>Slow</title>' + [1, 2, 3, 4].map((i) => '<script src="/demo/find/trap-' + i + '.js"></script>').join('') + '<script src="/demo/find/a.js"></script>');
       if (p === '/demo/find-many') return html(res, '<!doctype html><title>Many</title>' + Array.from({ length: 12 }, (_, i) => '<script src="/demo/find/many-' + i + '.js"></script>').join(''));
       if (p === '/demo/find-big') return html(res, '<!doctype html><title>Big</title>' + Array.from({ length: 30 }, (_, i) => '<script src="/demo/find/big-' + i + '.js"></script>').join(''));
+      if (p === '/demo/find-more') return html(res, '<!doctype html><title>More</title>' + ['shop.js', 'keys.js', 'long.js', 'thin.js'].map((x) => '<script src="/demo/find/' + x + '"></script>').join(''));
+      if (p === '/demo/find/shop.js') return text(res, 'window.shop = "needle";\n//# sourceMappingURL=shop.js.map', js);
+      if (p === '/demo/find/shop.js.map') {
+        const map = { version: 3, sources: ['webpack://shop/./src/cart.ts', 'webpack://shop/./src/index.ts', 'webpack://shop/./lib/index.ts', 'webpack://shop/./src/gone.ts'], sourcesContent: ['type Needle = string;\nconst needle: Needle = "' + FAKE.stripe + '";\n', 'import "./cart"; // needle\n', 'export {}; // needle\n', null], names: [], mappings: 'AAAA' };
+        return void setTimeout(() => text(res, JSON.stringify(map), 'application/json'), 500);
+      }
+      if (p === '/demo/find/keys.js') return text(res, 'let password = "' + FAKE.stripe.slice(8) + '", needle = 1;\nlet needle2 = "' + FAKE.stripe + '";\nlet needle3 = `a`;\n', js);
+      if (p === '/demo/find/long.js') return text(res, Array.from({ length: 3000 }, (_, i) => (i % 1000 === 499 ? 'let Zebra' + i + ' = 1;' : 'step(' + i + ');')).join('\n'), js);
+      if (p === '/demo/find/thin.js') return text(res, Array.from({ length: 900 }, (_, i) => (i % 300 === 150 ? 'if(a){zebra(' + i + ')}' : 'f(' + i + ');')).join(''), js);
       if (p === '/demo/find/main.css') return text(res, '.needle {\n  color: red;\n}\n', 'text/css');
       if (p === '/demo/find/a.js') return text(res, 'let a = 1;\r\nlet needles = [];\r\n' + 'call();\r\n'.repeat(300) + 'let needle = "NEEDLE";\r\n' + 'end();\r\n'.repeat(300), js);
       if (p === '/demo/find/min.js') return text(res, 'function f(a,b){return a?b:0}'.repeat(3000) + 'var needle=1;' + 'function g(a,b){return a?b:0}'.repeat(3000), js);

@@ -93,16 +93,19 @@ const leftNote = (files, safe) => {
 const startWith = (safe) => (safe.some((f) => f.path === 'README.md') ? ' Start with README.md.' : '');
 
 // One text, or the bytes of one file: a single exported file or an AI prompt. Returns what to use, or null on
-// cancel.
-async function guardText(text, name) {
-  const result = DFExportGuard.scan([{ path: name, data: text }]);
+// cancel. known, for a text made of pieces of files, in which a value can have lost its shape: findings: what was
+// found in the whole files, write(choice, found): the text for that choice.
+async function guardText(text, name, known) {
+  const result = DFExportGuard.scan([{ path: name, data: known ? known.write('mask', []) : text }]);
+  if (known) result.findings.unshift(...known.findings);
   if (!result.findings.length) return text;
   const choice = await guardDialog(result, { allowOmit: false });
   if (!choice) {
     toast('Cancelled. Nothing was saved or copied.');
     return null;
   }
-  return choice === 'mask' ? DFExportGuard.mask(text) : text;
+  const out = known ? known.write(choice, result.findings.map(DFExportGuard.describe)) : text;
+  return choice === 'mask' ? DFExportGuard.mask(out) : out;
 }
 
 // A text download that has passed the check. Non-text data is saved as it is.

@@ -192,6 +192,21 @@ original-sources/<script>/   original files from source maps, when they were rea
 - **Save as served** in an open file gives its exact bytes. **Save pretty-printed** gives the same code with
   line breaks and spaces, under a name that ends in `.pretty.js`, `.pretty.css` and so on.
 
+## Sources → Search results
+
+**Save as Markdown** and **Save as JSON**, above the results of a search, save what is listed: the page, the
+time, what was searched for and how, how much was found, what was not searched and why, and for each file its
+address and its results, each with its line and the piece of code round it. The buttons wait while a search
+runs. Of more than 5,000 results the first 5,000 are in the file, and it says how many more there are.
+
+The Secrets check works on the whole text of each file while it is searched, not on the short pieces: a key
+that is cut off in a piece, or has lost the `password = ` in front of it, is still found and masked. When what
+you searched for is most of a key itself, a masked file does not repeat it.
+
+The JSON has `kind: "devforge-search-results"`, `page`, `savedAt`, `search` (`text`, `regex`, `matchCase`,
+`wholeWord`), `results`, `listed`, `filesSearched`, `filesInAll`, `notes`, `files` (each with `name`, `from`,
+`results` and `listed`: `line`, `before`, `match`, `after`) and, when something was found, `secretsCheck`.
+
 ## Site → Mirror this site
 
 Copies pages of the site in the open tab into one ZIP. Tick "I own this site, or I have permission to copy
@@ -313,7 +328,7 @@ and asks what to do:
 - "Leave those files out" drops every file that has a match (ZIPs only).
 - "Cancel" saves nothing.
 
-Unless you cancel, the ZIP also contains `_devforge-secrets.md`, which lists the same kind, file and
+Unless you cancel, a ZIP also contains `_devforge-secrets.md`, which lists the same kind, file and
 line. The files that describe the export (README, overview, report, manifest) list what is in the ZIP
 after the check, and the README and the overview say what it did.
 

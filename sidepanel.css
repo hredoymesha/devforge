@@ -778,8 +778,16 @@ th.sortable:hover {
 #src-find-form > .row {
   margin: var(--s2) 0 0;
 }
-#src-find-said {
+#src-find-said,
+#src-find-notes {
   overflow-wrap: anywhere;
+}
+#src-seek {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+#src-seek-said {
+  font-variant-numeric: tabular-nums;
 }
 .src-facts {
   display: flex;

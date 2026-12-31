@@ -247,12 +247,19 @@ function measure() {
       Object.assign(srcS.scan.find, { state: 'slow', slow: [long, long], of: 'before' });
       srcS.tellFind();
     });
+    // The fields ask for something else now.
+    await panel.fill('#src-find', 'ee');
     await settle();
     note('sources > search results' + tag, w, await panel.evaluate(measure));
     await panel.click('.src-hit');
     await panel.waitForSelector('.code-spot');
+    await panel.fill('#src-seek', 'e');
+    await panel.waitForFunction(() => / of /.test(document.querySelector('#src-seek-said').textContent));
     await settle();
     note('sources > opened result' + tag, w, await panel.evaluate(measure));
+    await panel.evaluate(() => { document.querySelector('#src-seek-said').textContent = '99,999 of 100,000+, after the rows that are shown'; });
+    await settle();
+    note('sources > find in this file' + tag, w, await panel.evaluate(measure));
     await panel.click('#src-back');
     await panel.click('#src-find-back');
     await panel.check('#src-find-regex');

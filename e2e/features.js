@@ -10046,6 +10046,225 @@ async function main() {
       await panel.close();
       await target.close();
     }
+    if (run('SourcesFindMore')) {
+      // Sources tab: original files in a search, its results as a file, the note about an earlier search, and
+      // "Find in this file".
+      const site = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'find-more');
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const asked = [];
+      panel.on('request', (r) => /^http/.test(r.url()) && asked.push(r.url()));
+      target.on('request', (r) => asked.push(r.url()));
+      const listed = (part) => settled(panel, (x) => srcS.scan && srcS.scan.page.endsWith(x) && document.querySelector('#src-tree .src-row') && !document.querySelector('#src-list .spin'), part, 10000);
+      const state = (want) => settled(panel, (x) => srcS.scan && srcS.scan.find && srcS.scan.find.state === x && !(srcS.scan.maps && srcS.scan.maps.busy), want, 15000);
+      const words = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); return e && e.checkVisibility() ? e.textContent : ''; }, sel);
+      const look = async (what) => {
+        await panel.fill('#src-find', what);
+        await panel.press('#src-find', 'Enter');
+        await state('done');
+      };
+      const names = () => panel.evaluate(() => [...document.querySelectorAll('.src-found')].map((r) => r.querySelector('.src-name').textContent + ' ' + r.querySelector('.src-facts').textContent).join(', '));
+      const press = (part) => panel.locator('#src-tree .src-row', { hasText: part }).first().click();
+      const stripe = 'sk_' + 'live_a1B2c3D4e5F6g7H8i9J0k1L2';
+      const bits = (shown) => Array.from({ length: stripe.length - 8 - 3 }, (_, i) => stripe.slice(8 + i, 12 + i)).filter((x) => shown.includes(x));
+
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/find-more');
+      await look('needle');
+      check('without the original files the search offers to look for them', (await words('#src-find-maps')) === 'Look in 4 scripts and stylesheets' && (await names()) === 'shop.js 1, keys.js 3', (await words('#src-find-maps')) + '|' + (await names()));
+
+      // The note about an earlier search.
+      const old = () => words('#src-find-old');
+      const OLD = 'These are the results of the earlier search.';
+      const turns = [await old()];
+      await panel.fill('#src-find', 'needle2');
+      turns.push(await old());
+      await panel.fill('#src-find', 'needle');
+      turns.push(await old());
+      for (const id of ['case', 'word', 'regex']) {
+        await panel.click('#src-find-' + id);
+        turns.push(await old());
+        await panel.click('#src-find-' + id);
+        turns.push(await old());
+      }
+      check('when the text or an option differs from the search on show it says so, and stops when they are the same again', turns.join('|') === ['', ...Array(4).fill([OLD + ' Press Search to search again.', ''])].flat().join('|'), turns.join('|'));
+      await panel.fill('#src-find', '');
+      check('it does not ask for a button that waits', (await old()) === OLD, await old());
+      await panel.fill('#src-find', 'needl');
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab and back keeps the note', (await old()).startsWith(OLD), await old());
+      await look('needle');
+      check('a new search takes it away', (await old()) === '', await old());
+
+      // The original files.
+      asked.length = 0;
+      await panel.click('#src-find-maps');
+      const reading = await settled(panel, () => document.querySelector('#src-find-maps').textContent === 'Reading 4 of 5. Click to stop.', null, 3000);
+      await panel.evaluate(() => { document.querySelector('.src-hit').focus(); });
+      const kept = await panel.evaluate(() => (window.row = document.activeElement).textContent);
+      await settled(panel, () => srcS.scan.find.all > 5, null, 10000);
+      await state('done');
+      const full = 'shop.js 1, keys.js 3, shop/src/cart.ts 3, shop/src/index.ts 1, shop/lib/index.ts 1';
+      check('one click reads them and takes them into the search, after the results that are there', reading && (await names()) === full && (await words('#src-find-maps')) === '', reading + ' ' + (await names()) + '|' + (await words('#src-find-maps')));
+      check('those rows stay as they are, with the keyboard on one', await panel.evaluate((t) => window.row.isConnected && document.activeElement === window.row && window.row.textContent === t, kept));
+      check('only the scripts and the map were read for it', asked.length === new Set(asked).size && asked.filter((x) => /\.map$/.test(x)).length === 1, asked.join(' '));
+      check('an original file without its text is named as not searched', /1 original file was not searched: the source map does not hold its text\./.test(await words('#src-find-notes')), await words('#src-find-notes'));
+      check('and the count is right', (await words('#src-find-said')) === '9 results in 5 of 8 files.', await words('#src-find-said'));
+      await press('const needle');
+      await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-spot'), null, 5000);
+      check('a result in an original file opens it at the place', (await panel.evaluate(() => srcS.view.file.path + ' ' + document.querySelector('.code-spot .code-no').textContent)) === 'webpack://shop/./src/cart.ts 2');
+      await panel.click('#src-back');
+      asked.length = 0;
+      await look('needle');
+      check('the next search has them at once, and reads no map again', (await names()) === full && !asked.some((x) => /\.map$/.test(x)), (await names()) + asked.join(' '));
+      await panel.click('#src-find-back');
+      await panel.selectOption('#src-kind', 'source');
+      await look('needle');
+      check('the filter of the list counts for them too', (await names()) === 'shop/src/cart.ts 3, shop/src/index.ts 1, shop/lib/index.ts 1', await names());
+      await panel.click('#src-find-back');
+      await panel.selectOption('#src-kind', '');
+
+      // The results as a file.
+      const save = async (format, choice) => {
+        const [dl] = await Promise.all([panel.waitForEvent('download'), panel.click('#src-find-' + format).then(() => panel.click('#guard-' + choice, { timeout: 5000 }))]);
+        return { name: dl.suggestedFilename(), text: fs.readFileSync(await dl.path(), 'utf8') };
+      };
+      await look('needle');
+      await panel.click('#src-find-md');
+      await panel.waitForSelector('.guard-dialog', { timeout: 5000 });
+      const dialog = await panel.textContent('.guard-dialog');
+      check('the Secrets check asks first, and names kind, file and line only', /found 3 values that look like secrets, in 2 files/.test(dialog) && /Stripe live secret key · shop\/src\/cart\.ts · line 2/.test(dialog) && !bits(dialog).length && !(await panel.locator('#guard-omit').count()), dialog);
+      let saved = 0;
+      panel.on('download', () => saved++);
+      await panel.click('#guard-cancel');
+      await panel.waitForTimeout(400);
+      check('Cancel saves nothing', saved === 0 && !(await panel.locator('.guard-dialog').count()));
+      const md = await save('md', 'mask');
+      check('masked Markdown holds no part of a key, not even of one that is cut off', !bits(md.text).length && /3 values that look like secrets were replaced/.test(md.text) && /- Line 2: `const needle: Needle = "\[REDACTED:stripe-secret\]/.test(md.text), md.text);
+      check('it has the page, the search and every result', /^# Search results\n/.test(md.text) && md.text.includes('- Page: `' + site + 'find-more`') && md.text.includes('- Searched for: `needle`') && (md.text.match(/^- Line /gm) || []).length === 9 && md.text.includes('## `shop/lib/index.ts`') && md.text.includes('``let needle3 = `a`;``'), md.text);
+      check('the name of the file says what it is', /^search-127-0-0-1-[\dT-]+\.md$/.test(md.name), md.name);
+      const json = JSON.parse((await save('json', 'mask')).text);
+      check('masked JSON is the same in JSON', json.kind === 'devforge-search-results' && json.results === 9 && json.files.flatMap((f) => f.listed).length === 9 && json.secretsCheck.found.length === 3 && !bits(JSON.stringify(json)).length, JSON.stringify(json).slice(0, 900));
+      const whole = await save('json', 'keep');
+      check('kept, the values stay and the file warns', whole.text.includes(stripe) && /3 values that look like secrets are still in this file\. Treat it as sensitive\./.test(whole.text), whole.text.slice(0, 900));
+      await look('Zebra');
+      const [plain] = await Promise.all([panel.waitForEvent('download'), panel.click('#src-find-md')]);
+      check('without a secret it is saved at once', /## `long\.js`/.test(fs.readFileSync(await plain.path(), 'utf8')) && !(await panel.locator('.guard-dialog').count()));
+      await look('qqqq');
+      check('no result, nothing to save', (await panel.isDisabled('#src-find-md')) && (await panel.isDisabled('#src-find-json')));
+
+      // Find in this file.
+      await panel.click('#src-find-back');
+      await panel.fill('#src-filter', 'long');
+      await press('long.js');
+      await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-row'), null, 8000);
+      const inPage = await panel.evaluate(() => { const at = (w) => { getSelection().removeAllRanges(); const yes = window.find(w, false, false, true); getSelection().removeAllRanges(); return yes; }; return [at('step(3)'), at('Zebra2499')]; });
+      check('what the browser itself finds ends with the rows on screen', inPage.join() === 'true,false', inPage.join());
+      const spot = () => panel.evaluate(() => {
+        const row = document.querySelector('.code-spot');
+        const [range] = CSS.highlights.get('code-found');
+        if (!row || !range) return 'none';
+        const live = document.createRange();
+        live.setStart(range.startContainer, range.startOffset);
+        live.setEnd(range.endContainer, range.endOffset);
+        const [a, b] = [live.getBoundingClientRect(), document.querySelector('#src-code').getBoundingClientRect()];
+        const seen = a.top >= b.top && a.bottom <= b.bottom && a.left >= b.left && a.right <= b.right;
+        return row.firstChild.textContent + ' ' + live + ' ' + CSS.highlights.get('code-found').size + ' ' + document.querySelectorAll('.code-spot').length + (seen ? '' : ' (out of sight)');
+      });
+      const has = (want) => settled(panel, (x) => document.querySelector('#src-seek-said').textContent === x, want, 5000);
+      const both = async () => (await words('#src-seek-said')) + '|' + (await spot());
+      await panel.focus('#src-code');
+      await panel.keyboard.press('Control+f');
+      check('Ctrl+F in the open file goes to the field', await panel.evaluate(() => document.activeElement.id === 'src-seek'));
+      check('with nothing in it the arrows wait', (await panel.isDisabled('#src-seek-next')) && (await panel.isDisabled('#src-seek-prev')));
+      await panel.keyboard.type('zebra');
+      check('it finds a text far below what is drawn, whatever the case', (await has('1 of 3')) && (await spot()) === '500 Zebra 1 1', await both());
+      await panel.keyboard.press('Enter');
+      const steps = [await both()];
+      await panel.keyboard.press('Enter');
+      steps.push(await both());
+      await panel.keyboard.press('Enter');
+      steps.push(await both());
+      await panel.keyboard.press('Shift+Enter');
+      steps.push(await both());
+      check('Enter goes to the next, round to the first, and Shift+Enter back', steps.join() === '2 of 3|1500 Zebra 1 1,3 of 3|2500 Zebra 1 1,1 of 3|500 Zebra 1 1,3 of 3|2500 Zebra 1 1' && (await panel.evaluate(() => document.activeElement.id === 'src-seek')), steps.join());
+      await panel.click('#src-seek-prev');
+      check('the arrow buttons do the same', (await both()) === '2 of 3|1500 Zebra 1 1', await both());
+      await panel.focus('#src-seek');
+      await panel.keyboard.press('End');
+      await panel.keyboard.type('1');
+      check('one more letter goes on from there', (await has('1 of 1')) && (await spot()) === '1500 Zebra1 1 1', await both());
+      await panel.keyboard.press('Backspace');
+      check('and one less', (await has('2 of 3')) && (await spot()) === '1500 Zebra 1 1', await both());
+      await panel.fill('#src-seek', 'step(1');
+      await panel.press('#src-seek', 'Enter');
+      check('Enter right after typing does not wait and does not skip one', /^\d+ of 1,110\|\d+ step\(1 1 1$/.test(await both()), await both());
+      await panel.fill('#src-seek', 'nowhere');
+      check('nothing found says so and marks nothing', (await has('Nothing found')) && (await spot()) === 'none' && (await panel.isDisabled('#src-seek-next')), await both());
+      await panel.press('#src-seek', 'Escape');
+      check('Esc empties the field first', (await panel.inputValue('#src-seek')) === '' && (await words('#src-seek-said')) === '' && (await panel.isVisible('#src-view')));
+      await panel.evaluate(() => { document.querySelector('#src-code').scrollTop = 0; });
+      await panel.waitForTimeout(200);
+      await panel.fill('#src-seek', 'zebra');
+      await has('1 of 3');
+      await panel.evaluate(() => { const e = document.querySelector('#src-code'); e.scrollTop = e.scrollHeight / 2; });
+      await panel.waitForTimeout(200);
+      await panel.fill('#src-seek', 'zebr');
+      check('after a scroll, typing goes on from what is on screen', (await has('3 of 3')) && (await spot()) === '2500 Zebr 1 1', await both());
+      await panel.fill('#src-seek', 'zebra');
+      await panel.waitForTimeout(400);
+      await panel.click('#src-seek-prev');
+      await panel.click('#src-wrap');
+      await panel.waitForTimeout(200);
+      check('Wrap keeps the place', (await both()) === '2 of 3|1500 Zebra 1 1', await both());
+      await panel.click('#src-wrap');
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab and back keeps the text and the place', (await panel.inputValue('#src-seek')) === 'zebra' && (await both()) === '2 of 3|1500 Zebra 1 1', await both());
+      await panel.click('#src-reload');
+      await panel.waitForTimeout(600);
+      check('Read again too', (await both()) === '2 of 3|1500 Zebra 1 1', await both());
+      await panel.focus('#src-code');
+      await panel.keyboard.press('Escape');
+      check('Esc in the code still closes the file', !(await panel.isVisible('#src-view')));
+      await panel.fill('#src-filter', 'thin');
+      await press('thin.js');
+      await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-row'), null, 8000);
+      check('another file starts with an empty field', (await panel.inputValue('#src-seek')) === '' && (await words('#src-seek-said')) === '');
+      await panel.fill('#src-seek', 'zebra');
+      await has('1 of 3');
+      await panel.click('#src-seek-next');
+      const flat = await both();
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      const printed = await both();
+      await panel.click('#src-pretty');
+      check('pretty print and back keep the result', /^2 of 3\|.* zebra 1 1$/.test(flat) && /^2 of 3\|\d{3} zebra 1 1$/.test(printed) && (await both()) === flat, [flat, printed, await both()].join(' / '));
+      await panel.click('#src-back');
+      await panel.fill('#src-filter', '');
+
+      // Stopped while it reads for the originals, and results in a tab behind.
+      await target.goto(site + 'src/frame.html');
+      await listed('/src/frame.html');
+      await target.goto(site + 'find-more');
+      await listed('/demo/find-more');
+      await look('needle');
+      await panel.click('#src-find-maps');
+      await settled(panel, () => /^Reading/.test(document.querySelector('#src-find-maps').textContent), null, 3000);
+      await panel.focus('#src-find-maps');
+      const during = await panel.evaluate(() => { document.querySelector('#src-find-maps').click(); return srcS.scan.maps.busy + ' ' + document.querySelector('#src-find-maps').checkVisibility(); });
+      check('a second click stops the reading', during === 'false false', during);
+      check('the keyboard goes to the button before it', await panel.evaluate(() => document.activeElement.id === 'src-find-back'));
+      await panel.waitForTimeout(900);
+      check('and the results stay', /^shop\.js 1, keys\.js 3/.test(await names()) && (await words('#src-find-said')).includes(' results in '), (await names()) + (await words('#src-find-said')));
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+      await target.close();
+    }
     if (run('SourcesPretty')) {
       // Sources tab: colours and pretty print of the open file.
       const base = `http://127.0.0.1:${fx.demo.port}/demo/`;

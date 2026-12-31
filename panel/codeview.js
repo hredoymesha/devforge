@@ -58,6 +58,9 @@ function codeBox(moved, cut) {
   }
   const unpaint = (el) => (el.dfColors || []).forEach(([kind, range]) => lights[kind].delete(range));
   function point(el) {
+    if (el.dfSpot) lights[names.length - 1].delete(el.dfSpot);
+    el.dfSpot = null;
+    el.classList.remove('code-spot');
     const code = el.lastChild.firstChild;
     const start = l.starts[el.dfRow];
     if (!spot || code.nodeType !== 3 || spot[0] >= start + code.length || spot[1] <= start) return;
@@ -237,11 +240,17 @@ function codeBox(moved, cut) {
       lay();
       return l;
     },
-    // Scrolls to the search result, also sideways in a long line.
+    // Points at another place, or at none. Says whether that place is in the rows that are shown.
+    aim(found) {
+      spot = found;
+      drawn.forEach(point);
+      return !found || found[0] < l.end;
+    },
+    // Scrolls to the search result if it is out of sight, also sideways in a long line.
     reveal() {
       if (!l || !spot) return;
       const row = DFCode.rowAt(l, spot[0]);
-      box.scrollTop = (row - Math.min(3, Math.floor(box.clientHeight / tall / 3))) * tall;
+      if (row * tall < box.scrollTop || (row + 1) * tall > box.scrollTop + box.clientHeight) box.scrollTop = (row - Math.min(3, Math.floor(box.clientHeight / tall / 3))) * tall;
       box.scrollLeft = 0;
       draw([row]);
       const code = drawn.get(row).lastChild.firstChild;

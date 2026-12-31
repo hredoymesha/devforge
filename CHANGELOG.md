@@ -162,7 +162,13 @@ Not released yet.
 - Sources: search in all files at once, for a text or a regular expression, with match case and whole word.
   Results are listed by file and line, and a click opens the file at that place, also inside a minified
   line. A pattern that is not valid is reported before anything is read, one that is too slow is stopped,
-  and the panel can be used all the while.
+  and the panel can be used all the while. Original files are searched too once they were read, and one
+  button above the results reads them. Results can be saved as Markdown or JSON; when one of them shows
+  something that looks like a key, the Secrets check asks first and can mask it. A note says when the text
+  or an option is no longer the one the results are for.
+- Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
+  or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
+  the panel.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at
@@ -244,7 +250,7 @@ Not released yet.
   Copying gives the real line.
 - Sources and Site: while the Secrets check reads a very big ZIP (over 100 MB), the panel does not answer
   for a few seconds.
-- Sources: a search does not look in original files yet, lists the first 5,000 results, and pauses after
+- Sources: a search looks in original files only after they were read, lists the first 5,000 results, and pauses after
   reading 50 MB.
 - Sources: original files are listed only after you ask for them, and only where the site gives source maps.
   Pages of the browser itself, such as a new tab, cannot be read.

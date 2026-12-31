@@ -73,10 +73,13 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       await panel.click('#src-find-go');
       await panel.waitForFunction(() => srcS.scan.find.state === 'done');
       await panel.evaluate(() => { Object.assign(srcS.scan.find, { state: 'slow', slow: ['a.js', 'b.js'], of: 'before' }); srcS.tellFind(); });
+      await panel.fill('#src-find', 'ee');
       await panel.hover('.src-hit');
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > search results', ...v });
       await panel.click('.src-hit');
       await panel.waitForSelector('.code-spot');
+      await panel.fill('#src-seek', 'e');
+      await panel.waitForFunction(() => / of /.test(document.querySelector('#src-seek-said').textContent));
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > opened result', ...v });
       await panel.click('#src-back');
       await panel.click('#src-find-back');

@@ -165,3 +165,154 @@ test('what was not searched is named', () => {
   assert.deepEqual(notes({ slow: ['a.js', 'b.js'], state: 'slow' }), []);
   assert.deepEqual(notes({ reloaded: true }), ['The page was loaded again after this search.']);
 });
+
+test('original files are searched when their text came with the map, also two of the same name', () => {
+  const o = (id, text, dirs = ['shop', 'src']) => ({ id, kind: 'source', url: '', text, dirs, name: 'index.ts', path: 'webpack://shop/./src/index.ts', by: 'app.js' });
+  assert.deepEqual(S.files([o('map:0:0', 'a'), o('map:0:1', ''), o('map:0:2', undefined), o('map:1:0', 'a')]).map((x) => x.id), ['map:0:0', 'map:0:1', 'map:1:0']);
+  assert.equal(S.nameOf(o('a', '')), 'shop/src/index.ts');
+  assert.equal(S.nameOf(o('a', '', [])), 'index.ts');
+  assert.equal(S.titleOf(o('a', '')), 'webpack://shop/./src/index.ts (source map of app.js)');
+  assert.equal(S.nameOf({ kind: 'script', name: 'a.js', url: 'https://a.example/a.js' }), 'a.js');
+  assert.equal(S.titleOf({ kind: 'script', name: 'a.js', url: 'https://a.example/a.js' }), 'https://a.example/a.js');
+  assert.equal(S.titleOf({ kind: 'script', name: 'Inline script 1', url: '' }), 'Inline script 1');
+  const notes = (bare) => S.notes({ slow: [], missed: [], state: 'done', bare });
+  assert.deepEqual(notes(0), []);
+  assert.deepEqual(notes(1), ['1 original file was not searched: the source map does not hold its text.']);
+  assert.deepEqual(notes(3), ['3 original files were not searched: the source map does not hold their text.']);
+});
+
+test('the fields ask the same as the results answer, or not', () => {
+  const look = { text: 'a', regex: false, word: false, match: false };
+  assert.ok(S.same(look, { ...look }));
+  for (const other of [{ text: 'A' }, { text: 'a ' }, { regex: true }, { word: true }, { match: true }]) assert.ok(!S.same(look, { ...look, ...other }), JSON.stringify(other));
+});
+
+test('all places of a text in one file', () => {
+  assert.deepEqual(S.places('Aa.a\nA', 'a'), { list: [0, 1, 3, 5], more: false });
+  assert.deepEqual(S.places('a.b axb', 'a.b'), { list: [0], more: false });
+  assert.deepEqual(S.places('abc', ''), { list: [], more: false });
+  assert.deepEqual(S.places('aaaa', 'aa'), { list: [0, 2], more: false });
+  assert.deepEqual(S.places('aaaa', 'a', 3), { list: [0, 1, 2], more: true });
+  assert.deepEqual(S.places('aaa', 'a', 3), { list: [0, 1, 2], more: false });
+});
+
+// Values that look real, put together here so that no scanner takes this file for a leak.
+const G = require('../lib/exportguard.js');
+const stripe = 'sk_' + 'live_' + '4eC39HqLyjWDarjtT1zdp7dc';
+const pass = 'Zx9!kQ2' + '#vLm7$Rt';
+const pem = '-----BEGIN RSA ' + 'PRIVATE KEY-----\n' + 'MIIEowIBAAKCAQEAfakefakefakefake\nabcdefghijklmnopqrst\n' + '-----END RSA ' + 'PRIVATE KEY-----';
+const sealed = async (text, what, how) => {
+  const { scan, seal } = await load;
+  const got = scan(text, S.compile(what, how), 5000);
+  seal(text, got, G.spansOf(text));
+  return got.hits;
+};
+const line = (x) => x.before + x.hit + x.after;
+// No four signs in a row of a value may be left.
+const leaks = (shown, value) => Array.from({ length: value.length - 3 }, (_, i) => value.slice(i, i + 4)).filter((s) => shown.includes(s));
+
+test('a result that shows a secret, or a part of one, has a masked form', async () => {
+  const cases = [
+    ['before', 'let needle = "' + stripe + '";', 'needle', stripe, 'stripe-secret'],
+    ['cut off at the end', 'let needle' + ' '.repeat(30) + '= "' + stripe + '";', 'needle', stripe, 'stripe-secret'],
+    ['cut off in front', 'let a = "' + stripe + '", needle = 1;', 'needle', stripe, 'stripe-secret'],
+    ['the name in front is not in the piece', 'password' + ' '.repeat(4) + '= "' + pass + '"; needle();', 'needle', pass, 'generic-secret'],
+    ['the result is inside', 'let password = "' + pass + '";', 'kQ2', pass, 'generic-secret'],
+    ['the result is all of it', 'let password = "' + pass + '";', pass, pass, 'generic-secret'],
+    ['the result begins in it and goes on', 'let password = "' + pass + '"; let b = 1;', 'vLm.*b', pass, 'generic-secret', { regex: true }],
+  ];
+  for (const [what, text, find, value, type, how] of cases) {
+    const [x] = await sealed(text, find, how);
+    assert.ok(leaks(line(x), value).length, what + ': the test shows nothing');
+    assert.ok(x.safe, what);
+    assert.deepEqual(leaks(line(x.safe), value), [], what + ' ' + line(x.safe));
+    assert.equal(line(x.safe).split('[REDACTED:' + type + ']').length, 2, what + ' ' + line(x.safe));
+    assert.equal(x.safe.kinds[0].type, type);
+  }
+  const body = (await sealed('a\n' + pem + '\nb', 'abcdefgh'))[0];
+  assert.equal(line(body), 'abcdefghijklmnopqrst');
+  assert.equal(line(body.safe), '[REDACTED:private-key-block]');
+});
+
+test('the rest of a masked result stays as it is, and others have no masked form', async () => {
+  const [a, b, c] = await sealed('let needle = "' + stripe + '", b;\nlet needle = 2;\n' + 'x'.repeat(50) + 'needle' + 'y'.repeat(60) + '"' + stripe + '"', 'needle');
+  assert.equal(line(a.safe), 'let needle = "[REDACTED:stripe-secret]", b…');
+  assert.deepEqual([a.safe.before, a.safe.hit], ['let ', 'needle']);
+  assert.deepEqual([b.safe, c.safe], [undefined, undefined]);
+  const two = (await sealed('k = "' + stripe + '", needle, "' + stripe + '";', 'needle'))[0];
+  assert.equal(line(two.safe), '…[REDACTED:stripe-secret]", needle, "[REDACTED:stripe-secret]";');
+  assert.equal(new Set(two.safe.kinds.map((k) => k.start)).size, 2);
+});
+
+test('what was looked for counts as given away only when it shows much of the value', async () => {
+  const text = 'let password = "' + pass + '";';
+  const named = async (what, how) => (await sealed(text, what, how))[0].safe.named;
+  assert.equal(await named('password'), false);
+  assert.equal(await named('Zx9'), false);
+  assert.equal(await named(pass.slice(0, 8)), true);
+  assert.equal(await named(pass), true);
+});
+
+const job = async (text, what, how = {}) => {
+  const list = await sealed(text, what, how);
+  return { look: { text: what, ...how }, list: [{ id: 'a', name: 'a.js', title: 'https://a.example/a.js', count: list.length, hits: list }], count: list.length, kept: list.length, state: 'done', done: 2, all: 2, slow: [], missed: [], empty: false, bare: 0 };
+};
+const about = { page: 'https://a.example/', at: '2027-01-01T10:00:00.000Z', reloaded: false };
+
+test('the results as Markdown', async () => {
+  const md = S.report(await job('a `needle` b\n\nlet x = needle;', 'needle', { match: true, word: true }), { ...about, choice: 'keep', found: [], format: 'md' });
+  assert.equal(
+    md,
+    ['# Search results', '', '- Page: `https://a.example/`', '- Searched for: `needle` (match case, whole word)', '- Saved: 2027-01-01T10:00:00.000Z', '', '2 results in 1 of 2 files.', '', '## `a.js`', '', '`https://a.example/a.js`, 2 results', '', '- Line 1: ``a `needle` b``', '- Line 3: `let x = needle;`', ''].join('\n')
+  );
+  // Nothing in a result can end its own code mark.
+  const odd = S.report(await job('``` needle `', 'needle'), { ...about, choice: 'keep', found: [], format: 'md' });
+  assert.ok(odd.includes('- Line 1: ```` ``` needle ` ````'), odd);
+});
+
+test('the results as JSON', async () => {
+  const got = await job('a "needle" \\ b', 'nee', { regex: true });
+  Object.assign(got, { missed: [{ name: 'b.js', why: 'HTTP 404' }] });
+  const json = JSON.parse(S.report(got, { ...about, reloaded: true, choice: 'keep', found: [], format: 'json' }));
+  assert.deepEqual(json, {
+    kind: 'devforge-search-results',
+    page: 'https://a.example/',
+    savedAt: '2027-01-01T10:00:00.000Z',
+    search: { text: 'nee', regex: true, matchCase: false, wholeWord: false },
+    results: 1,
+    listed: 1,
+    filesSearched: 2,
+    filesInAll: 2,
+    notes: ['1 result in 1 of 2 files.', '1 file was not searched: b.js (HTTP 404).', 'The page was loaded again after this search.'],
+    files: [{ name: 'a.js', from: 'https://a.example/a.js', results: 1, listed: [{ line: 1, before: 'a "', match: 'nee', after: 'dle" \\ b' }] }],
+  });
+});
+
+test('masked or kept, the file says what was done, and a masked one holds no value', async () => {
+  const text = 'let password = "' + pass + '";\nlet needle = "' + stripe + '";';
+  for (const format of ['md', 'json']) {
+    const got = await job(text, 'let', {});
+    const found = ['generic-secret in a.js, line 1', 'stripe-secret in a.js, line 2'];
+    assert.deepEqual(S.secrets(got.list).map((f) => [f.type, f.file, f.line]), [['generic-secret', 'a.js', 1], ['stripe-secret', 'a.js', 2]]);
+    const masked = S.report(got, { ...about, choice: 'mask', found, format });
+    assert.deepEqual([...leaks(masked, pass), ...leaks(masked, stripe)], []);
+    assert.match(masked, /2 values that look like secrets were replaced with \[REDACTED:type\]\./);
+    // Nothing is left that a second check would find, and nothing that it would mask twice.
+    assert.equal(G.mask(masked), masked);
+    const kept = S.report(got, { ...about, choice: 'keep', found, format });
+    assert.ok(kept.includes(pass) && leaks(kept, stripe).length);
+    assert.match(kept, /2 values that look like secrets are still in this file\. Treat it as sensitive\./);
+    for (const x of [masked, kept]) assert.ok(found.every((f) => x.includes(f)));
+  }
+  const own = await job(text, pass);
+  assert.ok(!S.report(own, { ...about, choice: 'mask', found: ['generic-secret in a.js, line 1'], format: 'md' }).includes(pass));
+  assert.match(S.report(own, { ...about, choice: 'mask', found: ['generic-secret in a.js, line 1'], format: 'md' }), /1 value that looks like a secret was replaced[^]*Searched for: `\[REDACTED\]`/);
+  assert.match(S.report(own, { ...about, choice: 'keep', found: ['generic-secret in a.js, line 1'], format: 'json' }), /1 value that looks like a secret is still/);
+});
+
+test('one value in several results is one finding', async () => {
+  const got = await job('needle = "' + stripe + '"; needle', 'needle');
+  assert.equal(got.kept, 2);
+  assert.equal(S.secrets(got.list).length, 1);
+  assert.ok(!JSON.stringify(S.secrets(got.list)).includes(stripe.slice(8, 14)));
+});

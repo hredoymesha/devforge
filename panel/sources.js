@@ -373,11 +373,13 @@ registerTab('sources', 'Sources', async (v) => {
     else if (x.map && !x.kids) askForMap(x.map);
     else if (x.type !== 'ask') toggle(i);
     else if (!maps || !maps.busy) lookForMaps();
-    else {
-      maps.busy = false;
-      maps.stopped = true;
-      draw();
-    }
+    else stopMaps();
+  }
+  function stopMaps() {
+    const { maps } = srcS.scan;
+    maps.busy = false;
+    maps.stopped = true;
+    srcS.tell();
   }
   function key(e) {
     const i = indexOf(document.activeElement);
@@ -486,24 +488,66 @@ registerTab('sources', 'Sources', async (v) => {
     wrong
   );
   let places = []; // the files a search would look in
+  let bare = 0; // original files without their text
   function lookReady() {
     const { error } = DFSearch.compile(look.text, look);
     wrong.textContent = error ? 'This pattern is not valid: ' + error + '.' : '';
     field.setAttribute('aria-invalid', String(!!error));
     field.placeholder = narrowed() ? 'Search in the ' + plural(places.length, 'file') + ' found' : 'Search in all files';
     go.disabled = !look.text || !!error || !srcS.scan || !places.length;
+    earlier();
   }
   function search() {
     if (go.disabled) return;
     for (const key of Object.keys(shown)) delete shown[key];
-    startFind(places, DFSearch.compile(look.text, look));
+    startFind(places, look, bare);
     draw();
   }
   const more = h('button', { id: 'src-find-more', on: { click: () => { const job = finding(); if (job.state !== 'busy') return goOnFind(job); endFind(job); found(); } } });
   const toAll = h('button', { id: 'src-find-back', on: { click: () => leaveFind() } }, '← All files');
   const foundSaid = h('div', { id: 'src-find-said', class: 'sev-info', role: 'status' });
   const foundNotes = h('div', { id: 'src-find-notes' });
-  const foundTop = h('div', { id: 'src-find-top', hidden: true }, h('div', { class: 'row' }, toAll, more), foundSaid, foundNotes);
+  // The fields ask for something else than the results answer.
+  const foundOld = h('div', { id: 'src-find-old', class: 'sev-warn', role: 'status' });
+  function earlier() {
+    const job = finding();
+    foundOld.textContent = !job || DFSearch.same(job.look, look) ? '' : 'These are the results of the earlier search.' + (go.disabled ? '' : ' Press Search to search again.');
+  }
+  // The original files: what looks for them, or, when they came after this search, takes them in.
+  const foundMaps = h('button', { id: 'src-find-maps', on: { click: () => takeMaps() } });
+  const foundMapsSaid = h('span', { class: 'sev-info' });
+  const foundMapsBar = h('div', { class: 'row', hidden: true }, foundMaps, foundMapsSaid);
+  const newer = (job) => {
+    const ids = new Set(job.ids);
+    return places.filter((f) => f.kind === 'source' && !ids.has(f.id));
+  };
+  function mapsBar() {
+    const job = finding();
+    const { maps } = srcS.scan;
+    const late = maps && !maps.busy && !['busy', 'bad'].includes(job.state) ? newer(job).length : 0;
+    const ask = !maps && DFSources.lookIn(srcS.scan).length;
+    const wait = maps && !maps.busy ? maps.list.filter((m) => m.state === 'waiting').length : 0;
+    const idle = !(ask || late || (maps && maps.busy));
+    if (idle && document.activeElement === foundMaps) toAll.focus();
+    foundMaps.hidden = idle;
+    foundMapsBar.hidden = idle && !wait;
+    foundMaps.textContent = late ? 'Search ' + plural(late, 'original file') + ' too' : DFSources.askLabel(srcS.scan);
+    foundMapsSaid.textContent = ask ? 'Original sources are not in this search yet.' : wait ? plural(wait, 'source map was', 'source maps were') + ' not read yet, so not searched. Read them under Original sources in All files.' : '';
+  }
+  async function takeMaps() {
+    const job = finding();
+    const { maps } = srcS.scan;
+    if (maps && maps.busy) return stopMaps();
+    if (!maps) await lookForMaps();
+    // Another search or another page came meanwhile.
+    if (!srcS.scan || finding() !== job || !inFront(srcS.scan)) return;
+    const files = newer(job);
+    if (files.length) addToFind(job, files, bare);
+  }
+  const saveMd = h('button', { id: 'src-find-md', on: { click: () => saveFound(finding(), 'md') } }, 'Save as Markdown');
+  const saveJson = h('button', { id: 'src-find-json', on: { click: () => saveFound(finding(), 'json') } }, 'Save as JSON');
+  const foundSave = h('div', { class: 'row' }, saveMd, saveJson);
+  const foundTop = h('div', { id: 'src-find-top', hidden: true }, h('div', { class: 'row' }, toAll, more), foundOld, foundSaid, foundNotes, foundMapsBar, foundSave);
   const note = (t) => h('div', { class: 'sev-info src-note' }, t);
   // What the search says about itself, and the button that stops it or goes on.
   function found() {
@@ -515,6 +559,8 @@ registerTab('sources', 'Sources', async (v) => {
     foundSaid.textContent = DFSearch.say(job);
     foundSaid.className = job.state === 'bad' || job.state === 'slow' ? 'sev-error' : 'sev-info';
     clear(foundNotes).append(...(job.state === 'busy' ? [] : DFSearch.notes({ ...job, reloaded: job.of !== srcS.scan.of })).map(note));
+    saveMd.disabled = saveJson.disabled = job.state === 'busy' || !job.kept;
+    mapsBar();
   }
   function leaveFind() {
     const job = finding();
@@ -540,7 +586,7 @@ registerTab('sources', 'Sources', async (v) => {
     for (const el of tree.querySelectorAll('.src-found')) el.setAttribute('aria-setsize', nodes.length);
   };
   function openHit({ hit, found: { id } }) {
-    const file = srcS.scan.files.find((f) => f.id === id);
+    const file = DFSources.every(srcS.scan).find((f) => f.id === id);
     if (file) openFile({ file, label: file.name }, hit);
     else toast('That file is not on this page any more.');
   }
@@ -559,12 +605,20 @@ registerTab('sources', 'Sources', async (v) => {
     );
     kind.value = srcS.kind;
   }
+  // What the filter leaves, and what of it a search can look in.
+  function pickFiles() {
+    const every = DFSources.every(srcS.scan);
+    const files = DFSources.filter(every, srcS.text, srcS.kind);
+    listed = files;
+    places = DFSearch.files(files);
+    bare = files.filter((f) => f.kind === 'source' && f.text === undefined).length;
+    return { every, files };
+  }
   function draw() {
     const s = srcS.scan;
     if (!s) return saves();
     const job = s.find;
-    const every = DFSources.every(s);
-    const files = DFSources.filter(every, srcS.text, srcS.kind);
+    const { every, files } = pickFiles();
     const all = files.length === every.length;
     const more = every.length - s.files.length;
     count.textContent =
@@ -583,8 +637,6 @@ registerTab('sources', 'Sources', async (v) => {
     const i = rows.findIndex((x) => x.key === srcS.at);
     if (i < 0) say('');
     mark(Math.max(0, i), had);
-    listed = files;
-    places = DFSearch.files(files);
     if (job) found();
     saves();
   }
@@ -624,6 +676,62 @@ registerTab('sources', 'Sources', async (v) => {
   const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; const view = srcS.view; if (view && view.got) tell(view, code.wrap(srcS.wrap)); if (view && view.follows) code.reveal(); } } });
   const pretty = h('input', { id: 'src-pretty', type: 'checkbox', checked: srcS.pretty, on: { change: (e) => turn(e.target.checked) } });
   const switches = h('span', { id: 'src-switches' }, h('label', { id: 'src-pretty-label' }, pretty, ' Pretty print'), h('label', null, wrap, ' Wrap'));
+  // Find in this file. The browser's own search does not see the panel, and only the rows on screen are in the page.
+  // view.seek: what the field holds. view.seen: { what, list, more, n, at }: the places of `what` in the text on
+  // show, which of them is pointed at, or -1, and where that is.
+  const seekFor = h('input', { id: 'src-seek', type: 'search', maxlength: DFSearch.MAX.chars, placeholder: 'Find in this file', 'aria-label': 'Find in this file', on: {
+    input: (e) => { srcS.view.seek = e.target.value; seekSoon(srcS.view); },
+    keydown: (e) => {
+      if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.key === 'Enter') step(e.shiftKey ? -1 : 1);
+      else if (e.key === 'Escape' && seekFor.value && !pageMode) { seekFor.value = srcS.view.seek = ''; seek(srcS.view); }
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  } });
+  const seekPrev = h('button', { id: 'src-seek-prev', 'aria-label': 'Previous result', title: 'Previous result (Shift+Enter)', on: { click: () => step(-1) } }, '↑');
+  const seekNext = h('button', { id: 'src-seek-next', 'aria-label': 'Next result', title: 'Next result (Enter)', on: { click: () => step(1) } }, '↓');
+  const seekSaid = h('span', { id: 'src-seek-said', class: 'sev-info', role: 'status' });
+  const seekBar = h('div', { id: 'src-seek-bar', class: 'row', hidden: true }, seekFor, seekPrev, seekNext, seekSaid);
+  // Finds the places in the text on show, and points at the first one from `from` on.
+  function lookIn(view, from) {
+    if (!view.seek) return (view.seen = null);
+    const { list, more } = DFSearch.places(formOf(view).text, view.seek);
+    const n = list.length ? Math.max(0, list.findIndex((at) => at >= from)) : -1;
+    view.seen = { what: view.seek, list, more, n, at: n < 0 ? from : list[n] };
+  }
+  // More letters go on from the place that is pointed at. After the user scrolled, from the top of the window.
+  function seek(view) {
+    lookIn(view, view.seen && view.follows ? view.seen.at : view.at);
+    seekAim(view);
+  }
+  const seekSoon = debounce((view) => { if (srcS.view === view && view.got && !left) seek(view); }, 150);
+  function seekAim(view) {
+    const seen = view.seen;
+    if (seen && seen.n >= 0) view.follows = true;
+    const shown = code.aim(spotOf(view, formOf(view)));
+    if (seen) code.reveal();
+    seekSay(view, shown);
+  }
+  function seekSay({ seen }, shown) {
+    const none = !seen || seen.n < 0;
+    seekPrev.disabled = seekNext.disabled = none;
+    seekSaid.textContent = !seen ? '' : none ? 'Nothing found' : (seen.n + 1).toLocaleString('en-US') + ' of ' + seen.list.length.toLocaleString('en-US') + (seen.more ? '+' : '') + (shown ? '' : ', after the rows that are shown');
+  }
+  // To the next place, or back. After the last comes the first.
+  function step(by) {
+    const view = srcS.view;
+    if (!view.got || view.got.text === undefined) return;
+    // Enter can come before the pause after typing is over.
+    if (!view.seen || view.seen.what !== view.seek) return seek(view);
+    const { seen } = view;
+    if (seen.n < 0) return;
+    seen.n = (seen.n + by + seen.list.length) % seen.list.length;
+    seen.at = seen.list[seen.n];
+    seekAim(view);
+  }
+
   // What can be done with the file. Each waits for the one before it.
   const does = (id, label, title, run) =>
     h('button', { id, title, on: { click: async (e) => {
@@ -669,15 +777,24 @@ registerTab('sources', 'Sources', async (v) => {
   const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
     'div',
-    { id: 'src-view', hidden: true, on: { keydown: (e) => { if (e.key !== 'Escape' || pageMode || e.ctrlKey || e.altKey || e.metaKey) return; e.preventDefault(); e.stopPropagation(); closeFile(); } } },
+    { id: 'src-view', hidden: true, on: { keydown: (e) => fileKey(e) } },
     h('div', { class: 'row' }, toList, name, fresh),
     h('div', { id: 'src-open-bar' }, where, switches),
     fileBar,
     fileSaid,
     about,
+    seekBar,
     pieces,
     body
   );
+  function fileKey(e) {
+    const find = e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !seekBar.hidden;
+    if (!find && (e.key !== 'Escape' || pageMode || e.ctrlKey || e.altKey || e.metaKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (find) seekFor.select();
+    else closeFile();
+  }
   // Puts something in the place of the code. The keyboard stays there.
   function fill(node) {
     const had = body.contains(document.activeElement);
@@ -688,18 +805,26 @@ registerTab('sources', 'Sources', async (v) => {
     }
     if (had) (node === code.el ? node : body).focus();
   }
-  // Where the search result that was clicked is in a form of the text, or null.
+  // Where the result to point at is in a form of the text, or null: the one of the field over the code, or the one
+  // that was clicked in the list.
   function spotOf(view, form) {
-    const { hit, got } = view;
+    const { hit, got, seen } = view;
+    if (seen) return seen.n < 0 ? null : [seen.at, seen.at + seen.what.length];
     if (!hit || !DFSearch.still(got.text, hit)) return null;
     if (form === got) return [hit.at, hit.end];
     return [DFCode.moveTo(got.text, form.text, hit.at), DFCode.moveTo(got.text, form.text, hit.end - 1) + 1];
   }
   // Puts a form of the text on show. Until the user scrolls, the search result stays in sight.
   function put(view, form) {
+    lookIn(view, view.seen ? view.seen.at : view.at);
     const l = code.show(form.text, view.at, srcS.wrap, form.marks, spotOf(view, form));
     if (view.follows) code.reveal();
     return l;
+  }
+  // The same places in another form of the text.
+  function move(view, from, to) {
+    view.at = DFCode.moveTo(from, to, view.at);
+    if (view.seen) view.seen.at = DFCode.moveTo(from, to, view.seen.at);
   }
   // The text on show: as the server sent it, or pretty printed once that is ready.
   const formOf = (view) => (srcS.pretty && view.print) || view.got;
@@ -718,7 +843,7 @@ registerTab('sources', 'Sources', async (v) => {
         form.marks = answer.marks;
         code.color(form.marks);
       } else if (answer.text !== undefined) {
-        view.at = DFCode.moveTo(got.text, answer.text, view.at);
+        move(view, got.text, answer.text);
         form = view.print = { text: answer.text, marks: null };
         tell(view, put(view, form));
       } else if (print && !form) {
@@ -735,7 +860,7 @@ registerTab('sources', 'Sources', async (v) => {
     srcS.pretty = on;
     const now = formOf(view);
     view.printing = false;
-    if (now !== old) view.at = DFCode.moveTo(old.text, now.text, view.at);
+    if (now !== old) move(view, old.text, now.text);
     work(view);
     tell(view, now === old ? code.wrap(srcS.wrap) : put(view, now));
   }
@@ -761,6 +886,7 @@ registerTab('sources', 'Sources', async (v) => {
       view.hit && text && !DFSearch.still(got.text, view.hit) && 'The file changed since the search, so the result is not where it was.',
       view.hit && l && l.cut && view.hit.at >= l.end && 'The search result is after the rows that are shown.',
     ];
+    if (l) seekSay(view, !view.seen || view.seen.at < l.end);
     pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
     clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
   }
@@ -772,7 +898,8 @@ registerTab('sources', 'Sources', async (v) => {
     fresh.hidden = !f.url;
     offer(view);
     const text = got && got.text !== undefined;
-    switches.hidden = !text;
+    switches.hidden = seekBar.hidden = !text;
+    seekFor.value = view.seek;
     pretty.parentElement.hidden = !text || !got.prints;
     if (!got) return;
     if (text) {
@@ -805,7 +932,7 @@ registerTab('sources', 'Sources', async (v) => {
     if (srcS.view !== view || view.turn !== mine) return;
     stop();
     // The place in the new text: the old one can have been pretty printed.
-    if (view.print && srcS.pretty) view.at = DFCode.moveTo(view.print.text, view.got.text, view.at);
+    if (view.print && srcS.pretty) move(view, view.print.text, view.got.text);
     view.got = got;
     view.print = view.unprinted = null;
     if (got && got.text !== undefined) {
@@ -817,7 +944,7 @@ registerTab('sources', 'Sources', async (v) => {
     if (!error) return showFile(view);
     about.textContent = '';
     offer(view);
-    switches.hidden = true;
+    switches.hidden = seekBar.hidden = true;
     fill(h('div', { class: 'card sev-error', role: 'alert' }, error.message));
   }
   const swap = (open) => {
@@ -826,7 +953,7 @@ registerTab('sources', 'Sources', async (v) => {
   };
   // hit: the search result to show, or nothing.
   function openFile({ file, label }, hit) {
-    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit });
+    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit, seek: '', seen: null });
     const done = load(view);
     fileSaid.textContent = '';
     showFile(view);
@@ -930,9 +1057,13 @@ registerTab('sources', 'Sources', async (v) => {
     const i = rows.findIndex((x) => x.type === 'ask');
     if (!srcS.scan) return;
     if (step && i >= 0) $('.src-name', el(i)).textContent = DFSources.askLabel(srcS.scan);
-    if (step) return;
+    if (step) return finding() && mapsBar();
     kinds();
-    draw();
+    if (!finding() || drawn !== finding()) return draw();
+    // The results stay as they are: the user may be reading them.
+    pickFiles();
+    found();
+    saves();
   };
   if (srcS.scan && srcS.scan.of === pageKey()) {
     kinds();

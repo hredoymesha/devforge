@@ -3,7 +3,7 @@
 const FIND_AHEAD = 4;
 const FIND_OPEN = 200; // results drawn before the files after them start closed
 
-// Gives one text at a time to panel/searchworker.mjs. run() resolves to what scan() found, { error, bad },
+// Gives one text at a time to panel/searchworker.mjs. run() resolves to { hits, count, empty }, { error, bad },
 // { slow } or { ended }.
 function findWorker(query) {
   let worker = null;
@@ -37,7 +37,7 @@ function findWorker(query) {
         ready.then(() => {
           if (end !== mine) return;
           timer = setTimeout(() => kill({ slow: true }), DFSearch.MAX.secs * 1000);
-          worker.onmessage = ({ data }) => end(data);
+          worker.onmessage = ({ data }) => (data === 'found' ? clearTimeout(timer) : end(data));
           worker.postMessage({ text, query, room });
         });
       }),
@@ -46,6 +46,7 @@ function findWorker(query) {
 
 // The text of a file as the file view shows it, and how much was downloaded for it.
 async function findText(f, scan) {
+  if (f.kind === 'source') return { text: f.text, bytes: 0 };
   if (f.inline) return { text: (await readSource(f, scan)).text, bytes: 0 };
   const max = DFCode.MAX.bytes;
   if (f.size > max) throw new Error('over ' + fmtBytes(max));
@@ -55,16 +56,25 @@ async function findText(f, scan) {
   return { text: got.text, bytes: r.bytes.length };
 }
 
-// files: where to look, in the order of the list.
-function startFind(files, query) {
+// files: where to look, in the order of the list. look: what the fields ask. bare: original files without text.
+function startFind(files, look, bare) {
   const scan = srcS.scan;
   if (scan.find) endFind(scan.find);
   const job = (scan.find = {
-    query, of: scan.of, ids: files.map((f) => f.id), all: files.length, state: 'stopped', done: 0, list: [], count: 0, kept: 0, size: 0,
+    look: { ...look }, query: DFSearch.compile(look.text, look), bare, of: scan.of, ids: files.map((f) => f.id), all: files.length, state: 'stopped', done: 0, list: [], count: 0, kept: 0, size: 0,
     empty: false, slow: [], missed: [], anyway: false, opened: new Map(), was: scan.find ? scan.find.was : srcS.at, turn: null, worker: null,
   });
   srcS.at = '';
   return goOnFind(job);
+}
+
+// Original files that were read after the search began.
+function addToFind(job, files, bare) {
+  job.ids.push(...files.map((f) => f.id));
+  job.all = job.ids.length;
+  job.bare = bare;
+  if (job.state === 'done' || job.state === 'stopped') return goOnFind(job);
+  srcS.tellFind();
 }
 
 function endFind(job, state = 'stopped') {
@@ -83,8 +93,8 @@ async function goOnFind(job) {
   const worker = (job.worker = findWorker(job.query));
   job.state = 'busy';
   srcS.tellFind();
-  const files = new Map(scan.files.map((f) => [f.id, f]));
-  const off = job.ids.slice(job.done).map((id) => files.get(id)).filter((f) => f && f.url && offPage(f.url, scan)).map((f) => f.url);
+  const files = new Map(DFSources.every(scan).map((f) => [f.id, f]));
+  const off = job.ids.slice(job.done).map((id) => files.get(id)).filter((f) => f && f.kind !== 'source' && f.url && offPage(f.url, scan)).map((f) => f.url);
   // Must stay the first await, or Chrome does not ask.
   if (off.length) await ensureOrigins(off);
   let bytes = 0;
@@ -105,7 +115,7 @@ async function goOnFind(job) {
     ahead.delete(n);
     if (!live()) break;
     const f = files.get(job.ids[n]);
-    const name = f ? f.name : job.ids[n];
+    const name = f ? DFSearch.nameOf(f) : job.ids[n];
     const got = error ? { error } : await worker.run(text, DFSearch.MAX.hits - job.kept);
     if (!live()) break;
     if (got.bad) {
@@ -122,10 +132,10 @@ async function goOnFind(job) {
       if (!job.anyway && job.slow.length >= DFSearch.MAX.tries) endFind(job, 'slow');
     }
     if (got.count) {
-      job.list.push({ id: f.id, name, title: f.url || f.name, count: got.count, open: job.kept < FIND_OPEN, hits: got.hits });
+      job.list.push({ id: f.id, name, title: DFSearch.titleOf(f), count: got.count, open: job.kept < FIND_OPEN, hits: got.hits });
       job.count += got.count;
       job.kept += got.hits.length;
-      for (const x of got.hits) job.size += 80 + x.before.length + x.hit.length + x.after.length;
+      for (const x of got.hits) job.size += (x.safe ? 400 : 80) + x.before.length + x.hit.length + x.after.length;
     }
     job.empty = job.empty || !!got.empty;
     srcS.tellFind();
@@ -133,4 +143,14 @@ async function goOnFind(job) {
   worker.stop();
   if (job.turn === mine) endFind(job, job.done < job.all ? 'stopped' : 'done');
   if (srcS.scan && srcS.scan.find === job) srcS.tellFind();
+}
+
+// The results as a Markdown or JSON file, past the Secrets check.
+async function saveFound(job, format) {
+  const scan = srcS.scan;
+  const about = { page: scan.page, at: new Date().toISOString(), reloaded: job.of !== scan.of, format };
+  const write = (choice, found) => DFSearch.report(job, { ...about, choice, found });
+  const name = 'search-' + slug(new URL(scan.page).hostname) + '-' + stamp() + '.' + format;
+  const safe = await guardText(write('keep', []), name, { findings: DFSearch.secrets(job.list), write });
+  if (safe !== null) download(name, safe, format === 'json' ? 'application/json' : 'text/markdown');
 }
