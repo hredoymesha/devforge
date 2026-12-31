@@ -68,6 +68,23 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > pretty printed file', ...v });
       await panel.click('#src-pretty');
       await panel.click('#src-back');
+      // The results of a search with a note and a button, one of them under the mouse, and one opened.
+      await panel.fill('#src-find', 'e');
+      await panel.click('#src-find-go');
+      await panel.waitForFunction(() => srcS.scan.find.state === 'done');
+      await panel.evaluate(() => { Object.assign(srcS.scan.find, { state: 'slow', slow: ['a.js', 'b.js'], of: 'before' }); srcS.tellFind(); });
+      await panel.hover('.src-hit');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > search results', ...v });
+      await panel.click('.src-hit');
+      await panel.waitForSelector('.code-spot');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > opened result', ...v });
+      await panel.click('#src-back');
+      await panel.click('#src-find-back');
+      await panel.check('#src-find-regex');
+      await panel.fill('#src-find', '(');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > wrong pattern', ...v });
+      await panel.uncheck('#src-find-regex');
+      await panel.fill('#src-find', '');
       // The original files its source maps hold.
       if (await panel.locator('.src-maps[aria-expanded="false"]').count()) await panel.click('.src-maps');
       await panel.hover('.src-ask');

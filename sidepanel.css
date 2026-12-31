@@ -746,6 +746,41 @@ th.sortable:hover {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.src-hit {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+.src-hit .src-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.src-found .src-name {
+  font-weight: 600;
+}
+.src-line {
+  flex: none;
+  min-width: 3ch;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.src-hit mark {
+  background: #fde047;
+  color: #18181b;
+}
+.src-bar[hidden] {
+  display: none;
+}
+#src-find {
+  flex-basis: 190px;
+}
+#src-find-form > .row {
+  margin: var(--s2) 0 0;
+}
+#src-find-said {
+  overflow-wrap: anywhere;
+}
 .src-facts {
   display: flex;
   gap: var(--s2);
@@ -846,6 +881,14 @@ th.sortable:hover {
 .code-text {
   flex: 1;
   padding-inline-start: 1ch;
+}
+.code-spot .code-no {
+  background: var(--acc);
+  color: var(--acc-fg);
+}
+::highlight(code-found) {
+  background-color: #fde047;
+  color: #18181b;
 }
 /* The colours of code. Written out: Chrome 116 does not read var() here. */
 ::highlight(code-comment) {

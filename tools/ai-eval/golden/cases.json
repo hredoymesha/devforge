@@ -2680,7 +2680,7 @@
     },
     {
      "id": "E2",
-     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Read again] adds what the page loaded since.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. [Read again] adds what the page loaded since.",
      "values": [
       "Sources"
      ]
@@ -2737,7 +2737,7 @@
     },
     {
      "id": "E3",
-     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Read again] adds what the page loaded since.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. [Read again] adds what the page loaded since.",
      "values": [
       "Sources"
      ]

@@ -4,10 +4,11 @@
 // the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
 // and the character at the top. Both texts get their colours in `marks`.
 // kept: the original files of tabs behind the one in front, by tab id, the newest last: see putAway().
+// look is what the search field holds. A search itself is scan.find: see panel/sourcesearch.js.
 // save is the ZIP that is being made and said how the last one ended: see panel/sourcesave.js.
-// tell draws what changed in the maps, tellSave what changed in save and said; both do nothing while another tab
-// of the panel is open.
-const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
+// tell draws what changed in the maps, tellSave what changed in save and said, tellFind what a search found; they
+// do nothing while another tab of the panel is open.
+const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
@@ -89,6 +90,9 @@ function readInline(sel, i, site) {
 const notRead = (e, url, off) => e.message + (off && !/HTTP|blocked|redirect|timed out|too large/.test(e.message) ? '. DevForge may have no access to ' + new URL(url).host + '.' : '');
 const offPage = (url, scan) => new URL(url).origin !== new URL(scan.page).origin;
 
+// The encoding of the page around a file.
+const charsetOf = (f, scan) => (scan.frames.find((x) => x.key === f.frame) || {}).charset;
+
 // What is in one file: { text, charset, type, size, own }, or { type, size, width, height } when it is not text.
 async function readSource(f, scan) {
   if (f.inline) {
@@ -115,7 +119,7 @@ async function readSource(f, scan) {
     if (/too large/.test(e.message)) throw new Error(big);
     throw new Error('The file could not be read: ' + notRead(e, f.url, off));
   }
-  const got = { bytes: r.bytes, type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, (scan.frames.find((x) => x.key === f.frame) || {}).charset) };
+  const got = { bytes: r.bytes, type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, charsetOf(f, scan)) };
   if (got.text === undefined && /^image\//.test(got.type)) {
     const pic = await createImageBitmap(new Blob([r.bytes], { type: got.type })).catch(() => null);
     if (pic) Object.assign(got, { width: pic.width, height: pic.height });
@@ -129,22 +133,23 @@ async function readSource(f, scan) {
 const inFront = (scan) => DF.state.tabId === scan.tab && DFSite.norm(DF.state.url) === scan.page;
 const mapsHere = (maps) => !!srcS.scan && srcS.scan.maps === maps && inFront(srcS.scan);
 // inPage: up to this size the page itself reads its own files, with its cookies.
-async function fetchWhole(url, scan, wait = 20000, inPage = DFCode.MAX.bytes) {
+async function fetchWhole(url, scan, wait = 20000, inPage = DFCode.MAX.bytes, max = MAP_MAX) {
   try {
-    return await fetchPageFile(url, scan.page, inPage, MAP_MAX, wait);
+    return await fetchPageFile(url, scan.page, inPage, max, wait);
   } catch (e) {
-    throw new Error(/too large/.test(e.message) ? 'over ' + fmtBytes(MAP_MAX) : notRead(e, url, offPage(url, scan)));
+    throw new Error(/too large/.test(e.message) ? 'over ' + fmtBytes(max) : notRead(e, url, offPage(url, scan)));
   }
 }
 
 // Another tab came to the front, or the page could not be read. The list costs nothing to read again, but the
-// original files were downloaded, so they stay with their tab, with the rows the user opened: until it closes, goes
-// to another page, or newer ones need the room (takeBack).
+// original files were downloaded, so they stay with their tab, with the results of a search and the rows the user
+// opened: until it closes, goes to another page, or newer ones need the room (takeBack).
 function putAway() {
   const { scan, open, at } = srcS;
   srcS.scan = null;
-  if (!scan || !scan.maps) return;
-  srcS.kept.set(scan.tab, { page: scan.page, maps: scan.maps, open: new Map(open), at });
+  if (scan && scan.find) endFind(scan.find);
+  if (!scan || !(scan.maps || scan.find)) return;
+  srcS.kept.set(scan.tab, { page: scan.page, maps: scan.maps, find: scan.find, open: new Map(open), at });
   // The page can be gone already, by a click in it, or the next tab came to the front because this one was closed.
   chrome.tabs.get(scan.tab).then((t) => checkKept(scan.tab, t), () => checkKept(scan.tab));
 }
@@ -166,12 +171,14 @@ function takeBack(scan) {
   srcS.kept.delete(scan.tab);
   // Of those that stay behind, only the newest may be over MAP_ALL.
   let room = MAP_ALL;
-  [...srcS.kept].reverse().forEach(([id, { maps }], i) => {
-    for (const m of maps.list) for (const f of m.files) room -= f.size || 0;
+  [...srcS.kept].reverse().forEach(([id, { maps, find }], i) => {
+    if (find) room -= find.size;
+    for (const m of maps ? maps.list : []) for (const f of m.files) room -= f.size || 0;
     if (i && room < 0) srcS.kept.delete(id);
   });
   if (!own || own.page !== scan.page) return;
   scan.maps = own.maps;
+  scan.find = own.find;
   srcS.open = own.open;
   srcS.at = own.at;
 }
@@ -287,16 +294,17 @@ registerTab('sources', 'Sources', async (v) => {
   const kind = h('select', { id: 'src-kind', 'aria-label': 'Type of file', on: { change: (e) => { srcS.kind = e.target.value; srcS.found.clear(); draw(); } } });
   const again = h('button', { id: 'src-read', on: { click: () => read() } }, icon('retry', 13), ' Read again');
 
+  const bar = h('div', { class: 'row src-bar' }, text, kind, again);
+
   let rows = []; // what the tree shows, one entry per row
 
   // Open rows are the ones the user opened, and at first the way to the page itself. A filter opens all it
   // finds, unless that is so much that a slow PC would stop at every letter.
   const narrowed = () => !!(srcS.text.trim() || srcS.kind);
   let few = true;
-  const isOpen = (n) => {
-    const own = narrowed() ? srcS.found : srcS.open;
-    return own.has(n.key) ? own.get(n.key) : (narrowed() && few) || n.open;
-  };
+  const finding = () => (srcS.scan && srcS.scan.find) || null;
+  const opened = () => (finding() ? finding().opened : narrowed() ? srcS.found : srcS.open);
+  const isOpen = (n) => (opened().has(n.key) ? opened().get(n.key) : (!finding() && narrowed() && few) || n.open);
   const row = (x) =>
     h(
       'div',
@@ -311,8 +319,9 @@ registerTab('sources', 'Sources', async (v) => {
         style: { paddingInlineStart: 12 * Math.min(x.level, 12) - 8 + 'px' },
       },
       h('span', { class: 'src-tw', 'aria-hidden': 'true' }),
-      h('span', { class: 'mono src-name', title: x.title }, x.more ? 'Show ' + Math.min(x.rest, SRC_ROWS) + ' more of ' + x.rest : x.label),
-      h('span', { class: 'src-facts' }, x.file ? facts(x.file) : x.count ? h('span', null, plural(x.count, 'file')) : x.map ? mapFacts(x.map) : x.type === 'maps' ? h('span', null, mapsSay()) : '')
+      x.hit && h('span', { class: 'src-line' }, String(x.hit.line)),
+      h('span', { class: 'mono src-name', title: x.title }, x.more ? 'Show ' + Math.min(x.rest, SRC_ROWS) + ' more of ' + x.rest : x.hit ? [x.hit.before, h('mark', null, x.hit.hit), x.hit.after] : x.label),
+      !x.hit && h('span', { class: 'src-facts' }, x.found ? h('span', null, x.found.count.toLocaleString('en-US')) : x.file ? facts(x.file) : x.count ? h('span', null, plural(x.count, 'file')) : x.map ? mapFacts(x.map) : x.type === 'maps' ? h('span', null, mapsSay()) : '')
     );
   const mapFacts = (m) => (m.state === 'failed' ? h('span', { class: 'sev-error' }, 'not read: ' + m.why) : h('span', null, m.state === 'busy' ? 'reading…' : 'click to read'));
   function mapsSay() {
@@ -342,7 +351,7 @@ registerTab('sources', 'Sources', async (v) => {
     const x = rows[i];
     if (x.open === null && !x.more) return;
     if (x.more) shown[x.parent] = (shown[x.parent] || SRC_ROWS) + SRC_ROWS;
-    else (narrowed() ? srcS.found : srcS.open).set(x.key, !x.open);
+    else opened().set(x.key, !x.open);
     const from = x.more ? i : i + 1;
     let end = i + 1;
     while (end < rows.length && rows[end].level > x.level) end++;
@@ -360,6 +369,7 @@ registerTab('sources', 'Sources', async (v) => {
     const x = rows[i];
     const maps = srcS.scan.maps;
     if (x.file) openFile(x);
+    else if (x.hit) openHit(x);
     else if (x.map && !x.kids) askForMap(x.map);
     else if (x.type !== 'ask') toggle(i);
     else if (!maps || !maps.busy) lookForMaps();
@@ -402,8 +412,9 @@ registerTab('sources', 'Sources', async (v) => {
     e.stopPropagation(); // the panel's own shortcuts can be single keys too
   }
   const HINT = 'Click a folder or a file to open it, or use the arrow keys.';
+  const FOUND_HINT = 'Click a result to open the file there, or use the arrow keys.';
   const at = h('div', { id: 'src-at', class: 'mono' }, HINT);
-  const say = (address) => (at.textContent = at.title = address || HINT);
+  const say = (address) => (at.textContent = at.title = address || (finding() ? FOUND_HINT : HINT));
   const tree = h('div', {
     id: 'src-tree',
     role: 'tree',
@@ -445,9 +456,13 @@ registerTab('sources', 'Sources', async (v) => {
   const said = h('div', { id: 'src-said', class: 'sev-info', role: 'status' });
   const saveTop = h('div', { id: 'src-saves' }, saveBar, said);
   function saves() {
-    const x = folderHere();
+    const x = finding() ? null : folderHere();
     saveBar.hidden = !srcS.scan;
-    at.hidden = !srcS.scan || !listed.length;
+    at.hidden = !srcS.scan || !rows.length;
+    bar.hidden = count.hidden = !!finding();
+    saveTop.hidden = !!finding() && !srcS.save;
+    foundTop.hidden = !finding();
+    lookReady();
     saveFolder.disabled = !x || !!srcS.save;
     saveFolder.textContent = 'Save ' + (!x ? 'a folder' : x.label === 'This page' ? 'this page' : x.label) + ' as ZIP';
     saveFolder.title = x ? x.title || x.label : 'Click a folder in the list first';
@@ -456,7 +471,81 @@ registerTab('sources', 'Sources', async (v) => {
     said.textContent = srcS.save ? srcS.save.text : srcS.said;
   }
   srcS.tellSave = saves;
+
+  // Search in all files: the field, and in place of the list its results.
+  const { look } = srcS;
+  const field = h('input', { id: 'src-find', type: 'search', maxlength: DFSearch.MAX.chars, 'aria-label': 'Search in files', 'aria-describedby': 'src-find-wrong', value: look.text, on: { input: (e) => { look.text = e.target.value; lookReady(); } } });
+  const how = (id, label, key) => h('label', null, h('input', { id, type: 'checkbox', checked: look[key], on: { change: (e) => { look[key] = e.target.checked; lookReady(); } } }), ' ' + label);
+  const go = h('button', { id: 'src-find-go', type: 'submit' }, 'Search');
+  const wrong = h('div', { id: 'src-find-wrong', class: 'sev-error', role: 'status' });
+  const form = h(
+    'form',
+    { id: 'src-find-form', on: { submit: (e) => { e.preventDefault(); search(); } } },
+    h('div', { class: 'row src-bar' }, field, go),
+    h('div', { class: 'row' }, how('src-find-case', 'Match case', 'match'), how('src-find-word', 'Whole word', 'word'), how('src-find-regex', 'Regex', 'regex')),
+    wrong
+  );
+  let places = []; // the files a search would look in
+  function lookReady() {
+    const { error } = DFSearch.compile(look.text, look);
+    wrong.textContent = error ? 'This pattern is not valid: ' + error + '.' : '';
+    field.setAttribute('aria-invalid', String(!!error));
+    field.placeholder = narrowed() ? 'Search in the ' + plural(places.length, 'file') + ' found' : 'Search in all files';
+    go.disabled = !look.text || !!error || !srcS.scan || !places.length;
+  }
+  function search() {
+    if (go.disabled) return;
+    for (const key of Object.keys(shown)) delete shown[key];
+    startFind(places, DFSearch.compile(look.text, look));
+    draw();
+  }
+  const more = h('button', { id: 'src-find-more', on: { click: () => { const job = finding(); if (job.state !== 'busy') return goOnFind(job); endFind(job); found(); } } });
+  const toAll = h('button', { id: 'src-find-back', on: { click: () => leaveFind() } }, '← All files');
+  const foundSaid = h('div', { id: 'src-find-said', class: 'sev-info', role: 'status' });
+  const foundNotes = h('div', { id: 'src-find-notes' });
+  const foundTop = h('div', { id: 'src-find-top', hidden: true }, h('div', { class: 'row' }, toAll, more), foundSaid, foundNotes);
+  const note = (t) => h('div', { class: 'sev-info src-note' }, t);
+  // What the search says about itself, and the button that stops it or goes on.
+  function found() {
+    const job = finding();
+    const label = { busy: 'Stop', slow: 'Go on anyway', stopped: 'Go on', full: 'Go on' }[job.state];
+    if (!label && document.activeElement === more) toAll.focus();
+    more.hidden = !label;
+    more.textContent = label || '';
+    foundSaid.textContent = DFSearch.say(job);
+    foundSaid.className = job.state === 'bad' || job.state === 'slow' ? 'sev-error' : 'sev-info';
+    clear(foundNotes).append(...(job.state === 'busy' ? [] : DFSearch.notes({ ...job, reloaded: job.of !== srcS.scan.of })).map(note));
+  }
+  function leaveFind() {
+    const job = finding();
+    endFind(job);
+    srcS.scan.find = null;
+    srcS.at = job.was;
+    for (const key of Object.keys(shown)) delete shown[key];
+    draw();
+    mark(Math.max(0, rows.findIndex((x) => x.key === srcS.at)), true);
+  }
+  // The results of one more file come after the others, and those stay as they are, also when the search ends: the
+  // user may be reading them.
+  srcS.tellFind = () => {
+    const job = finding();
+    if (!job) return;
+    if (drawn !== job || !tree.isConnected) return draw();
+    found();
+    nodes = nodes.concat(DFSearch.tree(job.list.slice(nodes.length)));
+    const next = flat(nodes);
+    tree.append(...next.slice(rows.length).map(row));
+    rows = next;
+    if (job.state === 'busy') return;
+    for (const el of tree.querySelectorAll('.src-found')) el.setAttribute('aria-setsize', nodes.length);
+  };
+  function openHit({ hit, found: { id } }) {
+    const file = srcS.scan.files.find((f) => f.id === id);
+    if (file) openFile({ file, label: file.name }, hit);
+    else toast('That file is not on this page any more.');
+  }
   let nodes = [];
+  let drawn = null; // the search the tree shows the results of
   let back = false;
   function kinds() {
     const files = srcS.scan ? DFSources.every(srcS.scan) : [];
@@ -473,6 +562,7 @@ registerTab('sources', 'Sources', async (v) => {
   function draw() {
     const s = srcS.scan;
     if (!s) return saves();
+    const job = s.find;
     const every = DFSources.every(s);
     const files = DFSources.filter(every, srcS.text, srcS.kind);
     const all = files.length === every.length;
@@ -484,14 +574,18 @@ registerTab('sources', 'Sources', async (v) => {
     // The keyboard goes back into the tree when the page changed under it.
     const had = tree.contains(document.activeElement) || (back && document.activeElement === document.body);
     back = false;
-    nodes = DFSources.tree(s, narrowed() ? files : s.files);
+    nodes = job ? DFSearch.tree(job.list) : DFSources.tree(s, narrowed() ? files : s.files);
     rows = flat(nodes);
     clear(tree).append(...rows.map(row));
-    clear(list).append(files.length ? tree : emptyState('No file matches', 'Change the filter or the type.'), ...notes(s).map((t) => h('div', { class: 'sev-info src-note' }, t)));
+    tree.setAttribute('aria-label', job ? 'Search results' : 'Files of this page');
+    drawn = job;
+    clear(list).append(rows.length ? tree : job ? '' : emptyState('No file matches', 'Change the filter or the type.'), ...(job ? [] : notes(s)).map(note));
     const i = rows.findIndex((x) => x.key === srcS.at);
     if (i < 0) say('');
     mark(Math.max(0, i), had);
     listed = files;
+    places = DFSearch.files(files);
+    if (job) found();
     saves();
   }
   const mapNotes = (m) => {
@@ -523,11 +617,11 @@ registerTab('sources', 'Sources', async (v) => {
   const where = h('div', { id: 'src-open-at', class: 'mono' });
   // Keeps its room while its words are hidden: if the code moved, the row it speaks of could leave the screen.
   const pieces = h('div', { id: 'src-pieces', class: 'sev-info off' });
-  const code = codeBox((at) => srcS.view && (srcS.view.at = at), (on) => pieces.classList.toggle('off', !on));
+  const code = codeBox((at, byUser) => { if (!srcS.view) return; srcS.view.at = at; if (byUser) srcS.view.follows = false; }, (on) => pieces.classList.toggle('off', !on));
   code.el.id = 'src-code';
   code.el.setAttribute('aria-describedby', 'src-pieces');
   const body = h('div', { id: 'src-body', tabindex: -1 });
-  const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; if (srcS.view && srcS.view.got) tell(srcS.view, code.wrap(srcS.wrap)); } } });
+  const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; const view = srcS.view; if (view && view.got) tell(view, code.wrap(srcS.wrap)); if (view && view.follows) code.reveal(); } } });
   const pretty = h('input', { id: 'src-pretty', type: 'checkbox', checked: srcS.pretty, on: { change: (e) => turn(e.target.checked) } });
   const switches = h('span', { id: 'src-switches' }, h('label', { id: 'src-pretty-label' }, pretty, ' Pretty print'), h('label', null, wrap, ' Wrap'));
   // What can be done with the file. Each waits for the one before it.
@@ -571,11 +665,12 @@ registerTab('sources', 'Sources', async (v) => {
     copyText.hidden = !text;
     copyUrl.hidden = !f.url;
   }
+  const toList = h('button', { id: 'src-back', on: { click: () => closeFile() } });
   const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
     'div',
     { id: 'src-view', hidden: true, on: { keydown: (e) => { if (e.key !== 'Escape' || pageMode || e.ctrlKey || e.altKey || e.metaKey) return; e.preventDefault(); e.stopPropagation(); closeFile(); } } },
-    h('div', { class: 'row' }, h('button', { id: 'src-back', on: { click: () => closeFile() } }, '← Files'), name, fresh),
+    h('div', { class: 'row' }, toList, name, fresh),
     h('div', { id: 'src-open-bar' }, where, switches),
     fileBar,
     fileSaid,
@@ -592,6 +687,19 @@ registerTab('sources', 'Sources', async (v) => {
       pieces.textContent = '';
     }
     if (had) (node === code.el ? node : body).focus();
+  }
+  // Where the search result that was clicked is in a form of the text, or null.
+  function spotOf(view, form) {
+    const { hit, got } = view;
+    if (!hit || !DFSearch.still(got.text, hit)) return null;
+    if (form === got) return [hit.at, hit.end];
+    return [DFCode.moveTo(got.text, form.text, hit.at), DFCode.moveTo(got.text, form.text, hit.end - 1) + 1];
+  }
+  // Puts a form of the text on show. Until the user scrolls, the search result stays in sight.
+  function put(view, form) {
+    const l = code.show(form.text, view.at, srcS.wrap, form.marks, spotOf(view, form));
+    if (view.follows) code.reveal();
+    return l;
   }
   // The text on show: as the server sent it, or pretty printed once that is ready.
   const formOf = (view) => (srcS.pretty && view.print) || view.got;
@@ -612,7 +720,7 @@ registerTab('sources', 'Sources', async (v) => {
       } else if (answer.text !== undefined) {
         view.at = DFCode.moveTo(got.text, answer.text, view.at);
         form = view.print = { text: answer.text, marks: null };
-        tell(view, code.show(form.text, view.at, srcS.wrap, null));
+        tell(view, put(view, form));
       } else if (print && !form) {
         view.unprinted = answer.slow ? 'Pretty printing took too long, so this is the file as it came.' : 'This file cannot be pretty-printed without changing its code, so it is shown as it came.';
         tell(view, code.wrap(srcS.wrap));
@@ -629,7 +737,7 @@ registerTab('sources', 'Sources', async (v) => {
     view.printing = false;
     if (now !== old) view.at = DFCode.moveTo(old.text, now.text, view.at);
     work(view);
-    tell(view, now === old ? code.wrap(srcS.wrap) : code.show(now.text, view.at, srcS.wrap, now.marks));
+    tell(view, now === old ? code.wrap(srcS.wrap) : put(view, now));
   }
   // Facts and what to know about the text. l: its layout.
   function tell(view, l) {
@@ -650,6 +758,8 @@ registerTab('sources', 'Sources', async (v) => {
       text && (f.kind === 'page' || f.kind === 'frame') && 'This is what the server sends now. Scripts may have changed the page since.',
       srcS.pretty && got.prints && (view.printing ? 'Pretty printing…' : view.unprinted || 'Pretty-printed. Line numbers and copied text are not the file’s own.'),
       got.own === false && 'Read without your cookies, so it can differ from what the page got.',
+      view.hit && text && !DFSearch.still(got.text, view.hit) && 'The file changed since the search, so the result is not where it was.',
+      view.hit && l && l.cut && view.hit.at >= l.end && 'The search result is after the rows that are shown.',
     ];
     pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
     clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
@@ -658,6 +768,7 @@ registerTab('sources', 'Sources', async (v) => {
     const { file: f, label, got } = view;
     name.textContent = name.title = label;
     where.textContent = where.title = f.url || (f.by ? 'From the source map of ' + f.by + ': ' + f.path : 'In the page itself, not a file of its own');
+    toList.textContent = finding() ? '← Results' : '← Files';
     fresh.hidden = !f.url;
     offer(view);
     const text = got && got.text !== undefined;
@@ -668,7 +779,7 @@ registerTab('sources', 'Sources', async (v) => {
       code.el.setAttribute('aria-label', 'Code of ' + label);
       if (!code.el.isConnected) fill(code.el);
       const form = formOf(view);
-      const l = code.show(form.text, view.at, srcS.wrap, form.marks);
+      const l = put(view, form);
       work(view);
       tell(view, l);
     } else {
@@ -713,8 +824,9 @@ registerTab('sources', 'Sources', async (v) => {
     all.hidden = open;
     viewer.hidden = !open;
   };
-  function openFile({ file, label }) {
-    const view = (srcS.view = { file, label, got: null, at: 0 });
+  // hit: the search result to show, or nothing.
+  function openFile({ file, label }, hit) {
+    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit });
     const done = load(view);
     fileSaid.textContent = '';
     showFile(view);
@@ -776,7 +888,7 @@ registerTab('sources', 'Sources', async (v) => {
       try {
         const scan = await scanSources();
         // The maps stay with the address, also when the page was loaded again: the user asks for new ones.
-        if (srcS.scan && srcS.scan.page === scan.page) scan.maps = srcS.scan.maps;
+        if (srcS.scan && srcS.scan.page === scan.page) Object.assign(scan, { maps: srcS.scan.maps, find: srcS.scan.find });
         else takeBack(scan);
         srcS.scan = scan;
         kinds();
@@ -798,17 +910,19 @@ registerTab('sources', 'Sources', async (v) => {
   const all = h(
     'div',
     null,
-    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open or save a file, or look for source maps.'),
-    h('div', { class: 'row src-bar' }, text, kind, again),
+    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open or save a file, search in files, or look for source maps.'),
+    form,
+    bar,
     saveTop,
     count,
+    foundTop,
     at,
     list
   );
   v.append(all, viewer);
   onLeave(() => {
     left = true;
-    srcS.tell = srcS.tellSave = () => {};
+    srcS.tell = srcS.tellSave = srcS.tellFind = () => {};
     stop();
   });
   onPage(read);
@@ -838,6 +952,8 @@ registerTab('sources', 'Sources', async (v) => {
 // The palette's ways into the tab. They open the list and put the keyboard there; the click stays with the user.
 async function goInSources(find) {
   srcS.view = null;
+  if (srcS.scan && srcS.scan.find) endFind(srcS.scan.find);
+  if (srcS.scan) srcS.scan.find = null;
   show('sources');
   for (let i = 0; i < 100 && DF.state.tab === 'sources' && !$('#src-list .sev-error'); i++) {
     const el = find();

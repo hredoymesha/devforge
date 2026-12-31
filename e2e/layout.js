@@ -238,6 +238,29 @@ function measure() {
     note('sources > pretty printed file' + tag, w, await panel.evaluate(measure));
     await panel.click('#src-pretty');
     await panel.click('#src-back');
+    // The results of a search, with the longest things it says.
+    await panel.fill('#src-find', 'e');
+    await panel.click('#src-find-go');
+    await panel.waitForFunction(() => srcS.scan.find.state === 'done');
+    await panel.evaluate(() => {
+      const long = 'a-rather-long-file-name-that-goes-on.min.js';
+      Object.assign(srcS.scan.find, { state: 'slow', slow: [long, long], of: 'before' });
+      srcS.tellFind();
+    });
+    await settle();
+    note('sources > search results' + tag, w, await panel.evaluate(measure));
+    await panel.click('.src-hit');
+    await panel.waitForSelector('.code-spot');
+    await settle();
+    note('sources > opened result' + tag, w, await panel.evaluate(measure));
+    await panel.click('#src-back');
+    await panel.click('#src-find-back');
+    await panel.check('#src-find-regex');
+    await panel.fill('#src-find', '(');
+    await settle();
+    note('sources > wrong pattern' + tag, w, await panel.evaluate(measure));
+    await panel.uncheck('#src-find-regex');
+    await panel.fill('#src-find', '');
     // The original files its source maps hold, under the note of a ZIP that was saved.
     await panel.evaluate(async () => {
       srcS.said = 'Saved 14 files (9.2 MB). 1 file could not be read: a-rather-long-file-name.min.js (blocked: private/loopback address the page itself is not on). README.md in the ZIP lists it.';

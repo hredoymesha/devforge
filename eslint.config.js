@@ -74,7 +74,7 @@ module.exports = [
     },
   },
   {
-    // The worker of the Sources tab and what it loads: the only modules of the extension.
+    // The workers of the Sources tab and what they load: the only modules of the extension.
     files: ['lib/*.mjs', 'panel/*.mjs'],
     languageOptions: { sourceType: 'module', ecmaVersion: 'latest', globals: { ...globals.worker } },
     rules: { ...security, 'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none' }], 'no-empty': ['error', { allowEmptyCatch: false }] },

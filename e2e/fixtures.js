@@ -484,6 +484,28 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p === '/demo/save-slow') return html(res, '<!doctype html><html><head><title>Slow</title></head><body><h1>Slow</h1>' + (/key/.test(req.url) ? '<script src="/demo/save/js/keys.js"></script>' : '') + Array.from({ length: 14 }, (_, i) => '<script src="/demo/save/slow-' + i + '.js"></script>').join('') + '<script>window.ready = true;</script></body></html>');
       if (/slow-\d+\.js$/.test(p)) return void setTimeout(() => text(res, 'window.s = 1;', js), 300);
     }
+    // Sources tab, search: a minified file, one that is not UTF-8, one of another site, one too big, one missing,
+    // three that a bad pattern never finishes, and a frame. "needle" is in most of them.
+    if (p.startsWith('/demo/find')) {
+      const js = 'application/javascript';
+      const other = 'http://example.com:' + String(req.headers.host).split(':')[1];
+      if (p === '/demo/find')
+        return html(res, '<!doctype html><html><head><title>Find</title><link rel="stylesheet" href="/demo/find/main.css"></head><body><h1>needle</h1><img src="/demo/bean.png" alt="">' + ['a.js', 'min.js', 'latin.js', 'gone.js', 'huge.js'].map((x) => '<script src="/demo/find/' + x + '"></script>').join('') + '<script src="' + other + '/demo/find/away.js"></script><iframe src="/demo/find/box.html" title="Box"></iframe><script>let inline = "Needle";</script></body></html>');
+      if (p === '/demo/find-slow') return html(res, '<!doctype html><title>Slow</title>' + [1, 2, 3, 4].map((i) => '<script src="/demo/find/trap-' + i + '.js"></script>').join('') + '<script src="/demo/find/a.js"></script>');
+      if (p === '/demo/find-many') return html(res, '<!doctype html><title>Many</title>' + Array.from({ length: 12 }, (_, i) => '<script src="/demo/find/many-' + i + '.js"></script>').join(''));
+      if (p === '/demo/find-big') return html(res, '<!doctype html><title>Big</title>' + Array.from({ length: 30 }, (_, i) => '<script src="/demo/find/big-' + i + '.js"></script>').join(''));
+      if (p === '/demo/find/main.css') return text(res, '.needle {\n  color: red;\n}\n', 'text/css');
+      if (p === '/demo/find/a.js') return text(res, 'let a = 1;\r\nlet needles = [];\r\n' + 'call();\r\n'.repeat(300) + 'let needle = "NEEDLE";\r\n' + 'end();\r\n'.repeat(300), js);
+      if (p === '/demo/find/min.js') return text(res, 'function f(a,b){return a?b:0}'.repeat(3000) + 'var needle=1;' + 'function g(a,b){return a?b:0}'.repeat(3000), js);
+      if (p === '/demo/find/latin.js') return bin(Buffer.from('// caf\xe9 needle', 'latin1'), js + '; charset=iso-8859-1');
+      if (p === '/demo/find/huge.js') return text(res, 'needle'.repeat(1.5 * 1024 * 1024), js);
+      if (p === '/demo/find/away.js') return text(res, 'let away = "needle";', js);
+      if (p === '/demo/find/box.html') return html(res, '<!doctype html><title>Box</title><style>.needle{}</style><script>let box = "needle";</script>');
+      if (/trap-\d\.js$/.test(p)) return text(res, '// ' + 'a'.repeat(60) + '!', js);
+      const many = /many-(\d+)\.js$/.exec(p);
+      if (many) return void setTimeout(() => text(res, 'x();\n'.repeat(700), js), 200);
+      if (/big-\d+\.js$/.test(p)) return text(res, 'function needle(a, b) {\n  return a.className === "btn" ? b : null;\n}\n'.repeat(27000), js);
+    }
     // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
     if (p === '/demo/sources')
       return html(

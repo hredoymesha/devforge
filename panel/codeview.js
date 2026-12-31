@@ -23,7 +23,7 @@ function codeWork(job, done) {
   return stop;
 }
 
-// moved(at) hears which character is at the top, cut(on) whether a row that is only a piece of a long line
+// moved(at, byUser) hears which character is at the top, cut(on) whether a row that is only a piece of a long line
 // is on screen. The box has to be in the page when it gets a text.
 function codeBox(moved, cut) {
   const sheet = h('div', { class: 'code-sheet' });
@@ -39,10 +39,12 @@ function codeBox(moved, cut) {
   let top = 0; // the character at the top, also while the rows change
   let cutNow = false;
   let marks = null;
+  let spot = null; // [from, to] in the text: the search result to point at
   // The colours are drawn over the text without an element for each word: a row stays one piece of text.
-  const lights = CODE_KINDS.map((kind) => kind && new Highlight());
-  lights.forEach((light, n) => n && CSS.highlights.set('code-' + CODE_KINDS[n], light));
-  onLeave(() => lights.forEach((_, n) => n && CSS.highlights.delete('code-' + CODE_KINDS[n])));
+  const names = [...CODE_KINDS, 'found'];
+  const lights = names.map((name) => name && new Highlight());
+  lights.forEach((light, n) => n && CSS.highlights.set('code-' + names[n], light));
+  onLeave(() => names.forEach((name) => name && CSS.highlights.delete('code-' + name)));
   let side = [0, Infinity]; // the columns that have colours
   function paint(el) {
     const code = el.lastChild.firstChild;
@@ -55,6 +57,14 @@ function codeBox(moved, cut) {
     });
   }
   const unpaint = (el) => (el.dfColors || []).forEach(([kind, range]) => lights[kind].delete(range));
+  function point(el) {
+    const code = el.lastChild.firstChild;
+    const start = l.starts[el.dfRow];
+    if (!spot || code.nodeType !== 3 || spot[0] >= start + code.length || spot[1] <= start) return;
+    el.classList.add('code-spot');
+    el.dfSpot = new StaticRange({ startContainer: code, startOffset: Math.max(0, spot[0] - start), endContainer: code, endOffset: Math.min(code.length, spot[1] - start) });
+    lights[names.length - 1].add(el.dfSpot);
+  }
 
   const rowOf = (node) => {
     const el = node && (node.nodeType === 1 ? node : node.parentElement);
@@ -89,6 +99,7 @@ function codeBox(moved, cut) {
     for (const [i, el] of drawn)
       if (!want.has(i)) {
         unpaint(el);
+        if (el.dfSpot) lights[names.length - 1].delete(el.dfSpot);
         el.remove();
         drawn.delete(i);
       }
@@ -98,6 +109,7 @@ function codeBox(moved, cut) {
         drawn.set(i, make(i));
         sheet.insertBefore(drawn.get(i), after);
         paint(drawn.get(i));
+        point(drawn.get(i));
       }
       after = drawn.get(i);
     }
@@ -163,16 +175,16 @@ function codeBox(moved, cut) {
   new ResizeObserver(refit).observe(box);
   // Chrome tells about scrolling a moment later. Out of the page the box is at 0, and that is not where the
   // user was: the place is taken when the tab closes, and nothing after it counts.
-  function track() {
+  function track(byUser = true) {
     if (!l || !box.isConnected) return;
     draw();
     const row = Math.min(l.count - 1, Math.floor(box.scrollTop / tall + 0.1));
     if (row === DFCode.rowAt(l, top)) return;
     top = l.starts[row];
-    moved(top);
+    moved(top, byUser);
   }
-  box.addEventListener('scroll', track, { passive: true });
-  onLeave(track);
+  box.addEventListener('scroll', () => track(), { passive: true });
+  onLeave(() => track());
 
   // Where a selection starts or ends, as a place in the text.
   function placeOf(node, offset) {
@@ -207,9 +219,11 @@ function codeBox(moved, cut) {
   return {
     el: box,
     // Shows a text with the character `at` at the top. colors: its marks, or null when they come later.
-    show(t, at, wrapped, colors) {
+    // found: [from, to] of a search result in it, or null.
+    show(t, at, wrapped, colors, found) {
       l = null;
       marks = colors;
+      spot = found;
       text = t;
       wrap = wrapped;
       top = at;
@@ -223,6 +237,23 @@ function codeBox(moved, cut) {
       lay();
       return l;
     },
+    // Scrolls to the search result, also sideways in a long line.
+    reveal() {
+      if (!l || !spot) return;
+      const row = DFCode.rowAt(l, spot[0]);
+      box.scrollTop = (row - Math.min(3, Math.floor(box.clientHeight / tall / 3))) * tall;
+      box.scrollLeft = 0;
+      draw([row]);
+      const code = drawn.get(row).lastChild.firstChild;
+      if (code.nodeType === 3) {
+        const range = document.createRange();
+        range.setStart(code, Math.min(spot[0] - l.starts[row], code.length));
+        range.setEnd(code, Math.min(spot[1] - l.starts[row], code.length));
+        const [there, here] = [range.getBoundingClientRect(), box.getBoundingClientRect()];
+        if (there.right > here.right - 20) box.scrollLeft = there.left - here.left - box.clientWidth / 3;
+      }
+      track(false);
+    },
     color(colors) {
       marks = colors;
       drawn.forEach(paint);
@@ -231,7 +262,7 @@ function codeBox(moved, cut) {
     empty() {
       l = null;
       text = '';
-      marks = null;
+      marks = spot = null;
       lights.forEach((light) => light && light.clear());
       drawn.clear();
       clear(sheet);

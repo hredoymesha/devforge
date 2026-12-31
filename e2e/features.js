@@ -4208,6 +4208,7 @@ async function main() {
       for (const [name, cancelled, prompt, start, flag] of MODES) {
         const cancel = async () => {
           await target.goto(page1);
+          await settled(panel, () => navPending.size === 0, null, 5000);
           await panel.waitForTimeout(600);
           await start();
           await panel.evaluate(() => endPageMode());
@@ -9727,6 +9728,324 @@ async function main() {
       check('no page errors while saving', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
+    if (run('SourcesFind')) {
+      // Sources tab: search in all files.
+      const port = fx.demo.port;
+      const site = `http://127.0.0.1:${port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'find');
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
+      target.on('request', log);
+      panel.on('request', log);
+      const kept = () => env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      const listed = (part, p = panel) => settled(p, (x) => srcS.scan && srcS.scan.page.endsWith(x) && document.querySelector('#src-tree .src-row') && !document.querySelector('#src-list .spin'), part, 10000);
+      const said = (p = panel) => p.textContent('#src-find-said');
+      const over = (p = panel, ms = 30000) => settled(p, () => srcS.scan && srcS.scan.find && srcS.scan.find.state !== 'busy', null, ms);
+      const look = async (text, how = {}, p = panel) => {
+        for (const [id, on] of [['case', how.match], ['word', how.word], ['regex', how.regex]]) await p.setChecked('#src-find-' + id, !!on);
+        await p.fill('#src-find', text);
+        await p.press('#src-find', 'Enter');
+        await over(p);
+        return said(p);
+      };
+      // "a.js 3" for a file, "  12 let [needle]" for a result.
+      const rows = (p = panel) => p.evaluate(() => [...document.querySelectorAll('#src-tree .src-row')].map((r) => {
+        if (!r.matches('.src-hit')) return r.querySelector('.src-name').textContent + ' ' + r.querySelector('.src-facts').textContent;
+        const parts = [...r.querySelector('.src-name').childNodes].map((n) => (n.nodeName === 'MARK' ? '[' + n.textContent + ']' : n.textContent));
+        return '  ' + r.querySelector('.src-line').textContent + ' ' + parts.join('');
+      }).join('\n'));
+      const notes = (p = panel) => p.evaluate(() => [...document.querySelectorAll('.src-note')].map((x) => x.textContent).join('\n'));
+      const more = (p = panel) => p.evaluate(() => { const b = document.querySelector('#src-find-more'); return b.checkVisibility() ? b.textContent : ''; });
+      const press = (part, p = panel) => p.locator('#src-tree .src-row', { hasText: part }).first().click();
+      // Whether every worker of the panel has ended, a moment after it was told to.
+      const idle = async () => {
+        for (let i = 0; i < 20 && panel.workers().length; i++) await panel.waitForTimeout(100);
+        return !panel.workers().length;
+      };
+      const inFile = (p = panel) => settled(p, () => srcS.view && srcS.view.got && document.querySelector('.code-spot'), null, 8000);
+      // Whether the found text is on screen and marked, and the number of its line.
+      const spot = (p = panel) => p.evaluate(() => {
+        const row = document.querySelector('.code-spot');
+        const [range] = CSS.highlights.get('code-found');
+        if (!row || !range) return 'none';
+        const live = document.createRange();
+        live.setStart(range.startContainer, range.startOffset);
+        live.setEnd(range.endContainer, range.endOffset);
+        const [a, b] = [live.getBoundingClientRect(), document.querySelector('#src-code').getBoundingClientRect()];
+        const seen = a.top >= b.top && a.bottom <= b.bottom && a.left >= b.left && a.right <= b.right;
+        let first = row;
+        while (!first.firstChild.textContent && first.previousElementSibling) first = first.previousElementSibling;
+        return first.firstChild.textContent + ' ' + live.toString() + (seen ? '' : ' (out of sight)');
+      });
+
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/find');
+      asked.length = 0;
+      check('nothing to look for: the button waits', await panel.isDisabled('#src-find-go'));
+      await panel.fill('#src-find', 'needle');
+      await panel.waitForTimeout(200);
+      check('typing reads nothing', asked.length === 0 && (await panel.isEnabled('#src-find-go')), asked.join(' '));
+      await panel.evaluate(() => {
+        const real = chrome.permissions.request.bind(chrome.permissions);
+        chrome.permissions.request = (x) => { window.wanted = x.origins.join() + ' ' + navigator.userActivation.isActive; return real(x); };
+      });
+      await panel.click('#src-find-go');
+      await over();
+      const all = await rows();
+      check('access to the other site is asked for within the click', /^http:\/\/example\.com[:\d]*\/\* true$/.test(await panel.evaluate(() => window.wanted)), await panel.evaluate(() => window.wanted));
+      check('every file is searched, whatever the case, and each result has its line', /^find 2\n {2}1 .*\[needle\].*\n {2}1 .*\[Needle\]/.test(all), all);
+      check('of a file with Windows line ends too', /\na\.js 3\n {2}2 let \[needle\]s = \[\];\n {2}303 let \[needle\] = "NEEDLE";\n {2}303 let needle = "\[NEEDLE\]";\n/.test(all), all);
+      check('a file that is not UTF-8 reads well', /\nlatin\.js 1\n {2}1 \/\/ café \[needle\]/.test(all), all);
+      check('files of another site, of a frame and inline code are in it', /\naway\.js 1\n/.test(all) && /\nbox\.html 2\n/.test(all) && /\nInline script 1 1\n {2}1 let inline = "\[Needle\]";/.test(all) && /\nInline style 1 1\n {2}1 \.\[needle\]\{\}/.test(all) && /\nInline script 1 1\n {2}1 let box = "\[needle\]";/.test(all), all);
+      const short = await panel.evaluate(() => Math.max(...[...document.querySelectorAll('.src-hit .src-name')].map((x) => x.textContent.length)));
+      check('of a minified file only a short piece is shown', /\nmin\.js 1\n {2}1 ….{10,20}\[needle\]=1;.{20,40}…\n/.test(all) && short < 180, short + ' ' + all);
+      check('it says how much was found, and names what was not searched', (await said()) === '14 results in 10 of 11 files.' && (await notes()) === '1 file was not searched: huge.js (over 8.0 MB).', (await said()) + (await notes()));
+      check('each address was read once, and the picture not', asked.length === new Set(asked).size && !asked.some((x) => /bean/.test(x)) && asked.filter((x) => /find\//.test(x)).length === 6, asked.join(' '));
+      check('that stands above the results, not after them', await panel.evaluate(() => document.querySelector('.src-note').getBoundingClientRect().bottom <= document.querySelector('#src-tree').getBoundingClientRect().top));
+      check('the text of the files is let go', await panel.evaluate(() => { const { find } = srcS.scan; return JSON.stringify([...Object.values(find)].filter((x) => typeof x !== 'object')).length < 200 && JSON.stringify(find.list).length < 9000 && find.worker === null; }));
+      check('the list of files gives way to the results', await panel.evaluate(() => !document.querySelector('#src-filter').checkVisibility() && !document.querySelector('#src-save-all').checkVisibility() && document.querySelector('#src-tree').getAttribute('aria-label') === 'Search results'));
+
+      // A click opens the file at the place.
+      const hit = (name, n, p = panel) => p.evaluate(([w, i]) => {
+        const all = [...document.querySelectorAll('#src-tree .src-row')];
+        all[all.findIndex((r) => r.matches('.src-found') && r.querySelector('.src-name').textContent === w) + i].click();
+      }, [name, n]);
+      const toList = async (p = panel) => { await p.click('#src-back'); };
+      await hit('a.js', 2);
+      await inFile();
+      check('a click opens the file at that line, with the place marked and in sight', (await spot()) === '303 needle' && (await panel.textContent('#src-back')) === '← Results', await spot());
+      await panel.click('#src-wrap');
+      await panel.waitForTimeout(200);
+      check('also after Wrap is turned off', (await spot()) === '303 needle', await spot());
+      await toList();
+      check('the way back leads to the results, on the same row', await panel.evaluate(() => /^303/.test(document.activeElement.textContent) && document.activeElement.matches('.src-hit')));
+      await hit('min.js', 1);
+      await inFile();
+      const cut = await panel.evaluate(() => document.querySelector('.code-spot .code-no').textContent + ' ' + document.querySelector('.code-spot .code-text').textContent.length + ' ' + document.querySelector('#src-pieces').className);
+      check('in a minified file the piece with the result opens, scrolled sideways to it', (await spot()) === '↪ needle' && cut === '↪ 2000 sev-info', (await spot()) + ' ' + cut);
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      await panel.waitForTimeout(200);
+      const pretty = await spot();
+      check('pretty-printed it stays in sight', /^\d{4,} needle$/.test(pretty), pretty);
+      await panel.click('#src-pretty');
+      await panel.click('#src-wrap');
+      await panel.waitForTimeout(200);
+      check('and back, with Wrap on', / needle$/.test(await spot()), await spot());
+      await panel.evaluate(() => { document.querySelector('#src-code').scrollTop = 0; });
+      await panel.waitForTimeout(200);
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      await panel.waitForTimeout(200);
+      check('once the user scrolled away it does not jump back', (await panel.evaluate(() => document.querySelector('#src-code').scrollTop)) === 0);
+      await panel.click('#src-pretty');
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab and back keeps the open file', await panel.isVisible('#src-code') && (await panel.textContent('#src-back')) === '← Results');
+      await toList();
+      check('and its results', (await rows()) === all, await rows());
+      await hit('box.html', 1);
+      await inFile();
+      check('a result in a frame opens', (await spot()) === '1 needle', await spot());
+      await toList();
+
+      // How it is looked for.
+      const count = async (text, how) => (await look(text, how)).split(' ')[0];
+      const found = [await count('needle', { match: true }), await count('needle', { word: true }), await count('n[e]{2}dle\\w', { regex: true }), await count('^let n\\w+ = "', { regex: true, match: true })];
+      check('match case, whole word and patterns', found.join() === '11,13,1,1', found.join());
+      asked.length = 0;
+      const before = await rows();
+      await panel.fill('#src-find', 'a(b');
+      const bad = [await panel.textContent('#src-find-wrong'), await panel.isDisabled('#src-find-go'), await panel.getAttribute('#src-find', 'aria-invalid')];
+      await panel.press('#src-find', 'Enter');
+      await panel.waitForTimeout(200);
+      check('a pattern that is not valid is reported at once, and nothing is searched', bad.join('|') === 'This pattern is not valid: Unterminated group.|true|true' && !asked.length && (await rows()) === before, bad.join('|') + asked);
+      await panel.uncheck('#src-find-regex');
+      check('as plain text the same is fine', (await panel.textContent('#src-find-wrong')) === '' && (await panel.isEnabled('#src-find-go')));
+      const empty = [await look('x*$', { regex: true }), await look('^', { regex: true }), await look('\\b', { regex: true }), await look('qqqq')];
+      check('a pattern that matches nothing at all moves on and says so', /^This pattern matches only empty/.test(empty[1]) && empty[2] === empty[1] && empty[3] === 'Nothing found in 11 files.', empty.join('|'));
+      const large = await look('(?:a{1000}){1000}', { regex: true });
+      check('a pattern the browser cannot run says so', /^The browser cannot run this pattern: |^Nothing found/.test(large) && (await more()) === '', large);
+
+      // The filter of the list narrows the search, and "All files" goes back.
+      await look('needle');
+      await panel.click('#src-find-back');
+      check('"All files" brings the list back', (await panel.isVisible('#src-filter')) && !(await panel.isVisible('#src-find-top')) && /^This page/.test(await rows()), await rows());
+      await panel.fill('#src-filter', '.css');
+      check('with a filter the field says that only those are searched', (await panel.getAttribute('#src-find', 'placeholder')) === 'Search in the 1 file found', await panel.getAttribute('#src-find', 'placeholder'));
+      check('and only those are', (await look('needle')) === '1 result in 1 of 1 file.', await said());
+      await panel.click('#src-find-back');
+      await panel.fill('#src-filter', '');
+
+      // The keyboard.
+      await look('needle');
+      await panel.press('#src-find', 'Tab');
+      await panel.evaluate(() => document.querySelector('#src-tree [tabindex="0"]').focus());
+      await panel.keyboard.press('ArrowDown');
+      check('the address of the row is above the results', /^Line 1 of http:.*\/demo\/find$/.test(await panel.textContent('#src-at')), await panel.textContent('#src-at'));
+      await panel.keyboard.press('ArrowLeft');
+      await panel.keyboard.press('ArrowLeft');
+      const shut = await rows();
+      await panel.keyboard.press('ArrowRight');
+      check('a file closes and opens with the arrow keys', /^find 2\nmain\.css|^find 2\n[^ ]/.test(shut) && (await rows()) === all, shut);
+      await panel.keyboard.press('ArrowRight');
+      await panel.keyboard.press('Enter');
+      await inFile();
+      check('Enter opens the result', (await spot()) === '1 needle', await spot());
+      await panel.keyboard.press('Escape');
+      check('Esc goes back to it', await panel.evaluate(() => document.activeElement.matches('.src-hit')));
+
+      // The page is loaded again, another browser tab comes to the front.
+      await target.reload();
+      await settled(panel, () => /loaded again/.test(document.querySelector('#src-find-notes').textContent), null, 8000);
+      check('after a reload the results stay and say so', (await rows()) === all && /The page was loaded again after this search\./.test(await notes()), await notes());
+      await hit('a.js', 1);
+      await inFile();
+      check('and still open the file', (await spot()) === '2 needle', await spot());
+      await toList();
+      const other = await env.ctx.newPage();
+      await other.goto(site + 'src/frame.html');
+      await other.bringToFront();
+      await listed('/src/frame.html');
+      check('another browser tab does not show them', !(await panel.isVisible('#src-find-top')) && /in-frame\.js/.test(await panel.evaluate(() => JSON.stringify(srcS.scan.files))), await rows());
+      asked.length = 0;
+      await target.bringToFront();
+      await listed('/demo/find');
+      check('back in the first they are there, without a request', (await rows()) === all && !asked.some((x) => /find\//.test(x)), (await rows()) + asked);
+      await panel.evaluate(() => { srcS.scan.files = srcS.scan.files.filter((f) => f.name !== 'latin.js'); });
+      await hit('latin.js', 1);
+      check('a file that is gone says so', await settled(panel, () => /not on this page any more/.test(document.querySelector('#toast').textContent), null, 3000));
+      await target.goto(site + 'src/frame.html');
+      await listed('/src/frame.html');
+      check('another address drops them', !(await panel.isVisible('#src-find-top')) && (await panel.evaluate(() => srcS.kept.size)) === 0);
+
+      // A file whose text changed since.
+      await target.goto(site + 'find');
+      await listed('/demo/find');
+      await look('needle');
+      await panel.evaluate(() => { const f = srcS.scan.find.list.find((x) => x.name === 'a.js'); f.hits[0].hit = 'noodle'; });
+      await hit('a.js', 1);
+      await settled(panel, () => srcS.view && srcS.view.got, null, 5000);
+      check('a file that changed since says so and points at nothing', /The file changed since the search/.test(await panel.textContent('#src-open-facts')) && (await spot()) === 'none', await panel.textContent('#src-open-facts'));
+      await toList();
+
+      // A pattern that never ends.
+      await target.goto(site + 'find-slow');
+      await listed('/demo/find-slow');
+      const calm = () => panel.evaluate(() => { window.gap = 0; let last = performance.now(); const tick = () => { const now = performance.now(); window.gap = Math.max(window.gap, now - last); last = now; if (!window.calmed) setTimeout(tick, 5); }; window.calmed = false; tick(); });
+      await calm();
+      const began = Date.now();
+      const slow = await look('(a+)+$', { regex: true });
+      const took = Date.now() - began;
+      const gap = await panel.evaluate(() => { window.calmed = true; return window.gap; });
+      check('a pattern that takes too long in two files stops, and the panel stays awake', slow === 'This pattern is too slow: it took over 5 seconds in trap-1.js and in trap-2.js, so the search stopped after 3 of 6 files. 0 results so far.' && took > 9500 && took < 30000 && gap < 2000, slow + ' ' + took + ' ms, gap ' + gap);
+      check('the worker that was stuck is gone', await idle(), String(panel.workers().length));
+      check('and offers to go on, in red', (await more()) === 'Go on anyway' && (await panel.evaluate(() => { const e = document.createElement('i'); e.className = 'sev-error'; document.body.append(e); const red = getComputedStyle(e).color; e.remove(); return getComputedStyle(document.querySelector('#src-find-said')).color === red; })), await more());
+      await panel.evaluate(() => { DFSearch.MAX.secs = 0.5; });
+      await panel.click('#src-find-more');
+      await settled(panel, () => srcS.scan.find.state === 'done', null, 20000);
+      check('then it goes through the rest', (await said()) === 'Nothing found in 6 files.' && /Given up after .* seconds: trap-1\.js, trap-2\.js, trap-3\.js and 1 more\. The rest was searched\./.test(await notes()) && (await more()) === '', (await said()) + (await notes()));
+      await panel.evaluate(() => { DFSearch.MAX.secs = 5; });
+      await panel.setChecked('#src-find-regex', true);
+      await panel.fill('#src-find', '(a+)+$|let');
+      await panel.click('#src-find-go');
+      await panel.waitForTimeout(700);
+      check('while it runs the button says Stop', (await more()) === 'Stop', await more());
+      await panel.click('#src-find-more');
+      const stopped = await said();
+      await panel.waitForTimeout(300);
+      check('Stop ends it at once, also in the middle of a file', stopped === 'Stopped after 1 of 6 files. 0 results so far.' && (await said()) === stopped && (await more()) === 'Go on' && (await panel.evaluate(() => srcS.scan.find.worker === null)), await said());
+      await panel.evaluate(() => { DFSearch.MAX.secs = 0.5; DFSearch.MAX.tries = 9; });
+      await panel.click('#src-find-more');
+      await over();
+      check('no worker is left running', (await settled(panel, () => srcS.scan.find.worker === null, null, 1000)) && (await idle()), String(panel.workers().length));
+      check('Go on takes it up where it was', (await said()) === '3 results in 1 of 6 files.', await said());
+      await panel.evaluate(() => { DFSearch.MAX.secs = 5; DFSearch.MAX.tries = 2; });
+
+      // Left in the middle.
+      await target.goto(site + 'find-many');
+      await listed('/demo/find-many');
+      await panel.setChecked('#src-find-regex', false);
+      await panel.fill('#src-find', 'x();');
+      await panel.click('#src-find-go');
+      await settled(panel, () => srcS.scan.find.done > 2, null, 5000);
+      await other.bringToFront();
+      await listed('/src/frame.html');
+      await panel.waitForTimeout(500);
+      await target.bringToFront();
+      await listed('/demo/find-many');
+      const left = await said();
+      check('a browser tab that comes to the front stops it; back again it can go on', /^Stopped after \d+ of 13 files\./.test(left) && (await more()) === 'Go on', left);
+      await panel.click('#src-find-more');
+      await settled(panel, () => document.querySelector('.src-more'), null, 5000);
+      const seen = () => panel.evaluate(() => ({ state: srcS.scan.find.state, top: document.querySelectorAll('.src-hit')[40].getBoundingClientRect().top, on: document.activeElement.className }));
+      await panel.evaluate(() => { document.querySelector('.src-more').focus(); document.querySelector('main').scrollTop = 900; });
+      const early = await seen();
+      await over();
+      const late = await seen();
+      check('while more comes in the keyboard and the scroll place stay', early.state === 'busy' && late.on === 'src-row src-more' && Math.abs(early.top - late.top) < 3, JSON.stringify([early, late]));
+      check('only so many results are listed, and it says how many more there are', (await said()) === '8,400 results in 12 of 13 files. The first 5,000 are listed, 3,400 more are not.', await said());
+      const drawn = await panel.evaluate(() => [document.querySelectorAll('#src-tree .src-row').length, document.querySelectorAll('.src-more').length, [...document.querySelectorAll('.src-found[aria-expanded="true"]')].length]);
+      check('few of them are drawn: a file shows 200, the files after it start closed', drawn[0] < 260 && drawn[1] === 1 && drawn[2] === 1, drawn.join());
+      await press('Show 200 more');
+      check('and more on a click', (await panel.evaluate(() => document.querySelectorAll('.src-hit').length)) === 400);
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('the numbers are the same after another DevForge tab', /^8,400 results/.test(await said()), await said());
+      // While it runs, another DevForge tab is open.
+      await panel.fill('#src-find', 'x()');
+      await panel.click('#src-find-go');
+      await panel.evaluate(() => show('tokens'));
+      await over();
+      await panel.evaluate(() => show('sources'));
+      check('it goes on while another DevForge tab is open', /^8,400 results/.test(await said()), await said());
+
+      // The same, and another browser tab comes to the front: nothing more is read for the one behind.
+      await panel.click('#src-find-go');
+      await settled(panel, () => srcS.scan.find.done > 1, null, 5000);
+      await panel.evaluate(() => show('tokens'));
+      await other.bringToFront();
+      await panel.waitForTimeout(400);
+      asked.length = 0;
+      await panel.waitForTimeout(600);
+      const quiet = asked.filter((x) => /many-/.test(x)).length;
+      await target.bringToFront();
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/find-many');
+      check('but not once another browser tab is in front', quiet === 0 && /^Stopped after \d+ of 13 files\./.test(await said()) && (await more()) === 'Go on', quiet + ' ' + (await said()));
+
+      // One search reads 50 MB and then waits.
+      await panel.evaluate(() => { DFSearch.MAX.bytes = 20000; });
+      const full = await look('x();');
+      check('when enough was read it waits and can go on', /^One search reads .* at most, so it paused after \d+ of 13 files\./.test(full) && (await more()) === 'Go on', full);
+      for (let i = 0; i < 9 && (await more()) === 'Go on'; i++) { await panel.click('#src-find-more'); await over(); }
+      check('until all is searched', /^8,400 results in 12 of 13 files/.test(await said()), await said());
+      await panel.evaluate(() => { DFSearch.MAX.bytes = 50 * 1024 * 1024; });
+
+      // Two panels, a page that cannot be read, a panel closed in the middle.
+      const two = await openPanel(env, site + 'find');
+      await two.panel.evaluate(() => show('sources'));
+      await listed('/demo/find', two.panel);
+      const pair = await Promise.all([look('needle', {}, two.panel), look('x();')]);
+      check('two panels search each their own page', /^14 results in 10 of 11/.test(pair[0]) && /^8,400 results/.test(pair[1]), pair.join('|'));
+      await two.panel.fill('#src-find', 'needle');
+      await two.panel.click('#src-find-go');
+      await two.panel.close();
+      await two.target.close();
+      await other.bringToFront();
+      await other.goto('chrome://version');
+      check('on a page that cannot be read the button waits', (await settled(panel, () => document.querySelector('#src-list .sev-error'), null, 8000)) && (await panel.isDisabled('#src-find-go')) && !(await panel.isVisible('#src-find-top')));
+      await other.close();
+      const stored = await kept();
+      check('nothing of a search is stored', !/needle|x\(\)/.test(stored), stored.slice(0, 300));
+      check('no page errors while searching', errors.length === 0, errors.join(' | '));
+      await panel.close();
+      await target.close();
+    }
     if (run('SourcesPretty')) {
       // Sources tab: colours and pretty print of the open file.
       const base = `http://127.0.0.1:${fx.demo.port}/demo/`;
@@ -10239,7 +10558,8 @@ async function main() {
           }
           used++;
           await panel.waitForTimeout(500);
-          for (const sel of ['#guard-keep', 'dialog[open] button:has-text("Cancel")', 'dialog[open] button:has-text("Close")']) {
+          // The results of a search in Sources stand in place of the list and its controls.
+          for (const sel of ['#guard-keep', 'dialog[open] button:has-text("Cancel")', 'dialog[open] button:has-text("Close")', '#src-find-back']) {
             const b = panel.locator(sel).first();
             if (await b.isVisible().catch(() => false)) await b.click({ timeout: 1000 }).catch(() => {});
           }

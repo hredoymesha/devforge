@@ -156,9 +156,13 @@ Not released yet.
   or styles name a source map, one click lists the original files in it (TypeScript, Vue, SCSS and others),
   in their folders, to read in the same way. An open file can be saved as the server sent it or pretty
   printed, and it and its address can be copied. One folder, or every file, can be saved as a ZIP; its
-  README names what could not be read. Nothing is downloaded until you open or save a file, or look for
-  source maps. The original files stay listed when you switch to another browser tab and come back. The
-  command palette can go to the file filter, the original files and the ZIP button.
+  README names what could not be read. Nothing is downloaded until you open or save a file, search in files,
+  or look for source maps. The original files stay listed when you switch to another browser tab and come
+  back. The command palette can go to the file filter, the original files and the ZIP button.
+- Sources: search in all files at once, for a text or a regular expression, with match case and whole word.
+  Results are listed by file and line, and a click opens the file at that place, also inside a minified
+  line. A pattern that is not valid is reported before anything is read, one that is too slow is stopped,
+  and the panel can be used all the while.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at
@@ -240,6 +244,8 @@ Not released yet.
   Copying gives the real line.
 - Sources and Site: while the Secrets check reads a very big ZIP (over 100 MB), the panel does not answer
   for a few seconds.
+- Sources: a search does not look in original files yet, lists the first 5,000 results, and pauses after
+  reading 50 MB.
 - Sources: original files are listed only after you ask for them, and only where the site gives source maps.
   Pages of the browser itself, such as a new tab, cannot be read.
 
