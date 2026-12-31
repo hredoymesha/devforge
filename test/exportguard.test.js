@@ -219,3 +219,26 @@ test('apply: a README says at every mention of a file that it was left out', () 
   const svg = [{ path: 'README.md', data: 'In `html/svg/` and `html/`.' }, { path: 'html/svg/1.svg', data: files[2].data }, { path: 'html/a.html', data: 'a' }];
   assert.match(G.apply(svg, 'omit').files[0].data, /In `html\/svg\/` \(left out by the Secrets check\) and `html\/`\.$/);
 });
+
+test('a masked file keeps its encoding: other letters, a byte order mark and UTF-16', () => {
+  const bytes = (s, enc) => Uint8Array.from(Buffer.from(s, enc));
+  const code = (v) => '/* café */ k = "' + v + '"; // é';
+  const hidden = '[REDACTED:stripe-secret]';
+  const swap = (b) => Uint8Array.from(Buffer.from(b).swap16());
+  const files = {
+    latin1: (v) => bytes(code(v), 'latin1'),
+    'utf-8 with a mark': (v) => bytes('\ufeff' + code(v)),
+    'utf-16le': (v) => bytes('\ufeff' + code(v), 'utf16le'),
+    'utf-16be': (v) => swap(bytes('\ufeff' + code(v), 'utf16le')),
+  };
+  for (const [name, make] of Object.entries(files)) {
+    const [out, report] = G.apply([file('a.js', make(stripe))], 'mask').files;
+    assert.deepEqual(out.data, make(hidden), name);
+    assert.ok(report, name);
+  }
+  // Every byte there is, in a text that is not UTF-8.
+  const all = Uint8Array.from({ length: 255 }, (_, i) => i + 1);
+  const out = G.mask(Uint8Array.from([...all, ...bytes(' "' + stripe + '"')]));
+  assert.deepEqual(out, Uint8Array.from([...all, ...bytes(' "' + hidden + '"')]));
+  assert.equal(G.mask('k = "' + stripe + '"'), 'k = "' + hidden + '"');
+});

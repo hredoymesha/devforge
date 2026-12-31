@@ -139,6 +139,8 @@ Not released yet.
 - Light theme: blue, green and amber text on a highlighted row (the row under the mouse, or the
   selected one) was a little too pale to read well, for example a tag name in the Inspect tree. It is
   darker there now.
+- Secrets check: "Mask them" broke the accented letters in a file that is not UTF-8 and dropped the mark
+  at the start of some files. It now changes the masked values only. Files in UTF-16 are checked too.
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,
