@@ -147,3 +147,15 @@ test('a percent-encoded inline map may hold a star; the end of a CSS comment sti
 test('inlineMapText gives null for an address and for data that cannot be read', () => {
   for (const ref of ['app.js.map', 'https://a.example/app.js.map', 'data:application/json;base64,%%%', 'data:application/json;base64,A', 'data:application/json,%E0%A4%A', 'data:nothing', '', null]) assert.equal(Site.inlineMapText(ref), null, String(ref));
 });
+
+test('an address that is a file and a folder too gets two names that can be unpacked', () => {
+  for (const urls of [['a', 'a/b.js', 'a/c/d.js', 'A/b.js'], ['a/b.js', 'a']]) {
+    const used = new Map();
+    const paths = urls.map((u) => Site.urlToPath('https://h.test/' + u, used));
+    const low = paths.map((p) => p.toLowerCase());
+    assert.equal(new Set(low).size, paths.length, paths.join(' '));
+    for (const p of low) assert.ok(!low.some((q) => q.startsWith(p + '/')), paths.join(' '));
+    assert.ok(!paths.some((p) => /\/\w{6}_/.test(p)), paths.join(' '));
+    assert.equal(Site.urlToPath('https://h.test/' + urls[1], used), paths[1]);
+  }
+});
