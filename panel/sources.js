@@ -3,9 +3,12 @@
 // open and found: what the user opened or closed in the tree, and in the list a filter leaves. at: the row
 // the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
 // and the character at the top. Both texts get their colours in `marks`.
-const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false };
+// tell draws what changed in the maps; it does nothing while another tab of the panel is open.
+const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
+const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
+const MAP_ALL = 50 * 1024 * 1024; // of maps read in one go; each one after that waits for a click
 
 // Runs in the page and in each frame of it, so it needs all it uses inside. only: the sites Settings
 // allows, or null. In a frame of another site it stops before it reads anything.
@@ -77,6 +80,10 @@ function readInline(sel, i, site) {
   return { url: location.href, text: el ? el.textContent : null };
 }
 
+// Why a file was not read. off: it is not on the site of the page.
+const notRead = (e, url, off) => e.message + (off && !/HTTP|blocked|redirect|timed out|too large/.test(e.message) ? '. DevForge may have no access to ' + new URL(url).host + '.' : '');
+const offPage = (url, scan) => new URL(url).origin !== new URL(scan.page).origin;
+
 // What is in one file: { text, charset, type, size, own }, or { type, size, width, height } when it is not text.
 async function readSource(f, scan) {
   if (f.inline) {
@@ -89,9 +96,11 @@ async function readSource(f, scan) {
     return { text: r.text, size: f.size };
   }
   if (f.kind === 'media') return { size: f.size };
+  if (f.kind === 'source' && f.text === undefined && !f.url) throw new Error('The source map names this file, but it does not hold its text or a web address for it.');
   const big = 'This file is over ' + fmtBytes(DFCode.MAX.bytes) + ', too big to show here. The Site tab downloads files up to 25 MB.';
   if (f.size > DFCode.MAX.bytes) throw new Error(big);
-  const off = new URL(f.url).origin !== new URL(scan.page).origin;
+  if (f.kind === 'source' && f.text !== undefined) return { text: f.text, size: f.size };
+  const off = offPage(f.url, scan);
   // Must stay the first await, or Chrome does not ask.
   if (off) await ensureOrigins([f.url]);
   let r;
@@ -99,7 +108,7 @@ async function readSource(f, scan) {
     r = await fetchPageFile(f.url, scan.page, DFCode.MAX.bytes, DFCode.MAX.bytes, 20000);
   } catch (e) {
     if (/too large/.test(e.message)) throw new Error(big);
-    throw new Error('The file could not be read: ' + e.message + (off && !/HTTP|blocked|redirect|timed out/.test(e.message) ? '. DevForge may have no access to ' + new URL(f.url).host + '.' : ''));
+    throw new Error('The file could not be read: ' + notRead(e, f.url, off));
   }
   const got = { type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, (scan.frames.find((x) => x.key === f.frame) || {}).charset) };
   if (got.text === undefined && /^image\//.test(got.type)) {
@@ -108,6 +117,116 @@ async function readSource(f, scan) {
     if (pic) pic.close();
   }
   return got;
+}
+
+// The original files. Only the end of a script or stylesheet, or its server, says that it has a source map, so
+// each one is read again to look, and then the maps. scan.maps holds what came of it: see lib/sources.js.
+const mapsHere = (maps) => {
+  const s = srcS.scan;
+  return !!s && s.maps === maps && DF.state.tabId === s.tab && DFSite.norm(DF.state.url) === s.page;
+};
+async function fetchForMap(url, scan) {
+  try {
+    return await fetchPageFile(url, scan.page, DFCode.MAX.bytes, MAP_MAX, 20000);
+  } catch (e) {
+    throw new Error(/too large/.test(e.message) ? 'over ' + fmtBytes(MAP_MAX) : notRead(e, url, offPage(url, scan)));
+  }
+}
+
+// texts: one map, or those of all modules in a bundle that has one for each.
+function fillMap(map, texts, base) {
+  const got = texts.map((t) => DFOriginals.read(t, base));
+  map.files = got.flatMap((g) => g.files).map((f, i) => ({ ...f, id: 'map:' + map.id + ':' + i, kind: 'source', by: map.name, status: null }));
+  map.cut = got.some((g) => g.more);
+  map.why = map.files.length ? '' : got[0].error;
+  map.state = map.files.length ? 'read' : 'failed';
+}
+
+// The map that file number id names, or null. One inside the file is read here, one at an address waits.
+async function mapOf(f, id, scan) {
+  if (f.truncated) throw new Error('over 2 MB');
+  const r = f.inline ? await readSource(f, scan) : await fetchForMap(f.url, scan);
+  const refs = DFOriginals.refs(f.inline ? r.text : new TextDecoder().decode(r.bytes), r.map);
+  if (!refs.length) return null;
+  const base = f.url || (scan.frames.find((x) => x.key === f.frame) || {}).page || scan.page;
+  const map = { id, name: f.name, title: 'Map inside ' + (f.url || f.name + ' of ' + base), url: '', state: 'waiting', why: '', files: [] };
+  if (/^data:/i.test(refs[0])) fillMap(map, refs.map(DFSite.inlineMapText), base);
+  else {
+    map.url = DFOriginals.address(refs[0], base);
+    map.title = map.url || refs[0].slice(0, 500);
+    if (!map.url) Object.assign(map, { state: 'failed', why: 'its address is not a web address' });
+  }
+  return map;
+}
+
+async function readMap(map, maps, scan) {
+  map.state = 'busy';
+  try {
+    const { bytes } = await fetchForMap(map.url, scan);
+    maps.bytes += bytes.length;
+    fillMap(map, [new TextDecoder().decode(bytes)], map.url);
+  } catch (e) {
+    Object.assign(map, { state: 'failed', why: e.message.replace(/\.$/, '') });
+  }
+}
+
+async function lookForMaps() {
+  const scan = srcS.scan;
+  const files = DFSources.lookIn(scan);
+  const maps = (scan.maps = { of: scan.of, busy: true, done: 0, all: files.length, list: [], missed: [], bytes: 0 });
+  const live = () => maps.busy && mapsHere(maps);
+  // In the order of the list, `lanes` at a time.
+  const each = async (list, lanes, work) => {
+    let next = 0;
+    const one = async () => {
+      while (next < list.length && live()) {
+        const n = next++;
+        await work(list[n], n);
+        maps.done++;
+        srcS.tell(true);
+      }
+    };
+    await Promise.all(Array.from({ length: lanes }, one));
+  };
+  srcS.tell();
+  const off = files.filter((f) => f.url && offPage(f.url, scan)).map((f) => f.url);
+  // Must stay the first await, or Chrome does not ask.
+  if (off.length) await ensureOrigins(off);
+  const found = [];
+  await each(files, 4, async (f, n) => {
+    try {
+      found[n] = await mapOf(f, n, scan);
+    } catch (e) {
+      maps.missed.push(f.name + ' (' + e.message.replace(/\.$/, '') + ')');
+    }
+  });
+  // Two files can name one map.
+  const seen = new Set();
+  maps.list = found.filter((m) => m && (!m.url || (!seen.has(m.url) && seen.add(m.url))));
+  const waiting = maps.list.filter((m) => m.state === 'waiting');
+  maps.all += waiting.length;
+  if (live()) srcS.tell();
+  // Maps can be big, so only two are in memory as they came.
+  await each(waiting, 2, async (m) => {
+    if (m.state === 'waiting' && maps.bytes < MAP_ALL) await readMap(m, maps, scan);
+  });
+  maps.stopped = maps.done < maps.all;
+  maps.busy = false;
+  if (mapsHere(maps)) srcS.tell();
+}
+
+// One map the user clicked: it waited, or it could not be read.
+async function askForMap(map) {
+  const scan = srcS.scan;
+  const { maps } = scan;
+  if (!map.url || map.state === 'busy') return;
+  const was = map.state;
+  map.state = 'busy';
+  srcS.tell();
+  if (offPage(map.url, scan)) await ensureOrigins([map.url]);
+  if (mapsHere(maps)) await readMap(map, maps, scan);
+  else map.state = was;
+  if (mapsHere(maps)) srcS.tell();
 }
 
 registerTab('sources', 'Sources', async (v) => {
@@ -143,11 +262,18 @@ registerTab('sources', 'Sources', async (v) => {
       },
       h('span', { class: 'src-tw', 'aria-hidden': 'true' }),
       h('span', { class: 'mono src-name', title: x.title }, x.more ? 'Show ' + Math.min(x.rest, SRC_ROWS) + ' more of ' + x.rest : x.label),
-      h('span', { class: 'src-facts' }, x.file ? facts(x.file) : x.kids ? h('span', null, plural(x.count, 'file')) : x.type === 'maps' ? h('span', null, 'not read yet') : '')
+      h('span', { class: 'src-facts' }, x.file ? facts(x.file) : x.count ? h('span', null, plural(x.count, 'file')) : x.map ? mapFacts(x.map) : x.type === 'maps' ? h('span', null, mapsSay()) : '')
     );
+  const mapFacts = (m) => (m.state === 'failed' ? h('span', { class: 'sev-error' }, 'not read: ' + m.why) : h('span', null, m.state === 'busy' ? 'reading…' : 'click to read'));
+  function mapsSay() {
+    const { maps } = srcS.scan;
+    if (maps && maps.busy) return 'reading…';
+    if (maps && !maps.list.some((m) => m.state === 'waiting')) return maps.list.length ? 'could not be read' : 'none';
+    return DFSources.lookIn(srcS.scan).length ? 'not read yet' : 'nothing to look in';
+  }
   const facts = (f) => [
-    h('span', null, DFSources.TYPES[f.kind]),
-    h('span', null, f.size !== null ? fmtBytes(f.size) : f.truncated ? 'over 2 MB' : 'size unknown'),
+    f.kind === 'source' ? '' : h('span', null, DFSources.TYPES[f.kind]),
+    h('span', null, f.size !== null ? fmtBytes(f.size) : f.kind === 'source' ? 'not in the map' : f.truncated ? 'over 2 MB' : 'size unknown'),
     f.status === null ? '' : h('span', f.status >= 400 ? { class: 'sev-error' } : null, String(f.status)),
   ];
   const flat = (nodes) => DFSources.rows(nodes, isOpen, (key) => shown[key] || SRC_ROWS);
@@ -180,7 +306,19 @@ registerTab('sources', 'Sources', async (v) => {
     if (!x.more) el(i).setAttribute('aria-expanded', String(!x.open));
     mark(i, true);
   }
-  const act = (i) => (rows[i].file ? openFile(rows[i]) : toggle(i));
+  function act(i) {
+    const x = rows[i];
+    const maps = srcS.scan.maps;
+    if (x.file) openFile(x);
+    else if (x.map && !x.kids) askForMap(x.map);
+    else if (x.type !== 'ask') toggle(i);
+    else if (!maps || !maps.busy) lookForMaps();
+    else {
+      maps.busy = false;
+      maps.stopped = true;
+      draw();
+    }
+  }
   function key(e) {
     const i = indexOf(document.activeElement);
     const x = rows[i];
@@ -237,7 +375,8 @@ registerTab('sources', 'Sources', async (v) => {
   });
   let nodes = [];
   let back = false;
-  function kinds(files) {
+  function kinds() {
+    const files = srcS.scan ? DFSources.every(srcS.scan) : [];
     const n = {};
     for (const f of files) n[f.kind] = (n[f.kind] || 0) + 1;
     // A type the user chose stays in the list even when this page has none of it.
@@ -251,10 +390,12 @@ registerTab('sources', 'Sources', async (v) => {
   function draw() {
     const s = srcS.scan;
     if (!s) return;
-    const files = DFSources.filter(s.files, srcS.text, srcS.kind);
-    const all = files.length === s.files.length;
+    const every = DFSources.every(s);
+    const files = DFSources.filter(every, srcS.text, srcS.kind);
+    const all = files.length === every.length;
+    const more = every.length - s.files.length;
     count.textContent =
-      (all ? plural(files.length, 'file') : files.length + ' of ' + plural(s.files.length, 'file')) +
+      (all ? plural(s.files.length, 'file') + (more ? ' and ' + plural(more, 'original source') : '') : files.length + ' of ' + plural(every.length, 'file')) +
       (s.requests ? '. ' + plural(s.requests, 'data request') + ' not listed here: see the Network tab.' : '.');
     few = files.length <= SRC_OPEN;
     // The keyboard goes back into the tree when the page changed under it.
@@ -268,8 +409,20 @@ registerTab('sources', 'Sources', async (v) => {
     if (i < 0) say('');
     mark(Math.max(0, i), had);
   }
-  const notes = ({ limits: l, unread }) =>
+  const mapNotes = (m) => {
+    const wait = m.list.filter((x) => x.state === 'waiting').length;
+    const some = m.missed.slice(0, 3).join(', ') + (m.missed.length > 3 ? ' and ' + (m.missed.length - 3) + ' more' : '');
+    return [
+      m.stopped && 'Stopped before every file was looked at.',
+      !m.stopped && !m.list.length && !m.missed.length && 'None of these files names a source map.',
+      m.missed.length && plural(m.missed.length, 'file') + ' could not be looked at for a source map: ' + some + '.',
+      !m.stopped && wait && plural(wait, 'source map is', 'source maps are') + ' not read yet, because the others are over ' + fmtBytes(MAP_ALL) + ' together. Click one to read it.',
+      m.list.some((x) => x.cut) && 'Of a source map with more than 20,000 files the first 20,000 are listed.',
+    ];
+  };
+  const notes = ({ limits: l, unread, maps }) =>
     [
+      ...(maps && !maps.busy ? mapNotes(maps) : []),
       l.files && 'This page names more than 5,000 files. The first 5,000 are listed.',
       l.inline && 'This page has 500 or more inline scripts. The first 500 are listed.',
       l.records && 'The browser kept load records for the first 250 files only. Later files can be missing here, or have no size and status.',
@@ -319,7 +472,7 @@ registerTab('sources', 'Sources', async (v) => {
   function work(view) {
     stop();
     const { got } = view;
-    const print = srcS.pretty && !view.print && !view.unprinted;
+    const print = srcS.pretty && got.prints && !view.print && !view.unprinted;
     if (!got.lang || (!print && formOf(view).marks)) return;
     view.printing = print;
     let form = print ? null : formOf(view);
@@ -365,8 +518,9 @@ registerTab('sources', 'Sources', async (v) => {
     const notes = [
       f.truncated && 'Only the first 2 MB are shown.',
       l && l.cut && 'Only the first ' + DFCode.MAX.rows.toLocaleString('en-US') + ' rows are shown.',
+      text && f.kind === 'source' && 'An original file, as its source map gives it. The page runs ' + f.by + ' instead.',
       text && (f.kind === 'page' || f.kind === 'frame') && 'This is what the server sends now. Scripts may have changed the page since.',
-      srcS.pretty && got.lang && (view.printing ? 'Pretty printing…' : view.unprinted || 'Pretty-printed. Line numbers and copied text are not the file’s own.'),
+      srcS.pretty && got.prints && (view.printing ? 'Pretty printing…' : view.unprinted || 'Pretty-printed. Line numbers and copied text are not the file’s own.'),
       got.own === false && 'Read without your cookies, so it can differ from what the page got.',
     ];
     pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
@@ -375,11 +529,11 @@ registerTab('sources', 'Sources', async (v) => {
   function showFile(view) {
     const { file: f, label, got } = view;
     name.textContent = name.title = label;
-    where.textContent = where.title = f.url || 'In the page itself, not a file of its own';
-    fresh.hidden = !!f.inline;
+    where.textContent = where.title = f.url || (f.by ? 'From the source map of ' + f.by + ': ' + f.path : 'In the page itself, not a file of its own');
+    fresh.hidden = !f.url;
     const text = got && got.text !== undefined;
     switches.hidden = !text;
-    pretty.parentElement.hidden = !text || !got.lang;
+    pretty.parentElement.hidden = !text || !got.prints;
     if (!got) return;
     if (text) {
       code.el.setAttribute('aria-label', 'Code of ' + label);
@@ -414,7 +568,11 @@ registerTab('sources', 'Sources', async (v) => {
     if (view.print && srcS.pretty) view.at = DFCode.moveTo(view.print.text, view.got.text, view.at);
     view.got = got;
     view.print = view.unprinted = null;
-    if (got && got.text !== undefined) got.lang = DFCode.langOf(file, got.type, got.text);
+    if (got && got.text !== undefined) {
+      got.lang = DFCode.langOf(file, got.type, got.text);
+      // An original file is as its author wrote it, and pretty print does not know TypeScript, JSX or SCSS.
+      got.prints = !!got.lang && got.lang !== 'scss' && file.kind !== 'source';
+    }
     if (left) return;
     if (!error) return showFile(view);
     about.textContent = '';
@@ -447,10 +605,10 @@ registerTab('sources', 'Sources', async (v) => {
   function follow(same) {
     const view = srcS.view;
     if (!view) return;
-    const file = srcS.scan.files.find((f) => f.id === view.file.id);
+    const file = DFSources.every(srcS.scan).find((f) => f.id === view.file.id);
     if (file) {
       view.file = file;
-      return same || load(view);
+      return same || file.kind === 'source' || load(view);
     }
     closeFile();
     toast('That file is not on this page any more.');
@@ -482,8 +640,11 @@ registerTab('sources', 'Sources', async (v) => {
       }
       const of = srcS.scan && srcS.scan.of;
       try {
-        srcS.scan = await scanSources();
-        kinds(srcS.scan.files);
+        const scan = await scanSources();
+        // The maps stay with the address, also when the page was loaded again: the user asks for new ones.
+        if (srcS.scan && srcS.scan.page === scan.page) scan.maps = srcS.scan.maps;
+        srcS.scan = scan;
+        kinds();
         if (!next) {
           draw();
           follow(of === srcS.scan.of);
@@ -501,7 +662,7 @@ registerTab('sources', 'Sources', async (v) => {
   const all = h(
     'div',
     null,
-    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open a file.'),
+    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open a file or look for source maps.'),
     h('div', { class: 'row src-bar' }, text, kind, again),
     count,
     at,
@@ -510,11 +671,20 @@ registerTab('sources', 'Sources', async (v) => {
   v.append(all, viewer);
   onLeave(() => {
     left = true;
+    srcS.tell = () => {};
     stop();
   });
   onPage(read);
+  srcS.tell = (step) => {
+    const i = rows.findIndex((x) => x.type === 'ask');
+    if (!srcS.scan) return;
+    if (step && i >= 0) $('.src-name', el(i)).textContent = DFSources.askLabel(srcS.scan);
+    if (step) return;
+    kinds();
+    draw();
+  };
   if (srcS.scan && srcS.scan.of === pageKey()) {
-    kinds(srcS.scan.files);
+    kinds();
     draw();
     const view = srcS.view;
     if (view) {
@@ -523,7 +693,7 @@ registerTab('sources', 'Sources', async (v) => {
       if (!view.got) await load(view);
     }
   } else {
-    kinds([]);
+    kinds();
     await read();
   }
 });

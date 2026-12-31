@@ -688,6 +688,8 @@ th.sortable:hover {
   background: var(--sel);
 }
 .src-row[aria-expanded],
+.src-ask,
+.src-map,
 .src-more {
   cursor: pointer;
 }
@@ -706,6 +708,7 @@ th.sortable:hover {
 .src-site .src-name {
   font-weight: 600;
 }
+.src-ask .src-name,
 .src-more .src-name {
   color: var(--acc);
 }

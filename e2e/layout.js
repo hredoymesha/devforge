@@ -33,12 +33,19 @@ const WIDTHS = process.env.LAYOUT_WIDTHS ? process.env.LAYOUT_WIDTHS.split(',').
 // Colours do not move anything, so the light theme is checked at two widths only.
 const LIGHT_WIDTHS = process.env.LAYOUT_WIDTHS ? [] : [370, 800];
 
+// A source map with long names, and one that cannot be read.
+const MAPPED = `<script>window.y = 1;
+//# sourceMappingURL=data:application/json,${encodeURIComponent(JSON.stringify({ version: 3, sources: ['webpack://app/./src/components/AVeryLongComponentNameThatKeepsGoing/AVeryLongComponentNameThatKeepsGoing.stories.tsx', 'webpack://app/./src/index.ts', 'webpack://app/external "react"'], sourcesContent: ['export {};', 'export {};', null], mappings: '' })).replace(/'/g, '%27')}
+</script><script>window.z = 1;
+//# sourceMappingURL=ftp://files.example/z.js.map
+</script>`;
+
 // A page with a bit of everything the result views list: long links, metadata, scripts, a form, a table.
 const PAGE = `<!doctype html><html lang="en"><head><title>Layout test page</title>
 <meta name="description" content="A page with enough content to fill the DevForge result views">
 <meta property="og:title" content="Layout test page"><meta name="twitter:card" content="summary_large_image">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="/static/js/application-bundle.min.js"></script><script>window.x = 1;</script>
+<script src="/static/js/application-bundle.min.js"></script><script>window.x = 1;</script>${MAPPED}
 </head><body><h1 id="title">Layout test page</h1>
 <p>Some text with <a href="/a/really/long/path/that/keeps/going/and/going/index.html">a long link</a>.</p>
 <img src="/img/photo.jpg" alt="A photo"><form action="/send" method="post"><label>Email <input name="email" type="email"></label><button>Send</button></form>
@@ -231,6 +238,19 @@ function measure() {
     note('sources > pretty printed file' + tag, w, await panel.evaluate(measure));
     await panel.click('#src-pretty');
     await panel.click('#src-back');
+    // The original files its source maps hold.
+    await panel.evaluate(async () => {
+      const click = (s) => document.querySelectorAll('#src-tree ' + s).forEach((r) => r.click());
+      click('.src-maps[aria-expanded="false"]');
+      click('.src-ask');
+      while (srcS.scan.maps.busy) await new Promise((r) => setTimeout(r, 50));
+      click('.src-map[aria-expanded="false"]');
+      click('.src-folder[aria-expanded="false"]');
+      document.querySelector('.src-maps').scrollIntoView();
+    });
+    await settle();
+    note('sources > original files' + tag, w, await panel.evaluate(measure));
+    await panel.click('.src-maps');
     // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
     for (const stage of ['answer', 'checks']) {
       await panel.evaluate(() => show('css'));
@@ -266,7 +286,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 12} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 13} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();

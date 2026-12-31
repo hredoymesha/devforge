@@ -20,8 +20,10 @@ const { openAnswerCard } = require('./aicardview.js');
 const root = path.resolve(__dirname, '..');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+// A source map with an original file, and one that cannot be read.
+const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sources":["src/a.ts"],"sourcesContent":["let a;"],"mappings":""}'), 'ftp://files.example/b.js.map'].map((ref) => '<script>window.x = 1;\n//# sourceMappingURL=' + ref + '\n</script>').join('');
 (async () => {
-  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><body id=b class=lead><h1>Test page</h1><style>#p{color:#333}</style><p id=p>hello</p><a href="/x">link</a><button>b</button>'); });
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><body id=b class=lead><h1>Test page</h1><style>#p{color:#333}</style><p id=p>hello</p><a href="/x">link</a><button>b</button>' + MAPPED); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port + '/';
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'axe-'));
@@ -65,6 +67,20 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > pretty printed file', ...v });
       await panel.click('#src-pretty');
       await panel.click('#src-back');
+      // The original files its source maps hold.
+      if (await panel.locator('.src-maps[aria-expanded="false"]').count()) await panel.click('.src-maps');
+      await panel.hover('.src-ask');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > row under the mouse', ...v });
+      await panel.evaluate(async () => {
+        const click = (s) => document.querySelectorAll('#src-tree ' + s).forEach((r) => r.click());
+        click('.src-ask');
+        while (srcS.scan.maps.busy) await new Promise((r) => setTimeout(r, 50));
+        click('.src-map[aria-expanded="false"]');
+        click('.src-folder[aria-expanded="false"]');
+        document.querySelector('.src-maps').scrollIntoView();
+      });
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > original files', ...v });
+      await panel.click('.src-maps');
     }
   }
   // The AI answer card on the CSS tab, with a checked answer, then with its Checks list open. It needs a

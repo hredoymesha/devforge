@@ -6,7 +6,7 @@
 (() => {
   if (window.__DF && window.__DF.version) return;
 
-  const AGENT_VERSION = 47; // must match AGENT_VERSION in panel/core.js
+  const AGENT_VERSION = 48; // must match AGENT_VERSION in panel/core.js
   const MAX_NODES = 20000;
   const state = {
     selected: null,
@@ -4295,6 +4295,7 @@
       status: r.status,
       ok: r.ok,
       type: r.headers.get('content-type') || '',
+      map: r.headers.get('sourcemap') || r.headers.get('x-sourcemap') || '',
       url: r.url,
       b64: btoa(bin),
       bytes: buf.length,

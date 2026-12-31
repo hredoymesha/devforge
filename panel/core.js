@@ -66,7 +66,7 @@ const AGENT_FILES = [
   'agent/pagesnap.js',
 ];
 // Bump whenever the agent API changes so pages holding an older copy get a fresh one.
-const AGENT_VERSION = 47;
+const AGENT_VERSION = 48;
 
 // Records what lib/stored.js left out of the saved data and tells the user once per new note.
 function noteIgnored(list) {
@@ -505,7 +505,7 @@ async function fetchPageFile(url, pageUrl, inPage, limit, timeoutMs) {
         e.http = true;
         throw e;
       }
-      return { bytes: b64ToBytes(r.b64), type: r.type, own };
+      return { bytes: b64ToBytes(r.b64), type: r.type, map: r.map, own };
     } catch (e) {
       // Trying again helps when the page could not reach the file, or the limit is higher here.
       if (e.http || (limit <= inPage && /too large|timed out/.test(e.message))) throw e;

@@ -73,6 +73,9 @@ test('JSON: a key is not a value', async () => {
 });
 
 test('CSS: a property is not a selector, also in nested rules', async () => {
+  // A "//" starts a comment in SCSS and Less, and nothing in CSS.
+  assert.deepEqual(await parts("// don't { \n$ink: 1px; // {x}\nb { // y\n c: url(//a.b/c) }", 'scss'), ["c:// don't { ", 'a:$ink', 'n:1px', 'c:// {x}', 'c:// y', 'a:c', 's://a.b/c']);
+  assert.ok(!(await parts('// a\nb { c: d }', 'css')).some((p) => /^c:/.test(p)));
   assert.deepEqual(await parts('a:hover, #b.c1 { color: #fff; margin: -1px .5em 10% !important }', 'css'), ['a:color', 'n:#fff', 'a:margin', 'n:-1px', 'n:.5em', 'n:10%', 'k:!important']);
   assert.deepEqual(await parts('@media (min-width: 10px) { a { &:hover { --x: "y;}" } } } /* z */', 'css'), ['k:@media', 'n:10px', 'a:--x', 's:"y;}"', 'c:/* z */']);
   assert.deepEqual(await parts("a{b:url( data:x;base64,'A/+= ) c;d:url('e')}", 'css'), ['a:b', "s: data:x;base64,'A/+= ", 'a:d', "s:'e'"]);

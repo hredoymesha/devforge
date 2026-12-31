@@ -25,6 +25,11 @@ test('downloads a public URL', async () => {
   assert.equal(r.status, 200);
 });
 
+test('tells which source map the server names, by its new or its old header', async () => {
+  const map = async (headers) => (await fetchBounded('https://cdn.example.net/a.js', { pageUrl: page, fetchImpl: stub('https://cdn.example.net/a.js', '', 200, headers) })).map;
+  assert.deepEqual([await map({ SourceMap: 'a.js.map' }), await map({ 'X-SourceMap': 'b.map' }), await map({})], ['a.js.map', 'b.map', '']);
+});
+
 test('refuses a private target before any request is made', async () => {
   let called = false;
   await assert.rejects(

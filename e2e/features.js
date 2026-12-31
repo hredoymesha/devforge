@@ -8243,7 +8243,7 @@ async function main() {
       const port = fx.demo.port;
       const at = await line();
       check('a frame that is still loading does not hold up the list', shown && took < 4000, took + ' ms');
-      check('the tree opens at the page; other sites, inline code and frames are closed', JSON.stringify(at) === JSON.stringify(['- This page', `  - 127.0.0.1:${port}`, '    - demo/', '      + src/', '      frames', '  + 127.0.0.1:1', '  + Inline', '  Original sources (maps)', '+ Frame: frame.html', `+ Frame: box.html (example.com:${port})`, `+ Frame: inner.html (example.com:${port})`, '+ Frame without an address', '+ Frame: boxed.html', '+ Frame: stuck.html', '+ Frame: shadow.html']), at.join('\n'));
+      check('the tree opens at the page; other sites, inline code and frames are closed', JSON.stringify(at) === JSON.stringify(['- This page', `  - 127.0.0.1:${port}`, '    - demo/', '      + src/', '      frames', '  + 127.0.0.1:1', '  + Inline', '  + Original sources (maps)', '+ Frame: frame.html', `+ Frame: box.html (example.com:${port})`, `+ Frame: inner.html (example.com:${port})`, '+ Frame without an address', '+ Frame: boxed.html', '+ Frame: stuck.html', '+ Frame: shadow.html']), at.join('\n'));
       const got = await rows();
       const inFrame = (f) => got.filter((r) => r.frame.startsWith(f)).map((r) => [r.file, r.type, r.size, r.status].join(' '));
       check('a frame of another site has its own files, with the sizes only it can see', JSON.stringify(inFrame('Frame: box.html')) === JSON.stringify(['/demo/src/box.html Frame 268 B 200', '/demo/src/calc.wasm WebAssembly 8 B 200', '/demo/src/main.css Stylesheet 69 B 200', '/demo/bean.png Image 67 B 200', 'Inline script 1 Script 57 B ', 'Inline style 1 Stylesheet 3 B ']), JSON.stringify(inFrame('Frame: box.html')));
@@ -8292,7 +8292,7 @@ async function main() {
       space.push(await open(), (await line()).length);
       await press(' ');
       space.push(await open());
-      check('Space closes and opens a row, and what was open in it stays open', JSON.stringify(space) === JSON.stringify(['true', 'false', (await line()).length - 7, 'true']) && (await line())[2] === '    - demo/', JSON.stringify(space));
+      check('Space closes and opens a row, and what was open in it stays open', JSON.stringify(space) === JSON.stringify(['true', 'false', (await line()).length - 8, 'true']) && (await line())[2] === '    - demo/', JSON.stringify(space));
       await press('Home');
       const top = await on();
       await press('*');
@@ -8817,6 +8817,241 @@ async function main() {
       check('the tab that comes to the front then closes the file and shows its own list', (await settled(panel, () => srcS.view === null && document.querySelector('#src-view').hidden, null, 8000)) && (await wait('/demo/src/frame.html')), JSON.stringify(await shown()));
       await next.close();
       check('no page errors in the viewer', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+    if (run('SourcesMaps')) {
+      // Sources tab: the original files that source maps hold.
+      const port = fx.demo.port;
+      const base = `http://127.0.0.1:${port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, base + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(base + 'originals');
+      await target.waitForFunction(() => window.ready === true);
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
+      target.on('request', log);
+      panel.on('request', log);
+      const kept = () => env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      // The rows of the group: "level type name | facts", with an arrow for one that opens.
+      const group = (p = panel) => p.evaluate(() => {
+        const all = [...document.querySelectorAll('#src-tree .src-row')];
+        const from = all.findIndex((r) => r.classList.contains('src-maps'));
+        const level = (r) => Number(r.getAttribute('aria-level'));
+        const out = [];
+        for (let i = from; i >= 0 && i < all.length && (i === from || level(all[i]) > level(all[from])); i++) out.push('  '.repeat(level(all[i]) - level(all[from])) + ({ true: '- ', false: '+ ' }[all[i].getAttribute('aria-expanded')] || '') + all[i].querySelector('.src-name').textContent + ' | ' + all[i].querySelector('.src-facts').textContent);
+        return out;
+      });
+      const press = (what, p = panel) => p.evaluate((w) => { const all = [...document.querySelectorAll('#src-tree .src-row')]; const r = all.find((x) => x.querySelector('.src-name').textContent === w || (w === 'ask' && x.classList.contains('src-ask')) || (w === 'maps' && x.classList.contains('src-maps'))); if (r) r.click(); return !!r; }, what);
+      const done = (p = panel) => settled(p, () => srcS.scan && srcS.scan.maps && !srcS.scan.maps.busy, null, 12000);
+      const list = (p = panel) => settled(p, () => !!document.querySelector('.src-maps'), null, 8000);
+      const notes = (p = panel) => p.evaluate(() => [...document.querySelectorAll('.src-note')].map((x) => x.textContent).join(' '));
+      const shown = async (p = panel) => {
+        await settled(p, () => !document.querySelector('#src-body .spin'), null, 8000);
+        return p.evaluate(() => ({
+          open: !document.querySelector('#src-view').hidden,
+          name: $('#src-open-name').textContent,
+          at: $('#src-open-at').textContent,
+          facts: $('#src-open-facts').textContent,
+          text: $('#src-code') ? [...document.querySelectorAll('.code-row')].map((r) => r.lastChild.textContent).join('\n') : $('#src-body').textContent,
+          again: !$('#src-reload').hidden,
+        }));
+      };
+      const back = (p = panel) => p.click('#src-back');
+
+      await panel.evaluate(() => show('sources'));
+      await list();
+      check('the group is closed, and says that nothing was read', JSON.stringify(await group()) === JSON.stringify(['+ Original sources (maps) | not read yet']), JSON.stringify(await group()));
+      await press('maps');
+      check('opened, it offers to look, with the number of files', JSON.stringify(await group()) === JSON.stringify(['- Original sources (maps) | not read yet', '  Look in 15 scripts and stylesheets | ']), JSON.stringify(await group()));
+      await panel.focus('.src-maps');
+      await panel.keyboard.press('*');
+      await panel.waitForTimeout(300);
+      check('and nothing is downloaded for that, also not when every row is opened', asked.length === 0, asked.join(' '));
+
+      await press('ask');
+      await done();
+      const got = await group();
+      check('one click finds the maps of scripts and stylesheets, of this page, its frames and another site', JSON.stringify(got) === JSON.stringify([
+        '- Original sources (maps) | 16 files', '  Look again | ',
+        '  + app.css | 1 file', '  + app.js | 7 files', '  + head.js | 2 files', '  + dev.js | 2 files', '  gone.js | not read: HTTP 404', '  page.js | not read: what came is not a source map', '  home.js | not read: blocked: private/loopback address the page itself is not on', '  odd.js | not read: its address is not a web address',
+        '  + away.js | 1 file', '  + Inline script 1 | 1 file', '  + boxed.js | 1 file', '  + Inline script 1 | 1 file',
+      ]), got.join('\n'));
+      const times = (what) => asked.filter((x) => x === what).length;
+      check('each file and each map is read once, also when two scripts name the same map', times('127.0.0.1/demo/orig/app.js') === 1 && times('127.0.0.1/demo/orig/app.js.map') === 1 && new Set(asked).size === asked.length, asked.join(' '));
+      check('an address in the private network is not asked for, nor one that is not of the web', !asked.some((x) => /192\.168|abc/.test(x)), asked.join(' '));
+      check('the count above the list has them apart', /^18 files and 16 original sources\.$/.test(await panel.textContent('#src-count')), await panel.textContent('#src-count'));
+      const why = async (name) => { await panel.evaluate((w) => [...document.querySelectorAll('.src-map')].find((r) => r.querySelector('.src-name').textContent === w).focus(), name); return panel.textContent('#src-at'); };
+      const reasons = [await why('gone.js'), await why('page.js'), await why('home.js'), await why('odd.js')];
+      check('the line above the tree has the reason with the address', reasons[0] === 'HTTP 404: ' + base + 'orig/gone.js.map' && reasons[1] === 'what came is not a source map: ' + base + 'orig/page.js.map' && /^blocked: private/.test(reasons[2]) && reasons[3] === 'its address is not a web address: chrome-extension://abc/odd.map', reasons.join('\n'));
+
+      // The files of one map.
+      const openMap = (name, p = panel) => p.evaluate((w) => { const r = [...document.querySelectorAll('.src-map')].find((x) => x.querySelector('.src-name').textContent === w && x.getAttribute('aria-expanded') === 'false'); if (r) r.click(); }, name);
+      const openAll = (p = panel) => p.evaluate(() => { const q = () => { const all = [...document.querySelectorAll('#src-tree .src-row')]; return all.slice(all.findIndex((r) => r.classList.contains('src-maps'))).find((r) => r.matches('.src-folder[aria-expanded="false"]')); }; for (let r, n = 0; n < 50 && (r = q()); n++) r.click(); });
+      await openMap('app.js');
+      await openAll();
+      const tree = (await group()).filter((x) => /^ {4}/.test(x)).map((x) => x.slice(4));
+      check('they are in the folders the map names', JSON.stringify(tree) === JSON.stringify(['- shop/ | 6 files', '  - node_modules/tiny/ | 1 file', '    index.js | 41 B', '  - src/ | 4 files', '    - pages/ | 2 files', '      cart.ts | 106 B', '      home.tsx | 41 B', '    App.vue?1a2b | 36 B', '    \ufffdgnp.ts | 0 B', '  external "x" | not in the map', '- view/ | 1 file', '  latin.css | not in the map']), tree.join('\n'));
+      asked.length = 0;
+      await press('cart.ts');
+      const cart = await shown();
+      check('one opens with its text as it is, without a request', cart.text === '// দোকান – café\nexport const total: number = 1;\nconst mark = "<img src=x onerror=alert(1)>";\n' && asked.length === 0 && !cart.again, JSON.stringify(cart));
+      check('and says what it is and where it is from', cart.at === 'From the source map of app.js: webpack://shop/./src/pages/cart.ts' && cart.facts === 'Original source · 4 lines · 106 BAn original file, as its source map gives it. The page runs app.js instead.', cart.at + '|' + cart.facts);
+      check('it is only text, never part of the panel', await panel.evaluate(() => !document.querySelector('#src-view img')));
+      const colours = async () => settled(panel, () => [...CSS.highlights].some(([n, x]) => /^code-/.test(n) && x.size > 0), null, 5000);
+      check('TypeScript has colours', await colours());
+      // Pretty print was left on for another file: an original stays as its author wrote it.
+      await back();
+      await panel.evaluate(() => (srcS.pretty = true));
+      await press('cart.ts');
+      await panel.waitForTimeout(400);
+      const asWritten = await shown();
+      check('it has no pretty print, also when that is on', asWritten.text === cart.text && asWritten.facts === cart.facts && (await panel.isHidden('#src-pretty')) && (await colours()), JSON.stringify(asWritten));
+      await panel.evaluate(() => (srcS.pretty = false));
+      await back();
+      check('"Files" goes back to its row', (await panel.evaluate(() => document.activeElement.querySelector('.src-name').textContent)) === 'cart.ts');
+      await press('App.vue?1a2b');
+      check('a Vue file is coloured as HTML', (await colours()) && (await panel.evaluate(() => srcS.view.got.lang)) === 'html');
+      await back();
+      await press('latin.css');
+      const near = await shown();
+      check('a file whose text is not in the map is read from the address the map gives', near.text === '/* café */\n' && near.at === base + 'view/latin.css' && near.again && asked.join() === '127.0.0.1/demo/view/latin.css', JSON.stringify(near) + asked);
+      await back();
+      await press('external "x"');
+      check('and one without such an address says so', (await shown()).text === 'The source map names this file, but it does not hold its text or a web address for it.', (await shown()).text);
+      await back();
+      const one = async (map, file, p = panel) => { await openMap(map, p); await openAll(p); await press(file, p); const s = await shown(p); await back(p); return s.text; };
+      const others = [await one('dev.js', 'b.ts'), await one('head.js', 'two.js'), await one('away.js', 'index.ts'), await one('app.css', '_shop.scss'), await one('boxed.js', 'boxed.ts')];
+      check('also from a bundle with eval, a map in sections, another site, a stylesheet and a frame', JSON.stringify(others) === JSON.stringify(['let b;', 'two', 'without the cookie', '$ink: #222; // ink\nh1 { color: $ink; }\n', 'let boxed;']), JSON.stringify(others));
+
+      // Filter and type.
+      await panel.fill('#src-filter', 'pages cart');
+      const found = await panel.evaluate(() => [...document.querySelectorAll('#src-tree .src-name')].map((x) => x.textContent).join(' > '));
+      check('the filter finds an original file by its folder and name', found === 'This page > Original sources (maps) > app.js > shop/src/pages/ > cart.ts' && /^1 of \d+ files\.$/.test(await panel.textContent('#src-count')), found + ' ' + (await panel.textContent('#src-count')));
+      await panel.fill('#src-filter', '');
+      const kind = await panel.evaluate(() => [...document.querySelectorAll('#src-kind option')].map((o) => o.textContent).find((t) => /Original/.test(t)));
+      await panel.selectOption('#src-kind', 'source');
+      const only = await panel.evaluate(() => [document.querySelectorAll('#src-tree .src-file').length, document.querySelectorAll('.src-site, .src-ask').length].join());
+      await panel.selectOption('#src-kind', '');
+      check('and there is a type for them', kind === 'Original source (16)' && only === '16,0', kind + ' ' + only);
+
+      // Read again, another DevForge tab, a reload.
+      const names = async (p = panel) => (await group(p)).map((x) => x.trim().split(' |')[0].replace(/^[-+] /, '')).join();
+      const all = await names();
+      asked.length = 0;
+      await panel.click('#src-read');
+      await panel.waitForTimeout(500);
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      await list();
+      check('"Read again" and another DevForge tab keep them, without a new download', (await names()) === all && asked.length === 0, asked.join(' '));
+      await press('cart.ts');
+      await panel.evaluate(() => (window.oldScan = srcS.scan));
+      asked.length = 0;
+      await target.reload();
+      await settled(panel, () => srcS.scan && srcS.scan !== window.oldScan, null, 8000);
+      const stays = await shown();
+      const reread = await panel.evaluate(() => srcS.scan.maps.of !== srcS.scan.of);
+      await back();
+      check('after a reload they stay too, and the row says they are from before', stays.name === 'cart.ts' && reread && (await names()) === all.replace('Look again', 'Look again (the page was reloaded)') && !asked.some((x) => /\.map$/.test(x)), stays.name + ' ' + (await names()));
+      await press('ask');
+      await done();
+      check('looking again reads the maps of the new page', /^Original sources \(maps\),Look again,app\.css,/.test(await names()) && asked.some((x) => /app\.js\.map$/.test(x)), await names());
+
+      // A map that could not be read can be asked for again.
+      await panel.evaluate(() => { window.realFetch = window.fetchPageFile; window.fetchPageFile = async () => ({ bytes: new TextEncoder().encode('{"version":3,"sources":["back.ts"],"sourcesContent":["back"],"mappings":""}'), type: '', own: true }); });
+      const askMap = (name) => panel.evaluate((n) => [...document.querySelectorAll('.src-map')].find((r) => r.querySelector('.src-name').textContent === n).click(), name);
+      const hasOne = (name) => settled(panel, (n) => [...document.querySelectorAll('.src-map')].some((r) => r.textContent.trim() === n + '1 file'), name, 4000);
+      await askMap('gone.js');
+      const retried = await hasOne('gone.js');
+      await panel.evaluate(() => (window.fetchPageFile = window.realFetch));
+      check('a click on a map that could not be read tries again', retried, (await group()).join('\n'));
+
+      // While it reads: stop, a page that changes, a tab that closes, too much at once.
+      // The list of this page is there, with the group open.
+      const at = async (page) => { await settled(panel, (w) => srcS.scan && srcS.scan.page.endsWith(w), page, 8000); await list(); await panel.evaluate(() => { const r = document.querySelector('.src-maps[aria-expanded="false"]'); if (r) r.click(); }); };
+      await target.goto(base + 'orig-slow');
+      await at('orig-slow');
+      check('another page has its own maps', (await names()) === 'Original sources (maps),Look in 13 scripts and stylesheets', await names());
+      asked.length = 0;
+      await press('ask');
+      await settled(panel, () => /^Reading [1-9]\d* of 13\. Click to stop\.$/.test(document.querySelector('.src-ask .src-name').textContent), null, 4000);
+      const during = await panel.evaluate(() => [document.querySelector('.src-ask .src-name').textContent, document.querySelector('.src-maps .src-facts').textContent, document.activeElement.className].join());
+      await press('ask');
+      await panel.waitForTimeout(900);
+      const stopped = asked.length;
+      await panel.waitForTimeout(500);
+      check('it says how far it is, and a second click stops it', /^Reading \d+ of 13\. Click to stop\.,reading…,src-row src-ask$/.test(during) && asked.length === stopped && stopped < 12 && /Stopped before every file was looked at\./.test(await notes()) && /^Look again$/.test(await panel.textContent('.src-ask .src-name')), during + ' ' + stopped + ' ' + (await notes()));
+      await press('ask');
+      await panel.evaluate(() => show('tokens'));
+      await panel.waitForTimeout(400);
+      await panel.evaluate(() => show('sources'));
+      await done();
+      check('it goes on while the user is in another DevForge tab', (await group())[0] === '- Original sources (maps) | 12 files' && (await group()).length === 14, (await group()).join('\n'));
+      await press('ask');
+      await panel.evaluate(() => (srcS.scan.maps.bytes = 60e6));
+      await done();
+      const wait = await group();
+      check('over 50 MB of maps the rest waits for a click each', wait.length === 14 && / not read yet$/.test(wait[0]) && wait.slice(2).every((x) => /^ {2}slow-\d+\.js \| click to read$/.test(x)) && /12 source maps are not read yet, because the others are over 50\.0 MB together\. Click one to read it\./.test(await notes()), wait.join('\n') + (await notes()));
+      asked.length = 0;
+      await askMap('slow-3.js');
+      const oneMore = await hasOne('slow-3.js');
+      check('and that click reads only that one', oneMore && asked.filter((x) => /\.map$/.test(x)).join() === '127.0.0.1/demo/orig/slow-3.map', asked.join(' '));
+
+      await press('ask');
+      await panel.waitForTimeout(400);
+      await target.goto(base + 'originals');
+      await at('originals');
+      asked.length = 0;
+      await panel.waitForTimeout(1200);
+      check('a page that goes away takes its maps with it, and nothing more is asked for', /Look in 15 scripts/.test(await names()) && !asked.some((x) => /slow-/.test(x)), (await names()) + asked.join(' '));
+      await target.goBack();
+      await at('orig-slow');
+      const atBack = await names();
+      await target.goForward();
+      await at('originals');
+      check('back and forward ask anew', /Look in 13/.test(atBack) && /Look in 15/.test(await names()), atBack + ' ' + (await names()));
+
+      // Two panels, two windows.
+      const two = await openPanel(env, base + 'orig-slow');
+      await two.panel.evaluate(() => show('sources'));
+      await list(two.panel);
+      await two.panel.evaluate(() => document.querySelector('.src-maps').click());
+      await press('ask', two.panel);
+      await done(two.panel);
+      await panel.bringToFront();
+      await at('originals');
+      check('two panels have their own maps', (await names(two.panel)).split(',').length === 14 && /Look in 15/.test(await names()), (await names(two.panel)) + ' ' + (await names()));
+      await press('ask', two.panel);
+      const far = await env.sw.evaluate((url) => chrome.windows.create({ url }).then((w) => w.id), base + 'src/frame.html');
+      await done(two.panel);
+      check('another window does not disturb the reading', (await group(two.panel))[0] === '- Original sources (maps) | 12 files', (await group(two.panel)).join('\n'));
+      await env.sw.evaluate((id) => chrome.windows.remove(id), far);
+      await two.panel.close();
+      await two.target.close();
+
+      // Settings, "all sites" off for the page: nothing is read. Then a page nothing can be read on, and a closed tab.
+      await target.goto(base + 'src/frame.html');
+      await settled(panel, () => srcS.scan && /frame\.html$/.test(srcS.scan.page), null, 8000);
+      await target.goto('chrome://version');
+      check('a page that cannot be read has no such group', await settled(panel, () => document.querySelector('#src-list .sev-error') && !document.querySelector('.src-maps'), null, 8000), await panel.textContent('#src-list'));
+      const next = await env.ctx.newPage();
+      await next.goto(base + 'originals');
+      await target.goto(base + 'orig-slow');
+      await target.bringToFront();
+      await at('orig-slow');
+      await press('ask');
+      await panel.waitForTimeout(400);
+      await target.close();
+      await next.bringToFront();
+      const over = await settled(panel, () => srcS.scan && /originals$/.test(srcS.scan.page), null, 8000);
+      await panel.waitForTimeout(800);
+      check('with its tab closed in the middle, the next tab shows its own list', over && (await list()) && !(await names()).includes('slow-'), await names());
+      await next.close();
+      const saved = await kept();
+      check('nothing of the original files is saved', !/cart\.ts|webpack:|orig\/|দোকান/.test(saved), saved.slice(0, 300));
+      check('no page errors with source maps', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
     if (run('SourcesPretty')) {

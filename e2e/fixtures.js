@@ -417,6 +417,43 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
     if (p === '/demo/maps/shop.css') return text(res, 'h1{color:#222}\n/*# sourceMappingURL=' + b64Map('shop.scss') + ' */', 'text/css');
     if (p === '/demo/maps/plain.js') return text(res, 'window.plain = 1;\n//# sourceMappingURL=data:application/json,' + encodeURIComponent(inlineMap('plain.ts')).replace(/[()'*]/g, (c) => '%' + c.charCodeAt(0).toString(16)), 'application/javascript');
     if (p === '/demo/maps/broken.js') return text(res, 'window.broken = 1;\n//# sourceMappingURL=data:application/json;base64,A', 'application/javascript');
+    // Sources tab, original files: every way a script or stylesheet can name its source map, and maps that
+    // are missing, not a map, or at an address that must not be read.
+    if (p.startsWith('/demo/orig')) {
+      const other = 'http://example.com:' + String(req.headers.host).split(':')[1];
+      const map = (sources, sourcesContent, over) => JSON.stringify({ version: 3, sources, sourcesContent, names: [], mappings: 'AAAA', ...over });
+      const inside = (json) => 'data:application/json;charset=utf-8;base64,' + Buffer.from(json).toString('base64');
+      const script = (body, ref) => text(res, body + '\n//# sourceMappingURL=' + ref + '\n', 'application/javascript');
+      const scripts = (list) => list.map((s) => '<script src="' + s + '"></script>').join('');
+      if (p === '/demo/originals')
+        return html(res, '<!doctype html><html><head><title>Originals</title><link rel="stylesheet" href="/demo/orig/app.css"></head><body><h1>Originals</h1>' + scripts(['/demo/orig/app.js', '/demo/orig/app-again.js', '/demo/orig/plain.js', '/demo/orig/head.js', '/demo/orig/dev.js', '/demo/orig/gone.js', '/demo/orig/page.js', '/demo/orig/home.js', '/demo/orig/odd.js', other + '/demo/orig/away.js']) + '<script>window.own = 1;\n//# sourceMappingURL=' + inside(map(['own.ts'], ['let own = 1;'])) + '\n</script><iframe src="/demo/orig/box.html"></iframe><script>addEventListener("load", () => (window.ready = true))</script></body></html>');
+      if (p === '/demo/orig/box.html') return html(res, '<!doctype html><title>Box</title>' + scripts(['/demo/orig/app.js', '/demo/orig/boxed.js']) + '<script>window.box = 1;\n//# sourceMappingURL=' + inside(map(['in-box.ts'], ['let box = 1;'])) + '\n</script>');
+      if (p === '/demo/orig/app.js') return script('window.app = 1;', 'app.js.map');
+      if (p === '/demo/orig/app-again.js') return script('window.app = 2;', '/demo/orig/app.js.map#x');
+      if (p === '/demo/orig/app.js.map')
+        return text(res, map(['webpack://shop/./src/pages/cart.ts', 'webpack://shop/./src/pages/home.tsx', 'webpack://shop/./node_modules/tiny/index.js', '../view/latin.css', 'webpack://shop/external "x"', 'webpack://shop/./src/\u202egnp.ts', 'webpack://shop/./src/App.vue?1a2b'], ['// দোকান – café\nexport const total: number = 1;\nconst mark = "' + '<img src=x onerror=alert(1)>";\n', 'export const Home = () => <h1>Home</h1>;\n', 'module.exports=function(a){return a?1:2};', null, null, '', '<template><p>{{ x }}</p></template>\n']), 'application/json');
+      if (p === '/demo/orig/app.css') return text(res, 'h1{color:#222}\n/*# sourceMappingURL=' + inside(map(['scss/_shop.scss'], ['$ink: #222; // ink\nh1 { color: $ink; }\n'])) + ' */', 'text/css');
+      if (p === '/demo/orig/plain.js') return text(res, 'window.plain = 1;', 'application/javascript');
+      if (p === '/demo/orig/head.js') {
+        res.setHeader('SourceMap', '/demo/orig/head.map');
+        return text(res, 'window.head = 1;', 'application/javascript');
+      }
+      if (p === '/demo/orig/head.map') return text(res, ")]}'\n" + JSON.stringify({ version: 3, sections: [{ offset: { line: 0, column: 0 }, map: JSON.parse(map(['head/one.js'], ['one'])) }, { offset: { line: 1, column: 0 }, map: JSON.parse(map(['head/two.js'], ['two'])) }] }), 'application/json');
+      if (p === '/demo/orig/dev.js')
+        return text(res, ['a', 'b'].map((n) => 'eval("window.' + n + ' = 1;//# sourceURL=[module]\\n//# sourceMappingURL=' + inside(map(['webpack://dev/./src/' + n + '.ts'], ['let ' + n + ';'])) + '\\n//# sourceURL=webpack-internal:///./src/' + n + '.ts\\n");').join('\n') + '\n/* ' + 'runtime '.repeat(400) + '*/', 'application/javascript');
+      if (p === '/demo/orig/gone.js') return script('window.gone = 1;', 'gone.js.map');
+      if (p === '/demo/orig/page.js') return script('window.page = 1;', 'page.js.map');
+      if (p === '/demo/orig/page.js.map') return html(res, '<!doctype html><title>Shop</title>');
+      if (p === '/demo/orig/home.js') return script('window.home = 1;', 'http://192.168.1.1/home.js.map');
+      if (p === '/demo/orig/odd.js') return script('window.odd = 1;', 'chrome-extension://abc/odd.map');
+      if (p === '/demo/orig/away.js') return script('window.away = 1;', 'away.js.map');
+      if (p === '/demo/orig/away.js.map') return text(res, map(['away/index.ts'], [(/session=/.test(req.headers.cookie || '') ? 'with' : 'without') + ' the cookie']), 'application/json');
+      if (p === '/demo/orig/boxed.js') return script('window.boxed = 1;', inside(map(['boxed.ts'], ['let boxed;'])));
+      // Twelve scripts that take their time.
+      if (p === '/demo/orig-slow') return html(res, '<!doctype html><html><head><title>Slow maps</title></head><body><h1>Slow maps</h1>' + scripts(Array.from({ length: 12 }, (_, i) => '/demo/orig/slow-' + i + '.js')) + '<script>window.ready = true;</script></body></html>');
+      const slow = /^\/demo\/orig\/slow-(\d+)\.(js|map)$/.exec(p);
+      if (slow) return void setTimeout(() => (slow[2] === 'js' ? script('window.s' + slow[1] + ' = 1;', 'slow-' + slow[1] + '.map') : text(res, map(['slow/' + slow[1] + '.ts'], ['let s' + slow[1] + ';']), 'application/json')), 300);
+    }
     // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
     if (p === '/demo/sources')
       return html(

@@ -168,7 +168,7 @@ const js = (u) => ({ url: u, kind: 'js', via: ['script'] });
 const frame = (path, over = {}) => ({ id: path.length ? 10 + path[0] : 0, path, url: 'https://shop.example/f' + path.join('-') + '.html', kids: 0, refs: [], timing: [], nav: { status: 200, size: 50 }, inlineScripts: [], inlineStyles: [], ...over });
 const every = () => true;
 // The tree as text: two spaces a level.
-const draw = (r, open = every, max) => S.rows(S.tree(r), open, max).map((x) => '  '.repeat(x.level - 1) + x.label + (x.kids ? ' ' + x.count : ''));
+const draw = (r, open = every, max) => S.rows(S.tree(r), open, max).filter((x) => x.type !== 'ask').map((x) => '  '.repeat(x.level - 1) + x.label + (x.kids && x.count !== null ? ' ' + x.count : ''));
 
 test('tree: site of the page first, then the others by name, inline code last', () => {
   const r = S.join(raw({ resources: [js('https://z.example/1.js'), js('https://b.example/2.js'), js('https://shop.example/b/2.js'), js('https://shop.example/b/10.js'), js('http://shop.example/3.js')], inlineStyles: [{ index: 0, css: 'a{}' }] }));
@@ -230,7 +230,7 @@ test('tree: what is open at first is the way to the page itself, and a closed ro
 test('tree: level, place and number of siblings are right for a screen reader, also when a long folder is cut', () => {
   const many = Array.from({ length: 450 }, (_, i) => js('https://shop.example/m/' + i + '.js'));
   const nodes = S.tree(S.join(raw({ page: 'https://shop.example/', resources: many })));
-  const all = S.rows(nodes, every, () => 200);
+  const all = S.rows(nodes, (n) => n.type !== 'maps', () => 200);
   const m = all.filter((x) => x.level === 4);
   assert.deepEqual([m.length, m[0].pos, m[0].set, m[199].pos], [201, 1, 450, 200]);
   assert.deepEqual([m[200].more, m[200].rest, m[200].parent], [true, 250, m[0].parent]);
@@ -339,6 +339,79 @@ test('names stay readable: a folder address, an encoded name, a very long query'
   assert.ok(S.nameOf('https://a.example/a.js?' + 'q'.repeat(5000)).length <= 80);
   // A name with a text-direction mark could show another ending than the real one.
   assert.ok(!/[\u202a-\u202e\u2066-\u2069]/.test(S.nameOf('https://a.example/photo%E2%80%AEgpj.exe')));
+});
+
+// The original files of maps that were read, as panel/sources.js keeps them.
+const orig = (n, list) => list.map((path, i) => { const segs = path.split('/'); return { id: 'map:' + n + ':' + i, kind: 'source', map: n, url: '', name: segs.pop(), dirs: segs, path, size: 5, status: null, text: 'x' }; });
+const looked = (r, list, over = {}) => ({ ...r, maps: { of: r.of, busy: false, done: 2, all: 2, list, ...over } });
+
+test('lookIn: scripts, stylesheets and service workers of all frames, each address once, and inline code', () => {
+  const r = S.join(raw({ resources: [js('https://shop.example/a.js'), { url: 'https://shop.example/a.css', kind: 'css', via: ['link[stylesheet]'] }, { url: 'https://shop.example/a.png', kind: 'image', via: ['img'] }, js('https://shop.example/gone.js')], timing: [{ url: 'https://shop.example/gone.js', status: 404 }], workers: ['https://shop.example/sw.js'], inlineScripts: [{ type: 'classic', code: 'x' }, { type: 'application/json', code: '{}' }] }), [frame([0], { refs: [js('https://shop.example/a.js'), js('https://shop.example/f.js')], inlineStyles: [{ size: 9 }] })]);
+  assert.deepEqual(S.lookIn(r).map((f) => f.name), ['a.js', 'a.css', 'sw.js', 'Inline script 1', 'f.js', 'Inline style 1']);
+});
+
+test('tree: the group for maps asks before it reads anything', () => {
+  const r = S.join(raw({ resources: [js('https://shop.example/a.js'), js('https://shop.example/b.js')] }));
+  const group = S.tree(r)[0].kids.at(-1);
+  assert.deepEqual([group.type, group.open, group.count, group.kids.map((k) => [k.type, k.label])], ['maps', false, null, [['ask', 'Look in 2 scripts and stylesheets']]]);
+  assert.equal(S.tree(S.join(raw({ resources: [js('https://shop.example/a.js')] })))[0].kids.at(-1).kids[0].label, 'Look in 1 script or stylesheet');
+  const none = S.tree(S.join(raw()))[0].kids.at(-1);
+  assert.deepEqual([none.type, none.kids], ['maps', undefined]);
+});
+
+test('tree: maps that were read, with folders, and those that were not', () => {
+  const r = looked(S.join(raw({ resources: [js('https://shop.example/a.js')] })), [
+    { id: 0, name: 'app.js', title: 'https://shop.example/app.js.map', state: 'read', files: orig(0, ['src/pages/home.ts', 'src/pages/cart.ts', 'node_modules/x/i.js', 'main.ts']) },
+    { id: 1, name: 'lib.js', title: 'https://shop.example/lib.js.map', state: 'failed', why: 'HTTP 404', files: [] },
+    { id: 2, name: 'big.js', title: 'https://shop.example/big.js.map', state: 'waiting', files: [] },
+  ]);
+  const rows = S.rows(S.tree(r), every);
+  const from = rows.findIndex((x) => x.type === 'maps');
+  assert.deepEqual(rows.slice(from).map((x) => '  '.repeat(x.level - 2) + x.type + ' ' + x.label + (x.kids ? ' ' + x.count : '')), [
+    'maps Original sources (maps) 4',
+    '  ask Look again',
+    '  map app.js 4',
+    '    folder node_modules/x/ 1',
+    '      file i.js',
+    '    folder src/pages/ 2',
+    '      file cart.ts',
+    '      file home.ts',
+    '    file main.ts',
+    '  map lib.js',
+    '  map big.js',
+  ]);
+  assert.equal(rows.find((x) => x.label === 'home.ts').title, 'src/pages/home.ts');
+  assert.match(rows.find((x) => x.label === 'lib.js').title, /HTTP 404.*lib\.js\.map/);
+  assert.equal(new Set(rows.map((x) => x.key)).size, rows.length);
+  // The page's own files are counted without them.
+  assert.equal(rows[0].count, 2);
+  // One map alone is open once the group is.
+  assert.equal(rows.find((x) => x.label === 'app.js').open, true);
+  assert.equal(S.tree(r)[0].kids.at(-1).kids[1].open, false);
+  assert.equal(S.tree(looked(r, [r.maps.list[0]]))[0].kids.at(-1).kids[1].open, true);
+});
+
+test('tree: what the first row of the group says while it reads, and after the page was loaded again', () => {
+  const r = { ...S.join(raw({ resources: [js('https://shop.example/a.js')] })), of: 'load 2' };
+  const ask = (over) => S.tree(looked(r, [], over))[0].kids.at(-1).kids[0].label;
+  assert.equal(ask({ busy: true, done: 1, all: 7 }), 'Reading 1 of 7. Click to stop.');
+  assert.equal(ask({ of: 'load 1' }), 'Look again (the page was reloaded)');
+  assert.equal(ask({}), 'Look again');
+});
+
+test('filter: original files are found by their name in the map, and leave only their own maps in the tree', () => {
+  const r = looked(S.join(raw({ resources: [js('https://shop.example/a.js')] })), [
+    { id: 0, name: 'app.js', state: 'read', files: orig(0, ['src/cart.ts', 'src/home.ts']) },
+    { id: 1, name: 'lib.js', state: 'read', files: orig(1, ['lib/x.ts']) },
+    { id: 2, name: 'gone.js', state: 'failed', why: 'x', files: [] },
+  ]);
+  const all = S.every(r);
+  assert.equal(all.length, 5);
+  assert.deepEqual(S.filter(all, 'SRC cart', '').map((f) => f.path), ['src/cart.ts']);
+  assert.deepEqual(S.filter(all, '', 'source').length, 3);
+  assert.equal(S.tree(r, S.filter(all, 'cart', ''))[0].count, 1);
+  assert.deepEqual(S.rows(S.tree(r, S.filter(all, 'cart', '')), every).map((x) => x.label), ['This page', 'Original sources (maps)', 'app.js', 'src/', 'cart.ts']);
+  assert.ok(!S.rows(S.tree(r, S.filter(all, 'a.js', '')), every).some((x) => x.type === 'maps'));
 });
 
 test('fuzz: odd input never throws and every file has an id, a name and a type (seed 11)', () => {

@@ -93,6 +93,9 @@ test('langOf: the server first, then the type in the list, the ending and the te
   assert.equal(of('manifest', 'https://a.b/site', ''), 'json');
   assert.equal(of('other', '', undefined, ' <p>{{ name }}</p>'), 'html');
   assert.equal(of('other', 'https://a.b/readme.txt', 'text/plain', 'a < b'), null);
+  const original = (path, text = '') => C.langOf({ kind: 'source', url: '', path }, undefined, text);
+  assert.deepEqual(['webpack://x/./src/a.tsx', 'b.mts', 'c.scss', 'd.less', 'package.json', 'webpack/runtime/get', 'notes.txt'].map((p) => original(p)), ['js', 'js', 'scss', 'scss', 'json', 'js', null]);
+  assert.deepEqual([original('App.vue?1a2b', '<template>'), original('App.svelte', '\n<script>'), original('App.vue?type=script', 'export default {}')], ['html', 'html', 'js']);
 });
 
 test('moveTo finds the same character in a text with other white space', () => {
@@ -139,6 +142,7 @@ test('decode: a file that does not say its encoding and is not UTF-8 is read in 
 
 test('decode: pictures, fonts and binary files are not text, one odd character does not matter', () => {
   assert.equal(C.decode(bytes('GIF89a'), 'image/gif'), null);
+  assert.equal(C.decode(bytes('let a: string;'), 'video/mp2t').text, 'let a: string;'); // what servers say for ".ts"
   assert.equal(C.decode(bytes('wOF2'), 'font/woff2'), null);
   assert.equal(C.decode(Uint8Array.of(0, 0x61, 0x73, 0x6d), 'application/octet-stream'), null);
   // Compressed data can go without a zero byte for a while.
