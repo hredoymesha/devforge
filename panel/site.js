@@ -1,5 +1,7 @@
 // Site tab: scan the page, then download its code and assets (HTML snapshot, CSS, JS,
 // source maps, images, fonts) as one ZIP.
+// What one download may take. The Sources tab saves files under the same limits.
+const SITE_MAX = { files: 1500, total: 150 * 1048576, file: 25 * 1048576, inPage: 8 * 1048576 };
 const siteS = { scan: null, cancel: false, running: false };
 const b64ToBytes = (b64) => {
   const bin = atob(b64);
@@ -116,7 +118,7 @@ async function scanSite() {
 async function runSiteDownload(scan, opts, ui) {
   const pageUrl = scan.page,
     pageHost = new URL(pageUrl).hostname;
-  const LIM = { files: 1500, total: 150 * 1048576, file: 25 * 1048576, inPage: 8 * 1048576 };
+  const LIM = SITE_MAX;
   const used = new Map(),
     okMap = new Map(),
     seen = new Set(),

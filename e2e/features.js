@@ -11,6 +11,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { startFixtures } = require('./fixtures.js');
 const { splitReports } = require('./violations.js');
+const DFZip = require('../lib/zip.js');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 // Evidence text as the answer card shows it: each pair of backticks is drawn as code.
 const shownText = (x) => String(x).replace(/`([^`\n]+)`/g, '$1');
@@ -8278,7 +8279,7 @@ async function main() {
       const on = () => panel.evaluate(() => { const r = document.activeElement; return r.classList.contains('src-row') ? r.querySelector('.src-name').textContent : r.id || r.tagName; });
       const press = async (...keys) => { for (const k of keys) await panel.keyboard.press(k); return on(); };
       await panel.focus('#src-read');
-      check('Tab goes to one row of the tree, and Tab again leaves it', (await press('Tab')) === 'This page' && (await panel.evaluate(() => document.querySelectorAll('#src-tree [tabindex="0"]').length)) === 1 && !(await panel.evaluate(() => { const l = [...document.querySelectorAll('#src-tree .src-row')]; return l.filter((r) => r.tabIndex >= 0).length > 1; })));
+      check('Tab goes to the ZIP button and then to one row of the tree, and Tab again leaves it', (await press('Tab')) === 'src-save-all' && (await press('Tab')) === 'This page' && (await panel.evaluate(() => document.querySelectorAll('#src-tree [tabindex="0"]').length)) === 1 && !(await panel.evaluate(() => { const l = [...document.querySelectorAll('#src-tree .src-row')]; return l.filter((r) => r.tabIndex >= 0).length > 1; })));
       const steps = [
         ['ArrowDown', `127.0.0.1:${port}`], ['ArrowRight', 'demo/'], ['ArrowRight', 'src/'], ['ArrowRight', 'src/'], ['ArrowRight', 'dep.js'], ['ArrowRight', 'dep.js'], ['ArrowLeft', 'src/'], ['ArrowLeft', 'src/'], ['ArrowLeft', 'demo/'],
         ['End', 'Frame: shadow.html'], ['ArrowDown', 'Frame: shadow.html'], ['Enter', 'Frame: shadow.html'], ['ArrowRight', `127.0.0.1:${port}`], ['Home', 'This page'], ['ArrowUp', 'This page'], ['i', 'Inline'], ['o', 'Original sources (maps)'], ['Enter', 'Original sources (maps)'], ['t', 'This page'], ['q', 'This page'],
@@ -8622,8 +8623,8 @@ async function main() {
       for (const f of ['/pic.png', '/calc.wasm', '/song.mp3', '/huge.js', '/gone.js']) { asked.length = 0; const s = await open(f); facts[f] = [s.facts, s.body, asked.length, s.rows.length].join(' # '); await back(); }
       check('a picture has its size in pixels, not text', /^Image · 48 × 48 px · [\d.]+ K?B · image\/png # Nothing to read hereThis file is not text\. # 1 # 0$/.test(facts['/pic.png']), facts['/pic.png']);
       check('nor has a binary file text', facts['/calc.wasm'] === 'WebAssembly · 8 B · application/wasm # Nothing to read hereThis file is not text. # 1 # 0', facts['/calc.wasm']);
-      check('sound is not downloaded', facts['/song.mp3'] === 'Media · size unknown # Nothing to read hereSound and video are not downloaded. # 0 # 0', facts['/song.mp3']);
-      check('a file over 8 MB is not shown, with the reason', facts['/huge.js'] === ' # This file is over 8.0 MB, too big to show here. The Site tab downloads files up to 25 MB. # 1 # 0', facts['/huge.js']);
+      check('sound is not downloaded', facts['/song.mp3'] === 'Media · size unknown # Nothing to read hereSound and video are not downloaded to show them. You can save the file. # 0 # 0', facts['/song.mp3']);
+      check('a file over 8 MB is not shown, with the reason', facts['/huge.js'] === ' # This file is over 8.0 MB, too big to show here. Save it to read it in another program, up to 25.0 MB. # 1 # 0', facts['/huge.js']);
       check('a file that is gone says what the server answers', /^ # The file could not be read: HTTP 404 # 1 # 0$/.test(facts['/gone.js']), facts['/gone.js']);
       await panel.evaluate(() => (srcS.scan.files.find((f) => /huge/.test(f.url)).size = 9e6));
       asked.length = 0;
@@ -9052,6 +9053,326 @@ async function main() {
       const saved = await kept();
       check('nothing of the original files is saved', !/cart\.ts|webpack:|orig\/|দোকান/.test(saved), saved.slice(0, 300));
       check('no page errors with source maps', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+    if (run('SourcesSave')) {
+      // Sources tab: one file saved as it came or pretty-printed, a folder or everything as a ZIP, copy.
+      const port = fx.demo.port;
+      const site = `http://127.0.0.1:${port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'save');
+      await target.waitForFunction(() => !!window.ready);
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
+      target.on('request', log);
+      panel.on('request', log);
+      const downloads = [];
+      const note = (d) => downloads.push(d);
+      panel.on('download', note);
+      const kept = () => env.sw.evaluate(async () => JSON.stringify([await chrome.storage.local.get(null), await chrome.storage.session.get(null)]));
+      const listed = (part, p = panel) => settled(p, (x) => srcS.scan && srcS.scan.page.endsWith(x) && document.querySelectorAll('#src-tree .src-row').length > 2, part, 10000);
+      const press = (name, p = panel) => p.evaluate((w) => { const r = [...document.querySelectorAll('#src-tree .src-row')].find((x) => x.querySelector('.src-name').textContent === w); if (r) r.click(); return !!r; }, name);
+      const openAll = (p = panel) => p.evaluate(() => { for (let r, n = 0; n < 60 && (r = document.querySelector('#src-tree [aria-expanded="false"]:not(.src-maps)')); n++) r.click(); });
+      const loaded = (p = panel) => settled(p, () => !document.querySelector('#src-body .spin'), null, 8000);
+      const open = async (name) => { await press(name); await loaded(); };
+      const buttons = () => panel.evaluate(() => [...document.querySelectorAll('#src-file-bar button')].filter((b) => !b.hidden).map((b) => b.textContent).join(', '));
+      const saved = async (press, p = panel) => { const [d] = await Promise.all([p.waitForEvent('download', { timeout: 25000 }), press()]); return { name: d.suggestedFilename(), bytes: fs.readFileSync(await d.path()) }; };
+      const served = async (address) => Buffer.from(await (await fetch(site + address)).arrayBuffer());
+      const wrong = () => panel.textContent('#src-file-said');
+      const said = (p = panel) => p.textContent('#src-said');
+      const unzip = async (f) => { const { files } = await DFZip.read(new Uint8Array(f.bytes)); return { names: files.map((x) => x.path), text: (n) => { const one = files.find((x) => x.path === n); return one ? Buffer.from(one.data).toString() : null; }, bytes: (n) => Buffer.from(files.find((x) => x.path === n).data) }; };
+      const zipDone = (p = panel) => settled(p, () => !srcS.save, null, 25000);
+
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/save');
+      const bar = () => panel.evaluate(() => [...document.querySelectorAll('#src-save-bar button')].map((b) => b.textContent + (b.disabled ? ' (off)' : '')).join(', '));
+      check('the list offers everything as a ZIP, and a folder once one is chosen', (await bar()) === 'Save a folder as ZIP (off), Save all as ZIP', await bar());
+      await openAll();
+      await press('js/');
+      const chosen = await bar();
+      await press('js/');
+      check('the chosen folder is named on its button', chosen === 'Save js/ as ZIP, Save all as ZIP' && (await bar()) === chosen, chosen);
+      check('none of that downloads anything', asked.length === 0, asked.join(' '));
+      // A long list, scrolled: the button stays in sight and does not hide the row the keyboard is on.
+      await panel.setViewportSize({ width: 380, height: 420 });
+      const covered = (note) => panel.evaluate(async (said) => {
+        srcS.said = said;
+        srcS.tellSave();
+        const on = (x) => { const r = x.getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + r.height / 2); };
+        const bad = [];
+        for (const r of [...document.querySelectorAll('#src-tree .src-row')].reverse()) {
+          r.focus();
+          await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+          if (!r.contains(on(r))) bad.push(r.textContent);
+          if (document.querySelector('main').scrollTop > 300 && on(document.querySelector('#src-save-all')).id !== 'src-save-all') bad.push('the button');
+        }
+        srcS.said = '';
+        srcS.tellSave();
+        return bad.join();
+      }, note);
+      const hides = [await covered(''), await covered('One file could not be read. '.repeat(9))];
+      check('the buttons stay in sight in a long list and never cover the row the keyboard is on', !hides[0], hides[0]);
+      check('nor does a long note under them', !hides[1], hides[1]);
+      // The name on the folder button changes as the mouse goes down. If the rows moved then, the click would be lost.
+      await panel.setViewportSize({ width: 280, height: 1400 });
+      await press('js/');
+      await press('js/');
+      await panel.locator('#src-tree .src-file', { hasText: 'away.js' }).click();
+      const opened = await panel.textContent('#src-open-name');
+      check('a click opens the file also when it changes the folder on the button', opened === 'away.js' && (await panel.isVisible('#src-view')), opened);
+      await loaded();
+      await panel.click('#src-back');
+      const tops = await panel.evaluate(() => [...document.querySelectorAll('#src-tree .src-row')].map((r) => { r.focus(); return document.querySelector('#src-tree').offsetTop; }));
+      check('the list stays where it is, whichever row is chosen', new Set(tops).size === 1, [...new Set(tops)].join(' '));
+      await panel.setViewportSize({ width: 380, height: 700 });
+
+      // One file.
+      await open('pack.min.js');
+      check('an open script can be saved in both ways, and copied', (await buttons()) === 'Save as served, Save pretty-printed, Copy file, Copy URL', await buttons());
+      asked.length = 0;
+      const own = await saved(() => panel.click('#src-save'));
+      const min = await served('save/js/pack.min.js');
+      check('as served it is byte for byte the file, under its name, without a second download', own.name === 'pack.min.js' && own.bytes.equals(min) && asked.length === 0, own.name + ' ' + own.bytes.length + ' ' + asked);
+      const nice = await saved(() => panel.click('#src-save-pretty'));
+      const plain = (b) => b.toString().replace(/\s+/g, '');
+      check('pretty-printed it has the same code on more lines, also while the switch is off', nice.name === 'pack.min.pretty.js' && plain(nice.bytes) === plain(min) && nice.bytes.toString().split('\n').length > 100 && !(await panel.isChecked('#src-pretty')) && asked.length === 0, nice.name + ' ' + nice.bytes.toString().slice(0, 80));
+      await panel.check('#src-pretty');
+      await settled(panel, () => srcS.view.print, null, 8000);
+      const both = [await saved(() => panel.click('#src-save')), await saved(() => panel.click('#src-save-pretty'))];
+      check('with the switch on each button still saves its own form', both[0].bytes.equals(min) && both[1].bytes.equals(nice.bytes));
+      await panel.evaluate(() => { window.clips = []; navigator.clipboard.writeText = async (t) => void window.clips.push(t); });
+      const clip = async (id) => { await panel.click(id); await settled(panel, () => !srcS.view.saving, null, 4000); return panel.evaluate(() => window.clips.pop()); };
+      const nicely = await clip('#src-copy');
+      await panel.uncheck('#src-pretty');
+      check('"Copy file" copies the whole text as it is shown', nicely === nice.bytes.toString() && (await clip('#src-copy')) === min.toString(), nicely.slice(0, 60));
+      check('"Copy URL" copies the address', (await clip('#src-copy-url')) === site + 'save/js/pack.min.js');
+      await panel.click('#src-back');
+
+      // Files the panel does not show.
+      await open('bean.png');
+      const picture = [await buttons(), await saved(() => panel.click('#src-save'))];
+      check('a picture can be saved and its address copied, no more', picture[0] === 'Save as served, Copy URL' && picture[1].name === 'bean.png' && picture[1].bytes.equals(await served('bean.png')), picture[0] + ' ' + picture[1].name);
+      await panel.click('#src-back');
+      await open('tone.mp3');
+      asked.length = 0;
+      const tone = await saved(() => panel.click('#src-save'));
+      check('a sound is downloaded by that click', tone.bytes.equals(await served('save/tone.mp3')) && asked.join() === '127.0.0.1/demo/save/tone.mp3', asked.join(' '));
+      await panel.click('#src-back');
+      await open('big.css');
+      const tooBig = await panel.textContent('#src-body');
+      const big = await saved(() => panel.click('#src-save'));
+      check('a file too big to show can still be saved', /too big to show here\. Save it/.test(tooBig) && big.bytes.length > 9e6 && big.bytes.subarray(0, 18).toString() === '/* with the cookie' && (await buttons()) === 'Save as served, Copy URL', tooBig + ' ' + big.bytes.length + big.bytes.subarray(0, 30));
+      await panel.click('#src-back');
+      downloads.length = 0;
+      await open('huge.mp4');
+      await panel.click('#src-save');
+      await settled(panel, () => document.querySelector('#src-file-said').textContent, null, 9000);
+      const huge = await wrong();
+      await panel.click('#src-back');
+      await open('gone.js');
+      await panel.click('#src-save');
+      await settled(panel, () => document.querySelector('#src-file-said').textContent, null, 9000);
+      check('over 25 MB and a missing file say why nothing was saved', huge === 'The file could not be saved: over 25.0 MB' && (await wrong()) === 'The file could not be saved: HTTP 404' && downloads.length === 0, huge + ' ' + (await wrong()));
+      await panel.click('#src-back');
+      await open('mine.js');
+      check('that message goes with the file', (await wrong()) === '');
+      const mine = await saved(() => panel.click('#src-save'));
+      await panel.click('#src-back');
+      await open('away.js');
+      const away = await saved(() => panel.click('#src-save'));
+      check('a file of the site comes with the page’s cookie, one of another site without', mine.bytes.toString() === 'window.mine = "with the cookie";' && away.bytes.toString() === 'window.away = "without the cookie";', mine.bytes + ' ' + away.bytes);
+      await panel.click('#src-back');
+      await open('home.js');
+      await panel.click('#src-save');
+      await settled(panel, () => document.querySelector('#src-file-said').textContent, null, 9000);
+      check('an address in the private network is not asked for', /private\/loopback/.test(await wrong()) && !asked.some((x) => /192\.168/.test(x)), await wrong());
+      await panel.click('#src-back');
+      await open('Inline script 1');
+      const inline = [await buttons(), await saved(() => panel.click('#src-save'))];
+      check('inline code is a file of its own when saved', /^Save file, Save pretty-printed, Copy file$/.test(inline[0]) && inline[1].name === 'inline-script-1.js' && inline[1].bytes.toString() === 'window.ready = "inline é";', inline[0] + ' ' + inline[1].name + ' ' + inline[1].bytes);
+      await panel.click('#src-back');
+
+      // The Secrets check, on a file that is not UTF-8.
+      const keys = await served('save/js/keys.js');
+      const masked = Buffer.from(keys.toString('latin1').replace(/sk_\w+/, '[REDACTED:stripe-secret]'), 'latin1');
+      await open('keys.js');
+      const choose = (id, by) => saved(async () => { await panel.click(by); await panel.click(id, { timeout: 5000 }); });
+      const hid = await choose('#guard-mask', '#src-save');
+      const left = await choose('#guard-keep', '#src-save');
+      downloads.length = 0;
+      await panel.click('#src-save');
+      await panel.click('#guard-cancel');
+      await panel.waitForTimeout(400);
+      check('a value that looks like a secret can be masked, the other letters stay as they are', hid.bytes.equals(masked), hid.bytes.toString('latin1'));
+      check('or kept, and Cancel saves nothing', left.bytes.equals(keys) && downloads.length === 0);
+      await panel.click('#src-copy');
+      await panel.click('#guard-mask', { timeout: 5000 });
+      await settled(panel, () => !srcS.view.saving, null, 4000);
+      const hidden = await panel.evaluate(() => window.clips.pop());
+      check('the check is there for "Copy file" too', hidden === masked.toString('latin1'), hidden);
+      await panel.click('#src-back');
+
+      // A folder.
+      await press('css/');
+      await press('css/');
+      asked.length = 0;
+      const css = await saved(() => panel.click('#src-save-folder'));
+      const inCss = await unzip(css);
+      await zipDone();
+      check('a folder is saved with its files, starting with the folder itself', /^sources-127-0-0-1-css-[\dT-]+\.zip$/.test(css.name) && inCss.names.join() === 'README.md,css/big.css,css/main.css' && inCss.text('css/main.css') === 'h1{color:#222}', css.name + ' ' + inCss.names);
+      check('only those files are asked for', [...new Set(asked)].sort().join() === '127.0.0.1/demo/save/css/big.css,127.0.0.1/demo/save/css/main.css', asked.join(' '));
+      check('and the tab says what was saved', /^Saved 2 files \(9\.\d MB\)\.$/.test(await said()), await said());
+      await press('main.css');
+      await loaded();
+      await panel.click('#src-back');
+      check('on a file the button is for the folder around it', /^Save css\/ as ZIP/.test(await bar()), await bar());
+
+      // Everything.
+      asked.length = 0;
+      const all = await saved(async () => { await panel.click('#src-save-all'); await panel.click('#guard-keep', { timeout: 20000 }); });
+      const zip = await unzip(all);
+      await zipDone();
+      const page = 'site/127.0.0.1_' + port + '/demo/';
+      const want = ['README.md', '_devforge-secrets.md', 'inline/frame-1/inline-script-1.js', 'inline/inline-script-1.js', 'inline/inline-style-1.css', page + 'bean.png', page + 'save.html', page + 'save/box.html', page + 'save/css/big.css', page + 'save/css/main.css', page + 'save/js/box.js', page + 'save/js/keys.js', page + 'save/js/mine.js', page + 'save/js/pack.min.js', page + 'save/tone.mp3', 'site/example.com_' + port + '/demo/save/away.js'];
+      const query = zip.names.find((n) => /pack\.min~\w+\.js$/.test(n));
+      check('everything: the page, its frame, other sites and inline code, each in its folder', query && zip.names.filter((n) => n !== query).sort().join() === want.join(), zip.names.sort().join('\n'));
+      check('as they came, with and without the cookie', zip.bytes(page + 'save/js/keys.js').equals(keys) && /"with the/.test(zip.text(page + 'save/js/mine.js')) && /"without the/.test(zip.text('site/example.com_' + port + '/demo/save/away.js')) && zip.text('inline/inline-script-1.js') === 'window.ready = "inline é";');
+      check('each address is asked for once, though two frames use a file', asked.filter((x) => !/big|huge/.test(x)).every((x, i, own) => own.indexOf(x) === i) && asked.includes('127.0.0.1/demo/save/js/mine.js') && !asked.some((x) => /192\.168/.test(x)), asked.join(' '));
+      const readme = zip.text('README.md');
+      check('the README and the tab name what could not be read, and why', /gone\.js: HTTP 404/.test(readme) && /huge\.mp4: over 25\.0 MB/.test(readme) && /without your cookies[^\n]* big\.css\./.test(readme) && /192\.168\.1\.1\/home\.js: blocked: private/.test(readme) && /3 files could not be read: /.test(await said()), readme + (await said()));
+      check('no original file is in it, or named, before maps were read', !/original/i.test(readme + zip.names), readme);
+      const without = await saved(async () => { await panel.click('#src-save-all'); await panel.click('#guard-omit', { timeout: 20000 }); });
+      await zipDone();
+      check('a file with a secret can be left out, and the count knows it', !(await unzip(without)).names.some((n) => /keys\.js/.test(n)) && /^Saved 14 files .*1 file was left out by the Secrets check\.$/.test(await said()), await said());
+      downloads.length = 0;
+      await panel.click('#src-save-all');
+      await panel.click('#guard-cancel', { timeout: 20000 });
+      await zipDone();
+      check('Cancel makes no ZIP', downloads.length === 0 && (await bar()).includes('Save all as ZIP'), await bar());
+
+      // Original files.
+      await press('Original sources (maps)');
+      await panel.click('.src-ask');
+      await settled(panel, () => srcS.scan.maps && !srcS.scan.maps.busy, null, 12000);
+      await openAll();
+      await open('a.ts');
+      check('an original file has only the button for the file itself', (await buttons()) === 'Save file, Copy file', await buttons());
+      const ts = await saved(() => panel.click('#src-save'));
+      check('and is saved with the name and text of its map', ts.name === 'a.ts' && ts.bytes.toString() === 'let a: number;', ts.name);
+      await panel.click('#src-back');
+      await open('external "x"');
+      check('one without text or address has none', (await buttons()) === '', await buttons());
+      await panel.click('#src-back');
+      asked.length = 0;
+      await panel.fill('#src-filter', 'src/');
+      const label = await bar();
+      const found = await unzip(await saved(() => panel.click('#src-save-all')));
+      await zipDone();
+      check('with a filter the ZIP has what the list shows', label.endsWith('Save the 4 found as ZIP') && found.names.join().replace(/~\w+/g, '') === 'README.md,original-sources/pack.min.js/shop/src/a.ts,original-sources/pack.min.js/shop/src/App.vue,original-sources/pack.min.js_v=2/shop/src/a.ts,original-sources/pack.min.js_v=2/shop/src/App.vue' && asked.length === 0, label + found.names);
+      await panel.fill('#src-filter', '');
+      const more = await unzip(await saved(async () => { await panel.click('#src-save-all'); await panel.click('#guard-keep', { timeout: 20000 }); }));
+      await zipDone();
+      check('everything has the originals that were read in a folder of their own, not the ones without text', more.names.filter((n) => /^original-sources\//.test(n)).length === 4 && more.names.length === zip.names.length + 4 && /4 original files are not here/.test(more.text('README.md')) && /4 original files are not in the map with their text/.test(await said()), more.names.filter((n) => /^orig/.test(n)) + (await said()));
+      await press('pack.min.js');
+      await loaded();
+      if (await panel.isVisible('#src-back')) await panel.click('#src-back');
+      await panel.evaluate(() => document.querySelector('.src-map').focus());
+      const ofMap = await unzip(await saved(() => panel.click('#src-save-folder')));
+      await zipDone();
+      check('the folder of one map also gets the file at an address, and says what has none', ofMap.names.map((n) => n.replace(/~\w+/, '')).sort().join() === 'README.md,pack.min.js/mine.js,pack.min.js/shop/src/App.vue,pack.min.js/shop/src/a.ts' && /external "x" \(its source map holds no text/.test(await said()), ofMap.names + (await said()));
+
+      // While it reads: Stop, another DevForge tab, another page, a closed tab.
+      const slow = async (p = panel, t = target) => { await t.goto(site + 'save-slow'); await listed('/demo/save-slow', p); };
+      await slow();
+      check('the note of the page before is gone', (await said()) === '', await said());
+      downloads.length = 0;
+      await panel.click('#src-save-all');
+      await panel.waitForTimeout(450);
+      const busy = [await bar(), await said()];
+      await panel.click('#src-save-all');
+      const stopped = await said();
+      asked.length = 0;
+      await panel.waitForTimeout(1500);
+      check('"Stop" ends it at once and saves nothing', busy[0] === 'Save a folder as ZIP (off), Stop' && /^Reading \d+ of 16…$/.test(busy[1]) && stopped === 'Stopped. Nothing was saved.' && downloads.length === 0 && asked.length === 0 && (await said()) === stopped, busy + ' ' + stopped + ' ' + asked);
+      await panel.dblclick('#src-save-all', { position: { x: 12, y: 12 } });
+      check('a double click does not stop what it started', /^Reading/.test(await said()), await said());
+      const elsewhere = await saved(() => panel.evaluate(() => show('tokens')));
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab does not stop it either', (await unzip(elsewhere)).names.length === 17 && /^Saved 16 files/.test(await said()), await said());
+      downloads.length = 0;
+      await panel.click('#src-save-all');
+      await panel.waitForTimeout(400);
+      await target.goto(site + 'save');
+      await listed('/demo/save');
+      asked.length = 0;
+      await panel.waitForTimeout(1500);
+      check('a page that goes away ends it, and the tab says so', downloads.length === 0 && (await said()) === 'Another page came to the front, so nothing was saved.' && !asked.some((x) => /slow-/.test(x)), (await said()) + asked);
+      await target.goBack();
+      await listed('/demo/save-slow');
+      asked.length = 0;
+      await panel.click('#src-save-all');
+      await panel.evaluate(() => show('tokens'));
+      await target.goForward();
+      await settled(panel, () => DF.state.url.endsWith('/demo/save'), null, 4000);
+      // A file that was on its way in the page is asked for once more, by the panel.
+      const begun = asked.splice(0);
+      await panel.waitForTimeout(1500);
+      const ended = await panel.evaluate(() => !srcS.save && srcS.said);
+      check('also while another DevForge tab is open', downloads.length === 0 && !asked.some((x) => /slow-/.test(x) && !begun.includes(x)) && /^Another page/.test(ended), begun + ' then ' + asked + ' ' + ended);
+      await panel.evaluate(() => show('sources'));
+      await target.goto(site + 'save-slow?key');
+      await listed('/demo/save-slow?key');
+      await panel.click('#src-save-all');
+      await panel.waitForTimeout(400);
+      await panel.click('#src-save-all');
+      await panel.waitForTimeout(700);
+      check('after "Stop" the Secrets check does not come up either', !(await panel.locator('#guard-cancel').count()));
+      await target.goBack();
+      await target.goBack();
+      await listed('/demo/save-slow');
+      const again = await unzip(await saved(() => panel.click('#src-save-all')));
+      await zipDone();
+      check('back on the first page it can be saved', again.names.filter((n) => /slow-\d+\.js$/.test(n)).length === 14, again.names.join());
+      const during = await saved(async () => { await panel.click('#src-save-all'); await panel.waitForTimeout(400); await target.reload(); });
+      check('a reload of the same page does not end it', (await unzip(during)).names.length === again.names.length, (await said()));
+      await target.goForward();
+      await listed('/demo/save');
+
+      // Two panels at once, and another window.
+      const two = await openPanel(env, site + 'save-slow');
+      await two.panel.evaluate(() => show('sources'));
+      await listed('/demo/save-slow', two.panel);
+      const pair = await Promise.all([saved(() => two.panel.click('#src-save-all'), two.panel), (async () => {
+        const far = await env.sw.evaluate((url) => chrome.windows.create({ url }).then((w) => w.id), site + 'src/frame.html');
+        await env.sw.evaluate((id) => chrome.windows.remove(id), far);
+      })()]);
+      check('another window does not disturb a ZIP in the making', (await unzip(pair[0])).names.length === 17);
+      await two.panel.close();
+      await two.target.close();
+      await target.bringToFront();
+      await listed('/demo/save');
+      const next = await env.ctx.newPage();
+      await next.goto(site + 'save');
+      await target.goto(site + 'save-slow');
+      await target.bringToFront();
+      await listed('/demo/save-slow');
+      downloads.length = 0;
+      await panel.click('#src-save-all');
+      await panel.waitForTimeout(400);
+      await target.close();
+      await next.bringToFront();
+      await listed('/demo/save');
+      await panel.waitForTimeout(1500);
+      check('with its tab closed in the middle nothing is saved', downloads.length === 0 && (await bar()).endsWith('Save all as ZIP') && /^Another page/.test(await said()), (await bar()) + (await said()));
+      await next.goto('chrome://version');
+      check('a page that cannot be read has nothing to save', await settled(panel, () => document.querySelector('#src-list .sev-error') && document.querySelector('#src-save-bar').hidden, null, 8000));
+      await next.close();
+      const stored = await kept();
+      check('nothing of the saved files stays in the browser’s storage', !/pack\.min|save\/js|keys\.js/.test(stored), stored.slice(0, 300));
+      check('no page errors while saving', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
     if (run('SourcesPretty')) {

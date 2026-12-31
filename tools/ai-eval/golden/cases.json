@@ -2680,16 +2680,16 @@
     },
     {
      "id": "E2",
-     "text": "Tab \"Recreate\": Rebuilds an element from its computed styles, then adjusts the copy until its layout matches.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Read again] adds what the page loaded since.",
      "values": [
-      "Recreate"
+      "Sources"
      ]
     },
     {
      "id": "E3",
-     "text": "Tab \"Builder\": Adds ready-made sections to the open page, such as a hero, pricing or a footer. You see them at once, in the site's own font and colours, and can move, copy, hide, restyle or edit them. Undo takes back any change. Save a section to the Workspace to place it again later, or download them all as HTML, React, Vue or Web Component code.",
+     "text": "Tab \"Recreate\": Rebuilds an element from its computed styles, then adjusts the copy until its layout matches.",
      "values": [
-      "Builder"
+      "Recreate"
      ]
     }
    ],
@@ -2737,9 +2737,9 @@
     },
     {
      "id": "E3",
-     "text": "Tab \"Builder\": Adds ready-made sections to the open page, such as a hero, pricing or a footer. You see them at once, in the site's own font and colours, and can move, copy, hide, restyle or edit them. Undo takes back any change. Save a section to the Workspace to place it again later, or download them all as HTML, React, Vue or Web Component code.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Read again] adds what the page loaded since.",
      "values": [
-      "Builder"
+      "Sources"
      ]
     }
    ],

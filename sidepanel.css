@@ -661,6 +661,35 @@ th.sortable:hover {
   flex: 1 1 120px;
   min-width: 0;
 }
+/* Stays in sight, so a folder far down can be chosen and saved. */
+#src-saves {
+  position: sticky;
+  top: calc(-1 * var(--s3));
+  z-index: 2;
+  max-height: 40vh;
+  overflow: auto;
+  background: var(--bg);
+}
+/* On one line whatever the folder is called: rows that move under the mouse lose the click. */
+#src-save-bar {
+  flex-wrap: nowrap;
+}
+#src-save-all {
+  flex: none;
+}
+#src-save-bar > #src-save-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#src-save-bar[hidden] {
+  display: none;
+}
+#src-said,
+#src-file-said {
+  overflow-wrap: anywhere;
+}
 #src-at {
   overflow: hidden;
   color: var(--mut);
@@ -679,7 +708,7 @@ th.sortable:hover {
   padding: 3px 5px;
   border-bottom: 1px solid var(--bd);
   content-visibility: auto;
-  contain-intrinsic-size: auto 24px;
+  contain-intrinsic-size: auto 1lh;
 }
 .src-row:focus-visible {
   outline-offset: -2px;

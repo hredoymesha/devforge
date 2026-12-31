@@ -3,8 +3,10 @@
 // open and found: what the user opened or closed in the tree, and in the list a filter leaves. at: the row
 // the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
 // and the character at the top. Both texts get their colours in `marks`.
-// tell draws what changed in the maps; it does nothing while another tab of the panel is open.
-const srcS = { scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
+// save is the ZIP that is being made and said how the last one ended: see panel/sourcesave.js.
+// tell draws what changed in the maps, tellSave what changed in save and said; both do nothing while another tab
+// of the panel is open.
+const srcS = { save: null, said: '', tellSave: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
@@ -97,7 +99,7 @@ async function readSource(f, scan) {
   }
   if (f.kind === 'media') return { size: f.size };
   if (f.kind === 'source' && f.text === undefined && !f.url) throw new Error('The source map names this file, but it does not hold its text or a web address for it.');
-  const big = 'This file is over ' + fmtBytes(DFCode.MAX.bytes) + ', too big to show here. The Site tab downloads files up to 25 MB.';
+  const big = 'This file is over ' + fmtBytes(DFCode.MAX.bytes) + ', too big to show here. Save it to read it in another program, up to ' + fmtBytes(MAP_MAX) + '.';
   if (f.size > DFCode.MAX.bytes) throw new Error(big);
   if (f.kind === 'source' && f.text !== undefined) return { text: f.text, size: f.size };
   const off = offPage(f.url, scan);
@@ -110,7 +112,7 @@ async function readSource(f, scan) {
     if (/too large/.test(e.message)) throw new Error(big);
     throw new Error('The file could not be read: ' + notRead(e, f.url, off));
   }
-  const got = { type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, (scan.frames.find((x) => x.key === f.frame) || {}).charset) };
+  const got = { bytes: r.bytes, type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, (scan.frames.find((x) => x.key === f.frame) || {}).charset) };
   if (got.text === undefined && /^image\//.test(got.type)) {
     const pic = await createImageBitmap(new Blob([r.bytes], { type: got.type })).catch(() => null);
     if (pic) Object.assign(got, { width: pic.width, height: pic.height });
@@ -121,13 +123,12 @@ async function readSource(f, scan) {
 
 // The original files. Only the end of a script or stylesheet, or its server, says that it has a source map, so
 // each one is read again to look, and then the maps. scan.maps holds what came of it: see lib/sources.js.
-const mapsHere = (maps) => {
-  const s = srcS.scan;
-  return !!s && s.maps === maps && DF.state.tabId === s.tab && DFSite.norm(DF.state.url) === s.page;
-};
-async function fetchForMap(url, scan) {
+const inFront = (scan) => DF.state.tabId === scan.tab && DFSite.norm(DF.state.url) === scan.page;
+const mapsHere = (maps) => !!srcS.scan && srcS.scan.maps === maps && inFront(srcS.scan);
+// inPage: up to this size the page itself reads its own files, with its cookies.
+async function fetchWhole(url, scan, wait = 20000, inPage = DFCode.MAX.bytes) {
   try {
-    return await fetchPageFile(url, scan.page, DFCode.MAX.bytes, MAP_MAX, 20000);
+    return await fetchPageFile(url, scan.page, inPage, MAP_MAX, wait);
   } catch (e) {
     throw new Error(/too large/.test(e.message) ? 'over ' + fmtBytes(MAP_MAX) : notRead(e, url, offPage(url, scan)));
   }
@@ -145,7 +146,7 @@ function fillMap(map, texts, base) {
 // The map that file number id names, or null. One inside the file is read here, one at an address waits.
 async function mapOf(f, id, scan) {
   if (f.truncated) throw new Error('over 2 MB');
-  const r = f.inline ? await readSource(f, scan) : await fetchForMap(f.url, scan);
+  const r = f.inline ? await readSource(f, scan) : await fetchWhole(f.url, scan);
   const refs = DFOriginals.refs(f.inline ? r.text : new TextDecoder().decode(r.bytes), r.map);
   if (!refs.length) return null;
   const base = f.url || (scan.frames.find((x) => x.key === f.frame) || {}).page || scan.page;
@@ -162,7 +163,7 @@ async function mapOf(f, id, scan) {
 async function readMap(map, maps, scan) {
   map.state = 'busy';
   try {
-    const { bytes } = await fetchForMap(map.url, scan);
+    const { bytes } = await fetchWhole(map.url, scan);
     maps.bytes += bytes.length;
     fillMap(map, [new TextDecoder().decode(bytes)], map.url);
   } catch (e) {
@@ -370,9 +371,41 @@ registerTab('sources', 'Sources', async (v) => {
         const x = rows[indexOf(e.target)];
         srcS.at = x.key;
         say(x.title);
+        saves();
+        // Not after a click: a row that moves under the mouse loses it.
+        if (e.target.matches(':focus-visible')) requestAnimationFrame(() => uncover(e.target));
       },
     },
   });
+  // The browser takes a row under the save buttons for one that is in sight.
+  function uncover(row) {
+    const over = saveTop.getBoundingClientRect().bottom - row.getBoundingClientRect().top;
+    if (row === document.activeElement && over > 0) $('main').scrollTop -= over;
+  }
+  // The folder the keyboard is on, or the one around its file.
+  function folderHere() {
+    const x = rows.find((r) => r.key === srcS.at);
+    const own = x && (x.count ? x : rows.find((r) => r.key === x.parent));
+    return own && own.count ? own : null;
+  }
+  let listed = []; // the files a filter leaves
+  const saveFolder = h('button', { id: 'src-save-folder', on: { click: () => { const x = folderHere(); saveAll.focus(); saveFiles(DFSave.inside(x), { cut: DFSave.cutOf(x), what: x.label }); } } });
+  // The second click of a double click would stop what the first one started.
+  const saveAll = h('button', { id: 'src-save-all', on: { click: (e) => (!srcS.save ? saveFiles(listed, { cut: 0, what: '' }) : e.detail < 2 && stopSave('Stopped. Nothing was saved.')) } });
+  const saveBar = h('div', { id: 'src-save-bar', class: 'row', hidden: true }, saveFolder, saveAll);
+  const said = h('div', { id: 'src-said', class: 'sev-info', role: 'status' });
+  const saveTop = h('div', { id: 'src-saves' }, saveBar, said);
+  function saves() {
+    const x = folderHere();
+    saveBar.hidden = !srcS.scan;
+    saveFolder.disabled = !x || !!srcS.save;
+    saveFolder.textContent = 'Save ' + (x ? x.label : 'a folder') + ' as ZIP';
+    saveFolder.title = x ? x.title || x.label : 'Click a folder in the list first';
+    saveAll.disabled = !srcS.save && !listed.length;
+    saveAll.textContent = srcS.save ? 'Stop' : narrowed() ? 'Save the ' + listed.length + ' found as ZIP' : 'Save all as ZIP';
+    said.textContent = srcS.save ? srcS.save.text : srcS.said;
+  }
+  srcS.tellSave = saves;
   let nodes = [];
   let back = false;
   function kinds() {
@@ -389,7 +422,7 @@ registerTab('sources', 'Sources', async (v) => {
   }
   function draw() {
     const s = srcS.scan;
-    if (!s) return;
+    if (!s) return saves();
     const every = DFSources.every(s);
     const files = DFSources.filter(every, srcS.text, srcS.kind);
     const all = files.length === every.length;
@@ -408,6 +441,8 @@ registerTab('sources', 'Sources', async (v) => {
     const i = rows.findIndex((x) => x.key === srcS.at);
     if (i < 0) say('');
     mark(Math.max(0, i), had);
+    listed = files;
+    saves();
   }
   const mapNotes = (m) => {
     const wait = m.list.filter((x) => x.state === 'waiting').length;
@@ -445,12 +480,55 @@ registerTab('sources', 'Sources', async (v) => {
   const wrap = h('input', { id: 'src-wrap', type: 'checkbox', checked: srcS.wrap, on: { change: (e) => { srcS.wrap = e.target.checked; if (srcS.view && srcS.view.got) tell(srcS.view, code.wrap(srcS.wrap)); } } });
   const pretty = h('input', { id: 'src-pretty', type: 'checkbox', checked: srcS.pretty, on: { change: (e) => turn(e.target.checked) } });
   const switches = h('span', { id: 'src-switches' }, h('label', { id: 'src-pretty-label' }, pretty, ' Pretty print'), h('label', null, wrap, ' Wrap'));
+  // What can be done with the file. Each waits for the one before it.
+  const does = (id, label, title, run) =>
+    h('button', { id, title, on: { click: async (e) => {
+      const view = srcS.view;
+      const button = e.currentTarget;
+      if (view.saving) return;
+      view.saving = true;
+      fileSaid.textContent = '';
+      button.setAttribute('aria-busy', 'true');
+      let error = '';
+      try {
+        await run(view);
+      } catch (x) {
+        error = x.message;
+      }
+      view.saving = false;
+      button.removeAttribute('aria-busy');
+      if (srcS.view === view) fileSaid.textContent = error;
+    } } }, label);
+  const saveOwn = does('src-save', 'Save as served', 'The file exactly as the server sends it', (view) => saveOne(view, false));
+  const savePretty = does('src-save-pretty', 'Save pretty-printed', 'The same code with line breaks and spaces', (view) => saveOne(view, true));
+  const copyText = does('src-copy', 'Copy file', 'The whole text, as it is shown', async (view) => {
+    const text = await guardText(formOf(view).text, view.label);
+    if (text !== null) await copy(text);
+  });
+  const copyUrl = does('src-copy-url', 'Copy URL', '', async ({ file }) => {
+    const url = await guardText(file.url, 'address');
+    if (url !== null) await copy(url);
+  });
+  const fileBar = h('div', { id: 'src-file-bar', class: 'row' }, saveOwn, savePretty, copyText, copyUrl);
+  const fileSaid = h('div', { id: 'src-file-said', class: 'sev-error', role: 'alert' });
+  // What the file can do now: a text that is not there yet, or never comes, can still be saved from its address.
+  function offer(view) {
+    const { file: f, got } = view;
+    const text = !!got && got.text !== undefined;
+    saveOwn.textContent = f.kind === 'source' || f.inline ? 'Save file' : 'Save as served';
+    saveOwn.hidden = !f.url && !text;
+    savePretty.hidden = !text || !got.prints;
+    copyText.hidden = !text;
+    copyUrl.hidden = !f.url;
+  }
   const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
     'div',
     { id: 'src-view', hidden: true, on: { keydown: (e) => { if (e.key !== 'Escape' || pageMode || e.ctrlKey || e.altKey || e.metaKey) return; e.preventDefault(); e.stopPropagation(); closeFile(); } } },
     h('div', { class: 'row' }, h('button', { id: 'src-back', on: { click: () => closeFile() } }, '← Files'), name, fresh),
     h('div', { id: 'src-open-bar' }, where, switches),
+    fileBar,
+    fileSaid,
     about,
     pieces,
     body
@@ -531,6 +609,7 @@ registerTab('sources', 'Sources', async (v) => {
     name.textContent = name.title = label;
     where.textContent = where.title = f.url || (f.by ? 'From the source map of ' + f.by + ': ' + f.path : 'In the page itself, not a file of its own');
     fresh.hidden = !f.url;
+    offer(view);
     const text = got && got.text !== undefined;
     switches.hidden = !text;
     pretty.parentElement.hidden = !text || !got.prints;
@@ -543,7 +622,7 @@ registerTab('sources', 'Sources', async (v) => {
       work(view);
       tell(view, l);
     } else {
-      fill(emptyState('Nothing to read here', f.kind === 'media' ? 'Sound and video are not downloaded.' : 'This file is not text.'));
+      fill(emptyState('Nothing to read here', f.kind === 'media' ? 'Sound and video are not downloaded to show them. You can save the file.' : 'This file is not text.'));
       tell(view);
     }
   }
@@ -576,6 +655,7 @@ registerTab('sources', 'Sources', async (v) => {
     if (left) return;
     if (!error) return showFile(view);
     about.textContent = '';
+    offer(view);
     switches.hidden = true;
     fill(h('div', { class: 'card sev-error', role: 'alert' }, error.message));
   }
@@ -586,6 +666,7 @@ registerTab('sources', 'Sources', async (v) => {
   function openFile({ file, label }) {
     const view = (srcS.view = { file, label, got: null, at: 0 });
     const done = load(view);
+    fileSaid.textContent = '';
     showFile(view);
     swap(true);
     body.focus();
@@ -637,6 +718,9 @@ registerTab('sources', 'Sources', async (v) => {
         back = back || tree.contains(document.activeElement);
         count.textContent = '';
         clear(list).append(loading('Reading the page'));
+        srcS.said = '';
+        if (srcS.save) stopSave(SAVE_AWAY);
+        saves();
       }
       const of = srcS.scan && srcS.scan.of;
       try {
@@ -654,6 +738,7 @@ registerTab('sources', 'Sources', async (v) => {
         if (srcS.view) closeFile();
         count.textContent = '';
         if (!next) clear(list).append(h('div', { class: 'card sev-error', role: 'alert' }, e.message));
+        saves();
       }
     } while (next && !left);
     busyNow = false;
@@ -662,8 +747,9 @@ registerTab('sources', 'Sources', async (v) => {
   const all = h(
     'div',
     null,
-    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open a file or look for source maps.'),
+    h('div', { class: 'sev-info' }, 'The files this page is made of, as the page and the browser report them. Nothing is downloaded until you open or save a file, or look for source maps.'),
     h('div', { class: 'row src-bar' }, text, kind, again),
+    saveTop,
     count,
     at,
     list
@@ -671,7 +757,7 @@ registerTab('sources', 'Sources', async (v) => {
   v.append(all, viewer);
   onLeave(() => {
     left = true;
-    srcS.tell = () => {};
+    srcS.tell = srcS.tellSave = () => {};
     stop();
   });
   onPage(read);

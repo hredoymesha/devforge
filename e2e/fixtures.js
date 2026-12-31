@@ -454,6 +454,35 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       const slow = /^\/demo\/orig\/slow-(\d+)\.(js|map)$/.exec(p);
       if (slow) return void setTimeout(() => (slow[2] === 'js' ? script('window.s' + slow[1] + ' = 1;', 'slow-' + slow[1] + '.map') : text(res, map(['slow/' + slow[1] + '.ts'], ['let s' + slow[1] + ';']), 'application/json')), 300);
     }
+    // Sources tab, saving: a file that is not UTF-8 and holds a made-up key, one too big to show, one too big
+    // to save, one that needs the cookie, one from another site, and one at an address that must not be read.
+    if (p.startsWith('/demo/save')) {
+      const js = 'application/javascript';
+      const other = 'http://example.com:' + String(req.headers.host).split(':')[1];
+      const cookie = () => (/save=1/.test(req.headers.cookie || '') ? 'with' : 'without') + ' the cookie';
+      if (p === '/demo/save') {
+        res.setHeader('set-cookie', 'save=1; path=/demo');
+        return html(res, '<!doctype html><html><head><title>Save</title><link rel="stylesheet" href="/demo/save/css/main.css"><link rel="stylesheet" href="/demo/save/css/big.css" media="print"><style>h1{margin:0}</style></head><body><h1>Save</h1><img src="/demo/bean.png" alt=""><video preload="none" src="/demo/save/huge.mp4"></video><audio preload="none" src="/demo/save/tone.mp3"></audio>' + ['/demo/save/js/pack.min.js', '/demo/save/js/pack.min.js?v=2', '/demo/save/js/keys.js', '/demo/save/js/mine.js', '/demo/save/js/gone.js', other + '/demo/save/away.js', 'http://192.168.1.1/home.js'].map((x) => '<script src="' + x + '"' + (/192/.test(x) ? ' type="text/none"' : '') + '></script>').join('') + '<iframe src="/demo/save/box.html" title="Box"></iframe><script>window.ready = "inline é";</script></body></html>');
+      }
+      if (p === '/demo/save/css/main.css') return text(res, 'h1{color:#222}', 'text/css');
+      if (p === '/demo/save/css/big.css') return text(res, '/* ' + cookie() + ' big'.repeat(2.3 * 1024 * 1024) + '*/', 'text/css');
+      if (p === '/demo/save/js/pack.min.js') return text(res, 'function a(b){return b?{c:1,d:"x;y"}:null}var e=a(1);' + 'if(e){e.c++}'.repeat(40) + '\n//# sourceMappingURL=data:application/json,' + encodeURIComponent(JSON.stringify({ version: 3, sources: ['webpack://shop/./src/a.ts', 'webpack://shop/./src/App.vue?1a2b', 'webpack://shop/external "x"', 'mine.js'], sourcesContent: ['let a: number;', '<template/>'], mappings: '' })), js);
+      if (p === '/demo/save/js/keys.js') {
+        res.writeHead(200, { 'content-type': js + '; charset=windows-1252' });
+        return res.end(Buffer.from('/* café */ window.k = "sk_' + 'live_4eC39HqLyjWDarjtT1zdp7dc"; // é', 'latin1'));
+      }
+      if (p === '/demo/save/js/mine.js') return text(res, 'window.mine = "' + cookie() + '";', js);
+      if (p === '/demo/save/away.js') return text(res, 'window.away = "' + cookie() + '";', js);
+      if (p === '/demo/save/tone.mp3') return bin(Buffer.from([0xff, 0xfb, 0x90, 0, 1, 2, 3]), 'audio/mpeg');
+      if (p === '/demo/save/huge.mp4') {
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': 25 * 1024 * 1024 + 1 });
+        return res.write('x');
+      }
+      if (p === '/demo/save/box.html') return html(res, '<!doctype html><title>Box</title><script src="/demo/save/js/mine.js"></script><script src="/demo/save/js/box.js"></script><script>window.box = 1;</script>');
+      if (p === '/demo/save/js/box.js') return text(res, 'window.boxed = 1;', js);
+      if (p === '/demo/save-slow') return html(res, '<!doctype html><html><head><title>Slow</title></head><body><h1>Slow</h1>' + (/key/.test(req.url) ? '<script src="/demo/save/js/keys.js"></script>' : '') + Array.from({ length: 14 }, (_, i) => '<script src="/demo/save/slow-' + i + '.js"></script>').join('') + '<script>window.ready = true;</script></body></html>');
+      if (/slow-\d+\.js$/.test(p)) return void setTimeout(() => text(res, 'window.s = 1;', js), 300);
+    }
     // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
     if (p === '/demo/sources')
       return html(

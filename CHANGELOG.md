@@ -152,7 +152,9 @@ Not released yet.
   to read its code in colour, with line numbers and wrapping, and copy any part of it. Pretty print makes
   minified JavaScript, CSS, HTML and JSON readable; the file as it came stays one click away. When scripts
   or styles name a source map, one click lists the original files in it (TypeScript, Vue, SCSS and others),
-  in their folders, to read in the same way. Nothing is downloaded until you open a file or look for
+  in their folders, to read in the same way. An open file can be saved as the server sent it or pretty
+  printed, and it and its address can be copied. One folder, or every file, can be saved as a ZIP; its
+  README names what could not be read. Nothing is downloaded until you open or save a file, or look for
   source maps.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something

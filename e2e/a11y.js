@@ -59,6 +59,7 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       await panel.evaluate(() => show('sources'));
       await panel.click('#src-tree .src-file');
       await panel.waitForSelector('#src-code .code-row');
+      await panel.evaluate(() => { document.querySelector('#src-file-said').textContent = 'The file could not be saved: HTTP 404'; });
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > open file', ...v });
       await panel.click('#src-pretty');
       await panel.waitForFunction(() => srcS.view.print && srcS.view.print.marks);
@@ -77,6 +78,8 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
         while (srcS.scan.maps.busy) await new Promise((r) => setTimeout(r, 50));
         click('.src-map[aria-expanded="false"]');
         click('.src-folder[aria-expanded="false"]');
+        srcS.said = 'Saved 14 files (9.2 MB).';
+        srcS.tellSave();
         document.querySelector('.src-maps').scrollIntoView();
       });
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > original files', ...v });

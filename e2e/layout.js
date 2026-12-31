@@ -238,14 +238,17 @@ function measure() {
     note('sources > pretty printed file' + tag, w, await panel.evaluate(measure));
     await panel.click('#src-pretty');
     await panel.click('#src-back');
-    // The original files its source maps hold.
+    // The original files its source maps hold, under the note of a ZIP that was saved.
     await panel.evaluate(async () => {
+      srcS.said = 'Saved 14 files (9.2 MB). 1 file could not be read: a-rather-long-file-name.min.js (blocked: private/loopback address the page itself is not on). README.md in the ZIP lists it.';
       const click = (s) => document.querySelectorAll('#src-tree ' + s).forEach((r) => r.click());
       click('.src-maps[aria-expanded="false"]');
       click('.src-ask');
       while (srcS.scan.maps.busy) await new Promise((r) => setTimeout(r, 50));
       click('.src-map[aria-expanded="false"]');
       click('.src-folder[aria-expanded="false"]');
+      document.querySelector('.src-folder').focus();
+      document.querySelector('.src-map').focus();
       document.querySelector('.src-maps').scrollIntoView();
     });
     await settle();

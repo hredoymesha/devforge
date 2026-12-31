@@ -88,7 +88,7 @@ and a README for the page.
 | ::before / ::after | `data/pseudo-elements.json`, assets used by generated content | |
 | Copy selector / XPath / JS path | `data/selectors.txt` | |
 | Capture node screenshot | `preview.png` | |
-| Sources panel, source maps | `js/*` fragments; the Site export recovers source-map sources | Fragments are found by name matching. |
+| Sources panel, source maps | `js/*` fragments; the Sources tab saves files and folders; the Site export recovers source-map sources | Fragments are found by name matching. |
 | Event listeners panel | not available | Listeners added with `addEventListener` can be read only through the debugger, which DevForge does not request. |
 | Coverage, request initiators | not available | Same reason. Network capture covers fetch/XHR made by scripts. |
 
@@ -171,6 +171,24 @@ and icons. An address a stylesheet names without a known file ending counts as a
 Limits: at most 1,500 files, 150 MB in total, 25 MB per file. Private and loopback addresses that the
 page is not on are never fetched. API addresses are not requested again; responses captured in the
 Network tab are included instead.
+
+## Sources → Save as ZIP
+
+**Save all as ZIP** saves every file in the list, or what the filter leaves of it. Click a folder first to
+save only that one: its ZIP starts with the folder itself. The ZIP of everything contains:
+
+```text
+README.md                    the page, the time, and every file that could not be read, with the reason
+site/<host>/…                the files as the server sent them, laid out like their addresses
+inline/                      code written inside the page; frame-1/, frame-2/ … for its frames
+original-sources/<script>/   original files from source maps, when they were read before
+```
+
+- The limits and the rule for private addresses are those of the Site download. Files of other sites are
+  read without your cookies, and so are files over 8 MB; the README names those of the page's own site.
+- Reading stops, and nothing is saved, when you click **Stop** or another page comes to the front.
+- **Save as served** in an open file gives its exact bytes. **Save pretty-printed** gives the same code with
+  line breaks and spaces, under a name that ends in `.pretty.js`, `.pretty.css` and so on.
 
 ## Site → Mirror this site
 

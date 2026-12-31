@@ -92,16 +92,17 @@ const leftNote = (files, safe) => {
 // "Start with README.md", unless the check left it out.
 const startWith = (safe) => (safe.some((f) => f.path === 'README.md') ? ' Start with README.md.' : '');
 
-// One text: a single exported file or an AI prompt. Returns the text to use, or null on cancel.
+// One text, or the bytes of one file: a single exported file or an AI prompt. Returns what to use, or null on
+// cancel.
 async function guardText(text, name) {
-  const result = DFExportGuard.checkText(text, name);
+  const result = DFExportGuard.scan([{ path: name, data: text }]);
   if (!result.findings.length) return text;
   const choice = await guardDialog(result, { allowOmit: false });
   if (!choice) {
     toast('Cancelled. Nothing was saved or copied.');
     return null;
   }
-  return choice === 'mask' ? DFExportGuard.maskText(text).text : text;
+  return choice === 'mask' ? DFExportGuard.mask(text) : text;
 }
 
 // A text download that has passed the check. Non-text data is saved as it is.
