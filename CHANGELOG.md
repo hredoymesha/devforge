@@ -136,6 +136,9 @@ Not released yet.
   for it forever. It now stops and says that the page has gone.
 - In an older Chrome (seen in 116), Pick or a Builder mode started after you went to another page stayed on
   when the panel closed, and the page did not get its clicks.
+- Light theme: blue, green and amber text on a highlighted row (the row under the mouse, or the
+  selected one) was a little too pale to read well, for example a tag name in the Inspect tree. It is
+  darker there now.
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,

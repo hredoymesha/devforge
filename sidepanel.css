@@ -1137,6 +1137,13 @@ th.sortable:hover {
   background: var(--sel);
   box-shadow: inset 2px 0 0 var(--acc);
 }
+/* On the tint of a highlighted row the light theme's own colours fall under 4.5:1. */
+:root[data-theme='light']
+  :is(.tree .n:hover, .tree .n.sel, .src-row:hover, tbody tr:hover, .net-table tr.sel) {
+  --acc: var(--acc-hover);
+  --ok: #166534;
+  --warn: #854d0e;
+}
 .net-table tr.bad .name .mono {
   color: var(--err);
 }

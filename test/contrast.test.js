@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const C = require('../lib/contrast.js');
 
 test('parse handles hex, short hex, alpha and rgb() syntaxes', () => {
@@ -81,4 +83,28 @@ test('parse reads oklab(), oklch() and color(srgb) the way modern CSS and Chrome
   assert.equal(C.parse('color(display-p3 1 0 0)'), null);
   assert.equal(C.parse('oklch(nope)'), null);
   assert.equal(C.ratio('oklch(1 0 0)', 'oklch(0 0 0)'), 21);
+});
+
+test('coloured text stays readable on a highlighted row, in both themes', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'sidepanel.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+    sel: sel.trim().replace(/\s+/g, ' '),
+    vars: Object.fromEntries([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()])),
+  }));
+  const tokens = (sel) => Object.assign({}, ...rules.filter((r) => r.sel === sel).map((r) => r.vars));
+  const dark = tokens(':root');
+  const light = { ...dark, ...tokens(":root[data-theme='light']") };
+  for (const row of ['.tree .n:hover', '.tree .n.sel', '.src-row:hover', 'tbody tr:hover', '.net-table tr.sel']) {
+    const own = rules.filter((r) => r.sel.startsWith(":root[data-theme='light'] :is(") && r.sel.slice(0, -1).split(/, |:is\(/).includes(row)).map((r) => r.vars);
+    for (const [theme, all] of [['dark', dark], ['light', Object.assign({}, light, ...own)]])
+      for (const ground of ['bg', 'bg2'])
+        for (const name of ['fg', 'mut', 'acc', 'ok', 'warn', 'err']) {
+          const text = all[name].replace(/^var\(--([\w-]+)\)$/, (m, v) => all[v]);
+          const under = C.parse(all[ground]);
+          const over = C.parse(all.sel);
+          const mix = (k) => Math.round(over[k] * over.a + under[k] * (1 - over.a));
+          const ratio = C.exact(text, `rgb(${mix('r')},${mix('g')},${mix('b')})`);
+          assert.ok(ratio >= 4.5, `${row}, ${theme}: --${name} on --${ground} is ${ratio.toFixed(2)}`);
+        }
+  }
 });

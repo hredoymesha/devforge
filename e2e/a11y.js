@@ -21,7 +21,7 @@ const root = path.resolve(__dirname, '..');
 const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
 (async () => {
-  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><h1>Test page</h1><style>#p{color:#333}</style><p id=p>hello</p><a href="/x">link</a><button>b</button>'); });
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>T</title><body id=b class=lead><h1>Test page</h1><style>#p{color:#333}</style><p id=p>hello</p><a href="/x">link</a><button>b</button>'); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const url = 'http://127.0.0.1:' + srv.address().port + '/';
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'axe-'));
@@ -48,11 +48,15 @@ const axeSrc = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
         const res = await panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.target.join(' ') + ' :: ' + (n.any[0] || n.all[0] || n.none[0] || {}).message) })); });
         for (const v of res) rows.push({ theme, w, tab: t, ...v });
       }
+      const look = () => panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.html.slice(0, 150)) })); });
+      // A row under the mouse has a tinted background.
+      await panel.evaluate(() => show('inspect'));
+      await panel.hover('#view .tree .n:has(> .t-id):has(> .t-cls)');
+      for (const v of await look()) rows.push({ theme, w, tab: 'inspect > row under the mouse', ...v });
       // One file open in the Sources tab.
       await panel.evaluate(() => show('sources'));
       await panel.click('#src-tree .src-file');
       await panel.waitForSelector('#src-code .code-row');
-      const look = () => panel.evaluate(async () => { const r = await window.axe.run(document, { resultTypes: ['violations'] }); return r.violations.map((v) => ({ id: v.id, impact: v.impact, n: v.nodes.length, help: v.help, sample: v.nodes.slice(0, 2).map((n) => n.html.slice(0, 150)) })); });
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > open file', ...v });
       await panel.click('#src-pretty');
       await panel.waitForFunction(() => srcS.view.print && srcS.view.print.marks);
