@@ -10676,6 +10676,281 @@ async function main() {
       await panel.close();
       await target.close();
     }
+    if (run('SourcesLoads')) {
+      // Sources tab: two loads of a page, file by file.
+      const site = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const turn = (to) => fetch(site + 'loads/turn?' + to);
+      await turn('a');
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'loads');
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const words = (sel, p = panel) => p.evaluate((x) => { const e = document.querySelector(x); return e && e.checkVisibility() ? e.innerText.replace(/\s*\n\s*/g, '|') : ''; }, sel);
+      const press = (sel, p = panel) => p.evaluate((x) => { const e = document.querySelector(x); if (e && !e.disabled) e.click(); return !!e; }, sel);
+      const list = (p = panel) => p.evaluate(() => [...document.querySelectorAll('#src-tree .src-row')].map((r) => r.getAttribute('aria-level') + ' ' + [...r.children].map((x) => x.textContent).filter(Boolean).join(' ')));
+      // The list is there, and it is the one of the page that is complete.
+      const on = (end, p = panel) => settled(p, async (e) => {
+        const ready = () => srcS.scan && srcS.scan.page.endsWith(e) && srcS.scan.of === pageKey() && !navPending.size && document.querySelector('#src-tree .src-row') && !document.querySelector('#src-list .spin');
+        return ready() && (await exec(() => performance.timeOrigin).catch(() => 0)) === docOrigin.get(DF.state.tabId) && ready();
+      }, end, 10000);
+      const said = () => words('#src-a-said');
+      const keep = async () => { await press('#src-keep'); return settled(panel, () => srcS.a && srcS.a.state === 'done', null, 10000); };
+      const compare = async () => { await press('#src-compare'); return settled(panel, () => srcS.scan && srcS.scan.find && srcS.scan.find.a && srcS.scan.find.state === 'done', null, 10000); };
+      const again = async (end = '/demo/loads') => {
+        const of = await panel.evaluate(() => srcS.scan && srcS.scan.of);
+        await target.reload();
+        await settled(panel, (x) => pageKey() !== x, of, 10000);
+        return on(end);
+      };
+      const offered = () => panel.evaluate(() => { const e = document.querySelector('#src-compare'); return !!e && e.checkVisibility() && !e.disabled; });
+      const plain = async () => !(await words('#src-find-said')) && /^1 This page \d+ files/.test((await list())[0]) && !(await list()).some((r) => /^1 (Changed|Added|Unchanged)/.test(r));
+      const text = (r) => (Array.isArray(r) ? r.join('\n') : String(r));
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().split('/demo/')[1]);
+      panel.on('request', log);
+      target.on('request', log);
+      const count = () => panel.evaluate(() => {
+        window.most = window.sent = window.alive = 0;
+        window.stored = [];
+        const Real = window.Worker;
+        window.Worker = class extends Real {
+          constructor(...a) { super(...a); this.out = 0; window.alive++; this.addEventListener('message', () => this.out--); }
+          postMessage(m, t) { window.sent++; window.most = Math.max(window.most, ++this.out); if (window.broken) this.dispatchEvent(new Event('error')); else super.postMessage(m, t); }
+          terminate() { if (!this.ended) window.alive--; this.ended = true; super.terminate(); }
+        };
+        chrome.storage.onChanged.addListener((x, area) => window.stored.push(area + ' ' + Object.keys(x)));
+      });
+      await count();
+
+      // A is kept.
+      await panel.evaluate(() => show('sources'));
+      await on('/demo/loads');
+      asked.length = 0;
+      check('the Sources tab offers to keep this load as A, and nothing to compare yet', (await words('#src-keep')) === 'Keep this load as A' && !(await offered()) && !(await said()), (await words('#src-keep')) + '|' + (await said()));
+      // That this is the tab that was open last is saved a little after it opens.
+      await settled(panel, async () => ((await chrome.storage.local.get('settings')).settings || {}).lastTab === 'sources' && window.stored.length, null, 3000);
+      await panel.waitForTimeout(100);
+      await panel.evaluate(() => { window.stored = []; });
+      const kept = await keep();
+      const A = await said();
+      check('A says what it is and what to do next', kept && /^A is this page as it was at \d\d:\d\d:\d\d: 22 files, [\d.]+ KB kept\. Now load the page again, then click Compare with A\./.test(A), A);
+      check('a file that failed in A is named as failed, and one that was not followed as not kept', /\|1 file was not kept in A, so it cannot be compared: jump\.js \(redirect not followed .*\|1 file failed in A: late\.js \(HTTP 404\)\.$/.test(A), A);
+      check('pictures were not downloaded for it, and every text file once', kept && !asked.some((x) => /png/.test(x)) && asked.filter((x) => /\.js/.test(x) && !/same|jump/.test(x)).sort().join() === [...new Set(asked)].filter((x) => /\.js/.test(x) && !/same|jump/.test(x)).sort().join() && new Set(asked).size === 13, asked.join());
+      check('one file at a time goes to the worker', (await panel.evaluate(() => window.most + ' ' + window.sent)) === '1 15', await panel.evaluate(() => window.most + ' ' + window.sent));
+      check('now there is something to compare with', await offered());
+      await compare();
+      check('without another load of the page it says that the list is the same', (await words('#src-find-notes')).includes('The page was not loaded again since A was kept, so the list of files is the same.') && (await words('#src-find-said')).startsWith('0 changed, 0 added, 0 removed, 19 unchanged, 1 failed, 2 not compared.'), (await words('#src-find-said')) + '|' + (await words('#src-find-notes')));
+      check('and nothing was written to any storage meanwhile', kept && (await panel.evaluate(() => window.stored.length)) === 0, String(await panel.evaluate(() => window.stored)));
+      await press('#src-find-back');
+
+      // The page is another one now.
+      await turn('b');
+      await again();
+      check('after the reload A is still there, and the files are listed as always', /^A is this page as it was at [\d:]+: 22 files, [\d.]+ KB kept\.\|/.test(await said()) && (await offered()) && (await plain()), (await said()) + '|' + (await list())[0]);
+      asked.length = 0;
+      const ok = await compare();
+      const first = await list();
+      const sum = await words('#src-find-said');
+      check('the files are counted: changed, added, removed, unchanged, failed and not compared', ok && sum === '7 changed, 4 added, 5 removed, 5 unchanged, 3 failed, 2 not compared.', sum);
+      check('with a group for each, and the unchanged ones closed', first.filter((r) => r[0] === '1').join() === '1 Changed 7 files,1 Added 4 files,1 Removed 5 files,1 Failed 3 files,1 Not compared 2 files,1 Unchanged 5 files' && !first.some((r) => /same\.js/.test(r)), text(first));
+      await panel.evaluate(() => { for (const r of document.querySelectorAll('#src-tree [aria-expanded="false"]')) r.click(); });
+      const rows = await list();
+      const group = (name) => { const i = rows.findIndex((r) => r.startsWith('1 ' + name)); const n = rows.slice(i + 1).findIndex((r) => r[0] === '1'); return i < 0 ? [] : rows.slice(i + 1, n < 0 ? undefined : i + 1 + n).map((r) => r.slice(2)); };
+      const is = (name, want) => { const got = group(name); return got.length === want.length && want.every((w) => got.some((g) => (w instanceof RegExp ? w.test(g) : w === g))); };
+      check('changed are those whose content is another one', is('Changed', [/^loads [\d.,]+ K?B( → [\d.,]+ K?B|, other content)$/, 'edit.js 13 B, other content', 'app.1a2b.js → app.9f8e.js 6 B → 19 B', 'ver.js?v=1 → ver.js?v=2 12 B → 11 B', /^pic\.png \d+ B → \d+ B$/, /^logo\.1a2b3c4d\.png → logo\.9f8e7d6c\.png \d+ B, new name$/, 'Inline script 2 15 B, other content']), text(group('Changed')));
+      check('a pair that is not clear is removed and added, and says why', is('Added', ['part.5e6f.js 7 B, not paired: more than one file fits', 'part.7a8b.js 7 B, not paired: more than one file fits', 'say.js?lang=bn 6 B, not paired: the same address with another query', 'new.js 6 B']) && is('Removed', ['part.1a2b.js 7 B, not paired: more than one file fits', 'part.3c4d.js 7 B, not paired: more than one file fits', 'say.js?lang=en 6 B, not paired: the same address with another query', 'old.js 22 B', /^gone\.png \d+ B$/]), text([...group('Added'), ...group('Removed')]));
+      check('what does not load is failed, now or in A, and not removed', is('Failed', ['here.js now: HTTP 404', 'late.js A: HTTP 404', /^cut\.js now: .*(fetch|network)/i]), text(group('Failed')));
+      check('a picture whose size is not known is not compared, nor a file that leads to another site', is('Not compared', ['away.png its size is not known', /^jump\.js not kept in A: redirect not followed/]), text(group('Not compared')));
+      check('the same content under a new name is unchanged', is('Unchanged', [/^same\.js /, /^lib\.3c4d5e6f\.js → lib\.7a8b9c0d\.js /, /^same\.png /, /^Inline script 1 /, /^Inline style 1 /]), text(group('Unchanged')));
+      check('the limits are said', (await words('#src-find-notes')).startsWith('The files were fetched again, so A and B are what the server gave at those two moments, not what the page got.|Pictures, fonts, sound, video and WebAssembly were not downloaded, only their address, size and status count.|A page can load more files after its list was read. Read again, under All files, reads the list anew.'), await words('#src-find-notes'));
+      check('and that it is so: no picture was downloaded', ok && asked.length > 5 && !asked.some((x) => /png/.test(x)), asked.join());
+      check('what A does not hold is not read now either', ok && !asked.some((x) => /jump/.test(x)), asked.join());
+      check('it says which two loads these are', /^A of \d\d:\d\d:\d\d and this load, read at \d\d:\d\d:\d\d$/.test(await words('#src-class-of')), await words('#src-class-of'));
+      check('there is nothing to save, search or filter in these rows', ok && !(await words('#src-find-md')) && !(await words('#src-filter')) && !(await words('#src-save-all')) && !(await words('#src-find-maps')) && !(await words('#src-find-more')));
+      await panel.setViewportSize({ width: 247, height: 700 });
+      const wide = await panel.evaluate(() => document.documentElement.scrollWidth);
+      check('on the narrowest panel nothing sticks out', ok && wide <= 247, String(wide));
+      await panel.setViewportSize({ width: 380, height: 700 });
+
+      // A click opens the file.
+      const open = async (label) => {
+        await panel.evaluate((t) => { const r = [...document.querySelectorAll('.src-file')].find((x) => x.querySelector('.src-name').textContent === t); if (r) r.click(); }, label);
+        await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-row'), null, 5000);
+        return panel.evaluate(() => (srcS.view ? [...document.querySelectorAll('.code-row')].map((r) => r.children[1].textContent).join('') + '|' + document.querySelector('#src-open-facts').textContent : 'no file'));
+      };
+      const now = await open('edit.js');
+      check('a click on a changed file opens it as it is now', now.startsWith('let edit = 2;|') && (await words('#src-back')) === '← Results', now);
+      await press('#src-back');
+      const old = await open('old.js');
+      check('a removed file opens as A kept it, and says so', old.startsWith('let old = "only in A";|') && old.includes('This is the file as A kept it. The page does not name it any more.') && !(await words('#src-reload')), old);
+      await press('#src-back');
+      await panel.evaluate(() => { const r = [...document.querySelectorAll('.src-file')].find((x) => x.querySelector('.src-name').textContent === 'gone.png'); if (r) r.click(); });
+      await settled(panel, () => srcS.view && srcS.view.got, null, 5000);
+      const facts = await words('#src-open-facts');
+      check('of a removed picture it says that only the address and the size were kept', /A kept only the address and the size of this file\. The page does not name it any more\./.test(facts) && !facts.includes('as A kept it'), facts);
+      await press('#src-back');
+      check('and back there are the same rows', ok && rows.length > 20 && (await list()).join() === rows.join(), text(await list()));
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab and back keeps them', ok && rows.length > 20 && (await list()).join() === rows.join(), text(await list()));
+
+      // Old results are not shown for another load.
+      await panel.evaluate(() => {
+        const real = window.scanSources;
+        window.scanSources = async () => { window.meanwhile = document.querySelector('#src-class-of').checkVisibility() + ' ' + [...document.querySelectorAll('.src-row')].filter((r) => /^(Changed|Added)/.test(r.innerText.trim())).length; window.scanSources = real; return real(); };
+      });
+      await again();
+      check('after another reload the comparison is gone at once', ok && (await panel.evaluate(() => window.meanwhile)) === 'false 0' && (await plain()), (await panel.evaluate(() => window.meanwhile)) + text(await list()));
+      await compare();
+      check('and can be made again with the same A', ok && (await words('#src-find-said')) === sum, await words('#src-find-said'));
+      await panel.fill('#src-find', 'let');
+      await panel.press('#src-find', 'Enter');
+      await settled(panel, () => srcS.scan && srcS.scan.find && srcS.scan.find.query && srcS.scan.find.state === 'done', null, 8000);
+      check('a search takes its place, with its own buttons', ok && !(await words('#src-class-of')) && !!(await words('#src-find-md')) && /results in/.test(await words('#src-find-said')), await words('#src-find-said'));
+      await press('#src-find-back');
+
+      // Another address, another tab, back again.
+      await compare();
+      await target.goto(site + 'loads-other');
+      await on('/demo/loads-other');
+      const HOST = `127.0.0.1:${fx.demo.port}/demo/loads`;
+      check('at another address in the same tab there is no comparison, and it says why', ok && !(await offered()) && (await plain()) && (await said()) === 'A belongs to another address in this tab, ' + HOST + ', so it is not compared with this page. Keeping this load takes its place.', (await said()) + text(await list()));
+      await target.goBack();
+      await on('/demo/loads');
+      check('back at the address of A it can be compared again', (await offered()) && (await compare()) && (await words('#src-find-said')) === sum, (await said()) + (await words('#src-find-said')));
+      const other = await env.ctx.newPage();
+      await other.goto(site.replace('127.0.0.1', 'example.com') + 'loads-other');
+      await other.bringToFront();
+      await on('/demo/loads-other');
+      check('nor is there with another browser tab in front', ok && !(await offered()) && (await plain()) && (await said()) === 'A belongs to another tab, ' + HOST + ', so it is not compared with this page. Keeping this load takes its place.', (await said()) + text(await list()));
+      await target.bringToFront();
+      await on('/demo/loads');
+      check('back in its tab A is there, and the rows of before are not', ok && (await offered()) && (await plain()), (await said()) + text(await list()));
+      // A page that the browser kept whole: the same load comes back.
+      await keep();
+      const load = await panel.evaluate(() => srcS.scan.of);
+      await target.evaluate((u) => { window.mark = 1; location.href = u; }, site + 'loads-other');
+      await on('/demo/loads-other');
+      await target.goBack();
+      await on('/demo/loads');
+      const same = (await target.evaluate(() => window.mark)) === 1;
+      await compare();
+      check('back and forward: it says whether the page was loaded again', ok && (await panel.evaluate(() => srcS.scan.of === srcS.a.of)) === same && (await words('#src-find-notes')).includes('The page was not loaded again') === same, same + ' ' + load + ' ' + (await words('#src-find-notes')));
+
+      // A panel in another window has its own memory.
+      const second = await env.ctx.newPage();
+      await second.goto(panel.url());
+      await followFront(second, tabId);
+      await second.evaluate(() => show('sources'));
+      await second.waitForTimeout(800);
+      check('the panel of another window does not have this A', ok && (await second.evaluate(() => !srcS.a)) && !(await words('#src-compare', second)) && (await words('#src-keep', second)) === 'Keep this load as A');
+      await second.close();
+      await target.bringToFront();
+      await on('/demo/loads');
+
+      // The limit.
+      const MAX = await panel.evaluate(() => { if (typeof DFLoads === 'undefined') return 0; const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = 60; return was; });
+      await keep();
+      const less = await said();
+      check('over the limit it says what was not kept', MAX === 50 * 1024 * 1024 && /\|\d+ files were not kept in A, so they cannot be compared: loads \(over 60 B together\), .* and \d+ more\./.test(less), less);
+      const held = await panel.evaluate(() => (srcS.a ? srcS.a.list.reduce((n, e) => n + (e.bytes ? e.bytes.length : 0), 0) : -1));
+      check('and holds no more than that', held > 0 && held <= 60, String(held));
+      await again();
+      await compare();
+      const part = (await list()).find((r) => r.startsWith('1 Not compared')) || '';
+      check('the comparison says so too, and calls none of them changed', /^1 Not compared (\d\d|[2-9]) files$/.test(part) && (await words('#src-find-notes')).includes('not kept in A, so they cannot be compared') && / 0 added, 0 removed,/.test(' ' + (await words('#src-find-said'))) && (await words('#src-find-said')).startsWith('0 changed'), part + '|' + (await words('#src-find-said')));
+      await panel.evaluate((n) => { if (n) DFLoads.MAX.bytes = n; }, MAX);
+
+      // While it reads.
+      const reading = () => settled(panel, () => /^Reading [1-5] of 7 files for A\.$/.test((document.querySelector('#src-a-said') || {}).innerText), null, 5000);
+      await target.goto(site + 'loads-slow');
+      await on('/demo/loads-slow');
+      await target.evaluate(() => { location.reload(); });
+      const loading = await settled(panel, () => navPending.size > 0, null, 3000);
+      await press('#src-keep');
+      check('a page that is still loading is not kept', loading && (await said()).endsWith('|The page is still loading. Click again when it is complete.') && (await panel.evaluate(() => !srcS.a || srcS.a.page.endsWith('/demo/loads'))), await said());
+      await on('/demo/loads-slow');
+      await press('#src-keep');
+      const busy = await reading();
+      check('while A is read it counts the files and can be stopped', busy && (await words('#src-keep')) === 'Stop' && !(await offered()), (await said()) + (await words('#src-keep')));
+      await press('#src-keep');
+      check('stopped, nothing of it is kept', busy && (await said()) === 'Stopped. Nothing was kept as A.' && (await panel.evaluate(() => !srcS.a)) && !(await offered()), await said());
+      check('and no worker is left behind', busy && (await panel.evaluate(() => window.alive)) === 0, String(await panel.evaluate(() => window.alive)));
+      await press('#src-keep');
+      await reading();
+      await again('/demo/loads-slow');
+      check('a reload meanwhile ends it, and no half A is left', busy && (await said()) === 'The page was loaded again before A was complete, so nothing was kept. Click Keep this load as A once more.' && (await panel.evaluate(() => !srcS.a)) && !(await offered()), await said());
+      await again('/demo/loads-slow');
+      check('that line goes with the next load', busy && !(await said()), await said());
+      await press('#src-keep');
+      await reading();
+      await other.bringToFront();
+      await on('/demo/loads-other');
+      check('another tab in front ends it too', busy && (await said()) === 'Another page came to the front before A was complete, so nothing was kept.' && (await panel.evaluate(() => !srcS.a)), await said());
+      await target.bringToFront();
+      await on('/demo/loads-slow');
+      await press('#src-keep');
+      await reading();
+      await panel.evaluate(() => show('tokens'));
+      await settled(panel, () => srcS.a && srcS.a.state === 'done', null, 8000);
+      await panel.evaluate(() => show('sources'));
+      await on('/demo/loads-slow');
+      check('another DevForge tab meanwhile does not stop it', busy && (await offered()) && /^A is this page as it was at [\d:]+: 7 files/.test(await said()), await said());
+      await press('#src-compare');
+      const half = await settled(panel, () => /^Comparing [1-5] of 7 files\.$/.test((document.querySelector('#src-find-said') || {}).innerText), null, 5000);
+      check('while it compares it counts, can be stopped, and lists nothing yet', half && (await words('#src-find-more')) === 'Stop' && !(await list()).length, (await words('#src-find-said')) + text(await list()));
+      await press('#src-find-more');
+      check('stopped, the files are listed again and it says so', half && (await plain()) && (await said()).endsWith('|The comparison was stopped.'), await said());
+      await press('#src-compare');
+      await settled(panel, () => /^Comparing [1-5]/.test((document.querySelector('#src-find-said') || {}).innerText), null, 5000);
+      await again('/demo/loads-slow');
+      await panel.waitForTimeout(600);
+      check('a reload meanwhile ends the comparison, and A stays', half && (await plain()) && (await offered()) && (await said()).endsWith('|The page was loaded again before the comparison was complete.'), await said());
+      const stored = JSON.stringify(await panel.evaluate(async () => [await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }, (await indexedDB.databases()).map((d) => d.name), await caches.keys()]));
+      check('nothing of it is stored', busy && !/slow-1|only in A|loads-slow/.test(stored), stored.slice(0, 300));
+
+      // A goes with its tab, and with the panel.
+      await other.bringToFront();
+      await on('/demo/loads-other');
+      // Chrome can give a tab another id.
+      const ids = await panel.evaluate(() => {
+        if (!srcS.a) return '';
+        const { tab } = srcS.a;
+        chrome.tabs.onReplaced.dispatch(tab + 1000, tab);
+        const then = srcS.a.tab - tab;
+        chrome.tabs.onReplaced.dispatch(tab, tab + 1000);
+        return then + ' ' + (srcS.a.tab - tab);
+      });
+      check('A follows its tab when Chrome replaces it', ids === '1000 0', ids);
+      const was = await panel.evaluate(() => !!srcS.a);
+      await target.close();
+      await settled(panel, () => !srcS.a, null, 3000);
+      check('A goes when its tab is closed', was && (await panel.evaluate(() => !srcS.a)) && !(await said()), await said());
+      // A frame that is another one since the list was read.
+      await other.evaluate(() => { const f = document.createElement('iframe'); f.srcdoc = '<script>let one = 1;</script>'; document.body.append(f); return new Promise((r) => (f.onload = r)); });
+      await press('#src-read');
+      await settled(panel, () => srcS.scan.files.some((f) => f.inline), null, 5000);
+      await other.evaluate(() => { document.querySelector('iframe').contentDocument.querySelector('script').textContent = 'let another = 1;'; });
+      await keep();
+      check('code of a frame that changed meanwhile is not kept, and not called failed', /\|1 file was not kept in A, so it cannot be compared: Inline script 1 \(The frame changed [^|]*$/.test(await said()), await said());
+      await panel.evaluate(() => { window.broken = true; });
+      await keep();
+      check('when the worker breaks, it says so and does not wait', /\|3 files were not kept in A, .*same\.js \(its content could not be checked\)/.test(await said()), await said());
+      await panel.evaluate(() => { window.broken = false; });
+      await keep();
+      const had = await panel.evaluate(() => !!srcS.a && srcS.a.state === 'done');
+      const otherId = await panel.evaluate(() => DF.state.tabId);
+      await panel.reload();
+      await followFront(panel, otherId);
+      await panel.evaluate(() => show('sources'));
+      await panel.waitForTimeout(800);
+      check('and when the panel is closed and opened again', had && (await panel.evaluate(() => !srcS.a)) && !(await words('#src-compare')) && !(await said()), await said());
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await turn('a');
+      await other.close();
+      await panel.close();
+    }
     if (run('SourcesPretty')) {
       // Sources tab: colours and pretty print of the open file.
       const base = `http://127.0.0.1:${fx.demo.port}/demo/`;

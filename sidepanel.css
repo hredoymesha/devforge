@@ -737,6 +737,7 @@ th.sortable:hover {
   content: '▾';
 }
 .src-frame .src-name,
+.src-group .src-name,
 .src-site .src-name {
   font-weight: 600;
 }
@@ -778,14 +779,19 @@ th.sortable:hover {
 #src-find {
   flex-basis: 190px;
 }
-#src-find-form > .row {
+#src-find-form > .row,
+#src-loads > .row {
   margin: var(--s2) 0 0;
 }
 #src-class-said,
+#src-a-said,
 #src-class-of,
 #src-find-said,
 #src-find-notes {
   overflow-wrap: anywhere;
+}
+#src-a-said {
+  margin-top: var(--s1);
 }
 #src-seek {
   flex: 1 1 120px;

@@ -110,6 +110,19 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > classes of an element', ...v });
       await panel.click('#src-find-back');
       await panel.evaluate((x) => Object.assign(DF.state, x), picked);
+      // A load that was kept, and one of each kind of row.
+      await panel.click('#src-keep');
+      await panel.waitForFunction(() => srcS.a && srcS.a.state === 'done');
+      await panel.click('#src-compare');
+      await panel.waitForFunction(() => srcS.scan.find && srcS.scan.find.state === 'done');
+      await panel.evaluate(() => {
+        const e = (name) => ({ ...srcS.a.list[0], name, size: 9, len: 9 });
+        srcS.scan.find.list.push({ what: 'changed', a: e('a.1a2b.js'), b: { ...e('a.9f8e.js'), url: 'https://a.example/a.9f8e.js' } }, { what: 'added', a: null, b: e('b.js'), why: 'more than one file fits' }, { what: 'removed', a: e('c.js'), b: null }, { what: 'failed', a: null, b: { ...e('d.js'), failed: 'HTTP 404' } });
+        srcS.tellFind();
+      });
+      await panel.hover('.src-file');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > two loads', ...v });
+      await panel.click('#src-find-back');
       await panel.check('#src-find-regex');
       await panel.fill('#src-find', '(');
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > wrong pattern', ...v });

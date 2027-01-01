@@ -156,9 +156,10 @@ Not released yet.
   or styles name a source map, one click lists the original files in it (TypeScript, Vue, SCSS and others),
   in their folders, to read in the same way. An open file can be saved as the server sent it or pretty
   printed, and it and its address can be copied. One folder, or every file, can be saved as a ZIP; its
-  README names what could not be read. Nothing is downloaded until you open or save a file, search in files,
-  or look for source maps. The original files stay listed when you switch to another browser tab and come
-  back. The command palette can go to the file filter, the original files and the ZIP button.
+  README names what could not be read. Nothing is downloaded until you open or save a file, search in
+  files, look for source maps, or keep a load to compare with. The original files stay listed when you
+  switch to another browser tab and come back. The command palette can go to the file filter, the original
+  files and the ZIP button.
 - Sources: search in all files at once, for a text or a regular expression, with match case and whole word.
   Results are listed by file and line, and a click opens the file at that place, also inside a minified
   line. A pattern that is not valid is reported before anything is read, one that is too slow is stopped,
@@ -170,6 +171,11 @@ Not released yet.
   or a button in Sources, lists each class of the element with every rule that uses it, by file and line, and
   a click opens the file there. Whole names only, also names with a backslash such as `.md\:flex`. Style
   blocks are included, and original CSS, SCSS and Less files once they were read.
+- Sources: compare two loads of a page. "Keep this load as A" remembers its files, and after the page was loaded
+  again "Compare with A" lists which were changed, added, removed or stayed the same, and which failed to
+  load. A file with a new hash or version in its name, such as `app.1a2b.js` and `app.9f8e.js`, is paired with
+  the old one; when more than one could fit it is not, and the list says why. A removed file can still be
+  read as A kept it. A is never written to disk, and goes when its tab or the panel is closed.
 - Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
   or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
   the panel.
@@ -264,6 +270,10 @@ Not released yet.
   page and style blocks inside a shadow root are not included. In SCSS and Less a name that is put together,
   such as `&-name`, is not found, and Sass files without braces are not searched. Of one class at most 100
   places a file are listed; the panel says how many more there are.
+- Sources: two loads are compared by what the server sends when A is kept and when the button is clicked, not by
+  what the page itself got. Pictures, fonts, sound and video are compared by address, size and status only,
+  and not at all when the browser does not tell their size. At most 50 MB of a load and 8 MB of a file are
+  read; the panel names what was left out. A hash in the name of a folder is not recognised.
 - Sources: original files are listed only after you ask for them, and only where the site gives source maps.
   Pages of the browser itself, such as a new tab, cannot be read.
 - Sources: notes find secrets by their shape, so they can miss one or name something harmless. Packages in

@@ -56,6 +56,7 @@ const text = (res, body, type = 'text/plain', status = 200) => {
 async function startFixtures() {
   let vulnPort = 0;
   let notesLost = 0;
+  let loadsTurned = false;
   const vulnFixed = { git: false }; // a test can switch an exposure off to see the re-check say "fixed"
   let versionedBody = 'one';
   const sink = await listen((req, res) => text(res, 'SECRET-FROM-PRIVATE-HOST'));
@@ -582,6 +583,34 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p === '/demo/classes/app.css.map')
         return text(res, JSON.stringify({ version: 3, sources: ['../scss/_btn.scss', '../scss/_old.sass'], sourcesContent: ['// .btn { }\n.btn {\n  top: 0;\n  &-primary { top: 1px; }\n}\n', '.btn\n  top: 0\n'], mappings: '' }), 'application/json');
       if (/slow-\d\.css$/.test(p)) return void setTimeout(() => text(res, '.btn{top:0}.card{top:1px}', css), 400);
+    }
+    // Sources tab: a page whose files are others after /demo/loads/turn: some new, some gone, some with another hash
+    // in their name. "/demo/loads-slow" takes its time.
+    if (p.startsWith('/demo/loads')) {
+      const js = 'application/javascript';
+      const b = loadsTurned;
+      if (p === '/demo/loads/turn') {
+        loadsTurned = req.url.endsWith('?b');
+        return text(res, 'ok');
+      }
+      if (p === '/demo/loads') {
+        const other = 'http://example.com:' + String(req.headers.host).split(':')[1];
+        const scripts = ['same.js', 'edit.js', 'here.js', 'late.js', 'cut.js', 'jump.js', 'lib.3c4d5e6f.js', b ? 'app.9f8e.js' : 'app.1a2b.js', b ? 'lib.7a8b9c0d.js' : '', b ? 'part.5e6f.js' : 'part.1a2b.js', b ? 'part.7a8b.js' : 'part.3c4d.js', b ? 'ver.js?v=2' : 'ver.js?v=1', b ? 'say.js?lang=bn' : 'say.js?lang=en', b ? 'new.js' : 'old.js'].filter((x) => x && !(b && x === 'lib.3c4d5e6f.js'));
+        const pics = ['same.png', 'pic.png', b ? 'logo.9f8e7d6c.png' : 'logo.1a2b3c4d.png', b ? '' : 'gone.png'].filter(Boolean);
+        return html(res, '<!doctype html><title>Loads</title><link rel="icon" href="data:,"><style>h1{margin:0}</style><script>let kept = 1;</script><script>let turn = "' + (b ? 'b' : 'a') + '";</script>' + scripts.map((x) => '<script src="/demo/loads/' + x + '"></script>').join('') + pics.map((x) => '<img src="/demo/loads/' + x + '" alt="">').join('') + '<img src="' + other + '/demo/loads/away.png" alt="">');
+      }
+      if (p === '/demo/loads-slow') return html(res, '<!doctype html><title>Slow loads</title><link rel="icon" href="data:,">' + [1, 2, 3, 4, 5, 6].map((i) => '<script async src="/demo/loads/slow-' + i + '.js"></script>').join(''));
+      if (p === '/demo/loads-other') return html(res, '<!doctype html><title>Other</title><link rel="icon" href="data:,"><script src="/demo/loads/same.js"></script>');
+      if (/slow-\d\.js$/.test(p)) return void setTimeout(() => text(res, '// slow', js), 400);
+      if (/\.png$/.test(p)) return bin(Buffer.concat([PNG_BYTES, Buffer.alloc(b && p.endsWith('/pic.png') ? 7 : 0)]), 'image/png');
+      if ((b && p.endsWith('/here.js')) || (!b && p.endsWith('/late.js'))) return text(res, 'not here', 'text/plain', 404);
+      if (b && p.endsWith('/cut.js')) return void res.destroy();
+      if (p.endsWith('/jump.js')) return void res.writeHead(302, { location: 'http://example.com:' + String(req.headers.host).split(':')[1] + '/demo/loads/same.js' }).end();
+      if (p.endsWith('/edit.js')) return text(res, 'let edit = ' + (b ? 2 : 1) + ';', js);
+      if (p.endsWith('/ver.js')) return text(res, '// ver ' + b, js);
+      if (p.endsWith('/app.9f8e.js')) return text(res, 'let app = "longer";', js);
+      if (p.endsWith('/old.js')) return text(res, 'let old = "only in A";', js);
+      return text(res, '// ' + p.split('/').pop().replace(/\..*/, ''), js);
     }
     // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
     if (p === '/demo/sources')

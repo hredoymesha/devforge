@@ -43,9 +43,10 @@ Only requests that you start:
   and have size and time limits. They tell those sites which site the page is on (the `Referer` header,
   set to the page's origin such as `https://www.apple.com/`, never the path), as the browser does when it
   loads the page; some sites refuse files to requests without it.
-- A file you open in the Sources tab, and the files its search or its lookup of classes reads, are
-  downloaded in the same way. Those of the site you are on are requested through the open tab, so the site
-  sees them as requests from your own visit (with its cookies).
+- A file you open in the Sources tab, and the files its search, its lookup of classes or its comparison of
+  two loads reads, are downloaded in the same way. Those of the site you are on are requested through the
+  open tab, so the site sees them as requests from your own visit (with its cookies). A load kept to compare
+  with is in the memory of the panel only and is never written to disk.
 - "Mirror this site" (Site tab) requests pages and files of the site in the open tab only, through that tab,
   so the site sees them as requests from your own visit (with its cookies). It reads the site's
   robots.txt first, keeps out what it asks, and requests one page at a time with a pause between them.

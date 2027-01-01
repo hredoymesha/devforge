@@ -4,13 +4,17 @@
 // What the places belong to. Another element or other classes on it make them old, and so does a reload: a page that
 // is loaded again gives the same element another handle.
 const classKey = () => (DF.state.info ? JSON.stringify([DF.state.h, DF.state.info.classes]) : '');
-const isOld = (job) => !!job.classes && job.key !== classKey();
+// A comparison is of one load and one A: see panel/sourceloads.js.
+const isOld = (job) => (!!job.classes && job.key !== classKey()) || (!!job.a && (job.of !== pageKey() || job.a !== srcS.a));
 
-function dropClasses() {
+function dropOld() {
   const { scan } = srcS;
-  endFind(scan.find);
-  srcS.at = scan.find.was;
+  const job = scan.find;
+  const cut = job.a && job.state === 'busy';
+  endFind(job);
+  srcS.at = job.was;
   scan.find = null;
+  if (cut) sayLoad((inFront(scan) ? 'The page was loaded again' : 'Another page came to the front') + ' before the comparison was complete.', true);
 }
 
 function startClasses() {

@@ -296,6 +296,22 @@ function measure() {
     note('sources > classes of an element' + tag, w, await panel.evaluate(measure));
     await panel.click('#src-find-back');
     await panel.evaluate((x) => Object.assign(DF.state, x), picked);
+    // A load that was kept, and rows with the longest words.
+    await panel.click('#src-keep');
+    await panel.waitForFunction(() => srcS.a && srcS.a.state === 'done');
+    await panel.click('#src-compare');
+    await panel.waitForFunction(() => srcS.scan.find && srcS.scan.find.state === 'done');
+    await panel.evaluate(() => {
+      const e = (name) => ({ ...srcS.a.list[0], name, size: 1234567, len: 1234567 });
+      const long = 'a-rather-long-name-that-goes-on-and-on__of-a-script';
+      srcS.scan.find.list.push({ what: 'changed', a: e(long + '.1a2b3c4d.js'), b: { ...e(long + '.9f8e7d6c.js'), url: 'https://a.example/x.js', len: 1234568 } }, { what: 'added', a: null, b: e(long + '.js'), why: 'the same address with another query' }, { what: 'failed', a: null, b: { ...e('d.js'), failed: 'Failed to fetch. DevForge may have no access to a-rather-long-host-name.example' } });
+      srcS.a.list[0].why = 'over 50.0 MB together';
+      srcS.tellFind();
+      srcS.tellLoad();
+    });
+    await settle();
+    note('sources > two loads' + tag, w, await panel.evaluate(measure));
+    await panel.click('#src-find-back');
     await panel.check('#src-find-regex');
     await panel.fill('#src-find', '(');
     await settle();
@@ -363,7 +379,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 15} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 16} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();
