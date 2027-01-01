@@ -10586,6 +10586,10 @@ async function main() {
       check('and stay so', rows.length === 3 && gone && (await nothing()), show(await list()));
       await press('#src-class-go');
       check('and there is no element to look for', (await words('#src-class-said')).startsWith('No element is selected.'), await words('#src-class-said'));
+      const before = [await words('#src-class-said'), await panel.evaluate(() => srcS.scan.of)];
+      await target.reload();
+      await settled(panel, (of) => srcS.scan && srcS.scan.of !== of && document.querySelector('#src-tree .src-frame') && !document.querySelector('#src-list .spin'), before[1], 8000);
+      check('that line goes when the page is loaded again', !!before[0] && (await panel.evaluate(() => srcS.scan.of)) !== before[1] && !(await words('#src-class-said')), before[0] + '|' + (await words('#src-class-said')));
       await find('#one');
       const had = (await list()).length;
       // The page is loaded again while Inspect is open, and there the same element is picked again.

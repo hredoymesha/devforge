@@ -106,6 +106,13 @@ test('which files are looked in', () => {
   assert.ok(C.isScss(from('a.scss')) && C.isScss(from('a.less')) && !C.isScss(from('a.css')) && !C.isScss(file('css', 'http://a/x.scss')));
 });
 
+test('an original file whose name has a query is looked in too', () => {
+  const list = [from('src/x.scss?v=1'), from('src/y.css?a.b'), from('src/app.ts?x.css'), from('src/old.sass?v=1')];
+  assert.deepEqual(C.files(list).files.map((f) => f.path), ['src/x.scss?v=1', 'src/y.css?a.b', 'src/old.sass?v=1']);
+  assert.ok(C.isScss(list[0]));
+  assert.equal(C.unfit(list[3]), 'its rules have no braces');
+});
+
 const job = (over) => ({ state: 'done', done: 3, all: 3, missed: [], slow: [], bare: 0, classes: C.start(['btn', 'md:flex', 'js-go']), ...over });
 const hit = (name, line) => ({ name, at: 0, end: 4, line, before: '', hit: '.' + name, after: '{}' });
 
@@ -125,6 +132,13 @@ test('the list: each class in the order of the element, its files, the places in
   assert.equal(new Set(t.flatMap((n) => [n, ...(n.kids || []).flatMap((k) => [k, ...k.kids])]).map((n) => n.key)).size, 10);
   assert.equal(t[0].kids[0].kids[1].title, 'Line 9 of http://a/x.css');
   assert.equal(C.say(j), '4 places in 2 of 3 files.');
+});
+
+test('after 200 places the classes start closed', () => {
+  const j = job({ classes: C.start(['a', 'b', 'c', 'd']) });
+  const some = (name, n) => Array.from({ length: n }, () => hit(name, 1));
+  C.add(j.classes, file('css', 'http://a/x.css'), { hits: [...some('a', 100), ...some('b', 99), ...some('c', 1), ...some('d', 1)], counts: { a: 100, b: 99, c: 1, d: 1 } });
+  assert.deepEqual(C.tree(j).map((n) => n.open), [true, true, true, false]);
 });
 
 test('what is said while it works, when it ends and when there is more than is listed', () => {
