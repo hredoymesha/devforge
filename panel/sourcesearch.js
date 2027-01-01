@@ -3,8 +3,8 @@
 const FIND_AHEAD = 4;
 const FIND_OPEN = 200; // results drawn before the files after them start closed
 
-// Gives one text at a time to panel/searchworker.mjs. run() resolves to { hits, count, empty }, { error, bad },
-// { slow } or { ended }.
+// Gives one text at a time to panel/searchworker.mjs. run() resolves to { hits, count, empty }, for classes to
+// { hits, counts }, or to { error, bad }, { slow } or { ended }.
 function findWorker(query) {
   let worker = null;
   let ready;
@@ -57,12 +57,13 @@ async function findText(f, scan) {
 }
 
 // files: where to look, in the order of the list. look: what the fields ask. bare: original files without text.
-function startFind(files, look, bare) {
+// own: what is different when classes are looked for, see panel/sourceclasses.js.
+function startFind(files, look, bare, own) {
   const scan = srcS.scan;
   if (scan.find) endFind(scan.find);
   const job = (scan.find = {
-    look: { ...look }, query: DFSearch.compile(look.text, look), bare, of: scan.of, ids: files.map((f) => f.id), all: files.length, state: 'stopped', done: 0, list: [], count: 0, kept: 0, size: 0,
-    empty: false, slow: [], missed: [], anyway: false, opened: new Map(), was: scan.find ? scan.find.was : srcS.at, turn: null, worker: null,
+    look: { ...look }, query: look && DFSearch.compile(look.text, look), bare, of: scan.of, ids: files.map((f) => f.id), all: files.length, state: 'stopped', done: 0, list: [], count: 0, kept: 0, size: 0,
+    empty: false, slow: [], missed: [], anyway: false, opened: new Map(), was: scan.find ? scan.find.was : srcS.at, turn: null, worker: null, ...own,
   });
   srcS.at = '';
   return goOnFind(job);
@@ -89,7 +90,7 @@ async function goOnFind(job) {
   const scan = srcS.scan;
   if (job.state === 'slow') job.anyway = true;
   const mine = (job.turn = {});
-  const live = () => job.turn === mine && !!srcS.scan && srcS.scan.find === job && inFront(srcS.scan);
+  const live = () => job.turn === mine && !!srcS.scan && srcS.scan.find === job && inFront(srcS.scan) && !isOld(job);
   const worker = (job.worker = findWorker(job.query));
   job.state = 'busy';
   srcS.tellFind();
@@ -102,7 +103,8 @@ async function goOnFind(job) {
   const read = (n) => {
     if (ahead.has(n) || n >= job.all) return;
     const f = files.get(job.ids[n]);
-    ahead.set(n, (f ? findText(f, srcS.scan) : Promise.reject(new Error('not on the page any more'))).catch((e) => ({ error: e.message.replace(/\.$/, '') })));
+    const why = !f ? 'not on the page any more' : job.classes && DFClasses.unfit(f);
+    ahead.set(n, (why ? Promise.reject(new Error(why)) : findText(f, srcS.scan)).catch((e) => ({ error: e.message.replace(/\.$/, '') })));
   };
   while (live() && job.done < job.all) {
     if (bytes >= DFSearch.MAX.bytes) {
@@ -116,7 +118,7 @@ async function goOnFind(job) {
     if (!live()) break;
     const f = files.get(job.ids[n]);
     const name = f ? DFSearch.nameOf(f) : job.ids[n];
-    const got = error ? { error } : await worker.run(text, DFSearch.MAX.hits - job.kept);
+    const got = error ? { error } : await worker.run(text, job.classes ? { ...DFClasses.room(job.classes), scss: DFClasses.isScss(f) } : DFSearch.MAX.hits - job.kept);
     if (!live()) break;
     if (got.bad) {
       job.why = got.error;
@@ -130,6 +132,10 @@ async function goOnFind(job) {
     if (got.slow) {
       job.slow.push(name);
       if (!job.anyway && job.slow.length >= DFSearch.MAX.tries) endFind(job, 'slow');
+    }
+    if (got.counts) {
+      DFClasses.add(job.classes, f, got);
+      job.scss = job.scss || DFClasses.isScss(f);
     }
     if (got.count) {
       job.list.push({ id: f.id, name, title: DFSearch.titleOf(f), count: got.count, open: job.kept < FIND_OPEN, hits: got.hits });

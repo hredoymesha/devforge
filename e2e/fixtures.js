@@ -553,6 +553,36 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (many) return void setTimeout(() => text(res, 'x();\n'.repeat(700), js), 200);
       if (/big-\d+\.js$/.test(p)) return text(res, 'function needle(a, b) {\n  return a.className === "btn" ? b : null;\n}\n'.repeat(27000), js);
     }
+    // Sources tab: where the classes of an element are in the CSS files. Two stylesheets, one of them on one long
+    // line, one built from SCSS, one missing, and a style block.
+    if (p.startsWith('/demo/classes')) {
+      const css = 'text/css';
+      const link = (x) => '<link rel="stylesheet" href="/demo/classes/' + x + '">';
+      const utils = Array.from({ length: 30 }, (_, i) => 'u-' + (i + 1)).join(' ');
+      if (p === '/demo/classes')
+        return html(
+          res,
+          '<!doctype html><title>Classes</title>' + ['main.css', 'min.css', 'app.css', 'gone.css'].map(link).join('') + '<style>.card .btn { margin: 0; }</style>' +
+            '<button id="one" class="btn md:flex btn-primary w-1/2 js-go">One</button><p id="none">None</p><div id="many" class="' + utils + '">Many</div><a id="two" class="card">Two</a><div id="host"></div>' +
+            '<script>let btn = ".btn {";document.querySelector("#host").attachShadow({ mode: "open" }).innerHTML = "<style>.btn{}</style><i class=btn>In</i>";</script>'
+        );
+      if (p === '/demo/classes-slow') return html(res, '<!doctype html><title>Slow classes</title>' + [1, 2, 3, 4, 5, 6].map((i) => link('slow-' + i + '.css')).join('') + '<button id="one" class="btn">One</button><a id="two" class="card">Two</a>');
+      if (p === '/demo/classes-none') return html(res, '<!doctype html><title>No CSS</title><button id="one" class="btn">One</button>');
+      if (p === '/demo/classes/main.css')
+        return text(
+          res,
+          [
+            '/* .btn { } */', '.btn { color: red; }', '.btn:hover { color: blue; }', '.a .btn { }', '.btn.active { }', 'h1, .btn, h2 { }', '.btn-primary { }', '.mybtn { } #btn { }', '@media (min-width: 1px) { .btn { } }',
+            '@supports (display: grid) { .btn { } }', '@layer base { .btn { } }', '.md\\:flex { display: flex; }', '.w-1\\/2 { width: 50%; }', 'a { content: ".btn {"; }', '.u-1 { }',
+          ].join('\n'),
+          css
+        );
+      if (p === '/demo/classes/min.css') return text(res, '.x{color:red}'.repeat(9000) + '.nav .btn:focus{color:#fff;background:#000;border:0}' + '.y{color:red}'.repeat(9000) + '.u-1{top:0}'.repeat(150) + '.u-2{top:0}', css);
+      if (p === '/demo/classes/app.css') return text(res, '.btn{top:0}.btn-primary{top:1px}\n/*# sourceMappingURL=app.css.map */', css);
+      if (p === '/demo/classes/app.css.map')
+        return text(res, JSON.stringify({ version: 3, sources: ['../scss/_btn.scss', '../scss/_old.sass'], sourcesContent: ['// .btn { }\n.btn {\n  top: 0;\n  &-primary { top: 1px; }\n}\n', '.btn\n  top: 0\n'], mappings: '' }), 'application/json');
+      if (/slow-\d\.css$/.test(p)) return void setTimeout(() => text(res, '.btn{top:0}.card{top:1px}', css), 400);
+    }
     // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
     if (p === '/demo/sources')
       return html(

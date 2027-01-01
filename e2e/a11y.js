@@ -95,6 +95,21 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > opened result', ...v });
       await panel.click('#src-back');
       await panel.click('#src-find-back');
+      const picked = await panel.evaluate(() => { const { h, info } = DF.state; Object.assign(DF.state, { h: null, info: null }); return { h, info }; });
+      await panel.click('#src-class-go');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > no element selected', ...v });
+      await panel.evaluate(() => Object.assign(DF.state, { h: 1, info: { tag: 'a', id: '', classes: ['btn', 'card'], inShadow: true } }));
+      await panel.click('#src-class-go');
+      await panel.waitForFunction(() => srcS.scan.find.state === 'done');
+      await panel.evaluate(() => {
+        const job = srcS.scan.find;
+        DFClasses.add(job.classes, { id: 'x', kind: 'css', name: 'x.css', url: 'https://a.example/x.css' }, { hits: [{ name: 'btn', at: 0, end: 4, line: 12, before: '', hit: '.btn', after: '{color:red}' }], counts: { btn: 1 } });
+        srcS.tellFind();
+      });
+      await panel.hover('.src-class');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > classes of an element', ...v });
+      await panel.click('#src-find-back');
+      await panel.evaluate((x) => Object.assign(DF.state, x), picked);
       await panel.check('#src-find-regex');
       await panel.fill('#src-find', '(');
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > wrong pattern', ...v });

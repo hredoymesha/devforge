@@ -1,6 +1,7 @@
 // Searches one text at a time for the Sources tab, off the panel's own thread. panel/sourcesearch.js ends it when
 // a text takes too long: nothing else stops a pattern that is running.
 import { scan, seal } from '../lib/searchtext.mjs';
+import { find } from '../lib/classfind.mjs';
 
 // The Secrets check is a plain script. It hands itself over through `module`, as it does in Node.
 let guard = null;
@@ -14,9 +15,10 @@ async function loadGuard() {
 
 self.onmessage = async ({ data: { text, query, room } }) => {
   try {
-    const got = scan(text, query, room);
+    const got = query.names ? find(text, query.names, room) : scan(text, query, room);
     self.postMessage('found'); // the pattern has done its work, what follows takes no longer than the text is long
-    if (got.hits.length) {
+    // Only the results of a search can be saved.
+    if (got.hits.length && !query.names) {
       if (!guard) await loadGuard();
       seal(text, got, guard.spansOf(text));
     }

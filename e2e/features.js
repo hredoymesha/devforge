@@ -10449,6 +10449,229 @@ async function main() {
       await panel.close();
       await target.close();
     }
+    if (run('SourcesClasses')) {
+      // Sources tab: where the classes of the element selected in Inspect are used in the CSS files of the page.
+      const site = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'classes');
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const words = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); return e && e.checkVisibility() ? e.innerText.replace(/\s*\n\s*/g, '|') : ''; }, sel);
+      const press = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); if (e) e.click(); return !!e; }, sel);
+      const pick = async (sel) => {
+        await panel.evaluate(() => show('inspect'));
+        await panel.evaluate(async (s) => setSelection(await call('selectBySelector', s, 'css')), sel);
+      };
+      const state = (want) => settled(panel, (x) => srcS.scan && srcS.scan.find && srcS.scan.find.classes && srcS.scan.find.state === x && !(srcS.scan.maps && srcS.scan.maps.busy), want, 5000);
+      const list = (p = panel) => p.evaluate(() => [...document.querySelectorAll('#src-tree .src-row')].map((r) => r.getAttribute('aria-level') + ' ' + [...r.children].map((x) => x.textContent).filter(Boolean).join(' ')));
+      const find = async (sel) => {
+        await pick(sel);
+        await press('#insp-classes');
+        return state('done');
+      };
+      const show = (r) => (Array.isArray(r) ? r.join('\n') : String(r));
+      const nothing = async () => !(await words('#src-class-of')) && !(await list()).some((r) => /^\d+ \.(btn|card)/.test(r));
+      const asked = [];
+      panel.on('request', (r) => /^http/.test(r.url()) && asked.push(r.url().split('/demo/')[1]));
+      target.on('request', (r) => asked.push(r.url().split('/demo/')[1]));
+      // How many texts are with the worker at one time.
+      await panel.evaluate(() => {
+        window.most = 0;
+        const Real = window.Worker;
+        window.Worker = class extends Real {
+          constructor(...a) { super(...a); this.out = 0; this.addEventListener('message', (e) => { if (e.data !== 'ready' && e.data !== 'found') this.out--; }); }
+          postMessage(m) { window.most = Math.max(window.most, ++this.out); super.postMessage(m); }
+        };
+      });
+
+      // No element, and one without classes.
+      await panel.evaluate(() => show('sources'));
+      await settled(panel, () => srcS.scan && srcS.scan.page.endsWith('/demo/classes') && document.querySelector('#src-tree .src-row'), null, 10000);
+      asked.length = 0;
+      await press('#src-class-go');
+      check('without a selected element it says how to select one', (await words('#src-class-said')) === 'No element is selected. Click Pick, then an element on the page.', await words('#src-class-said'));
+      await pick('#none');
+      await press('#insp-classes');
+      await settled(panel, () => DF.state.tab === 'sources' && document.querySelector('#src-class-said') && document.querySelector('#src-class-said').textContent, null, 5000);
+      check('an element without classes: that is said, and the list of files stays', (await words('#src-class-said')) === 'The selected element, <p id="none">, has no classes.' && /^1 This page \d+ files$/.test((await list())[0]), (await words('#src-class-said')) + '|' + show(await list()));
+      check('nothing was downloaded for either', !!(await words('#src-class-said')) && !asked.filter((x) => /css|js/.test(x)).length, asked.join());
+      await panel.evaluate(() => { srcS.text = 'nothing-like-it'; });
+
+      // Each class of the element.
+      const ok = await find('#one');
+      let rows = await list();
+      const MAIN = ['2 .btn { color: red; }', '3 .btn:hover { color: blue; }', '4 .a .btn { }', '5 .btn.active { }', '6 h1, .btn, h2 { }', '9 …idth: 1px) { .btn { } }', '10 …lay: grid) { .btn { } }', '11 @layer base { .btn { } }'];
+      const WANT = [
+        '1 .btn 11 places', '2 app.css 1', '3 1 .btn{top:0}.btn-primary{top:1px}', '2 main.css 8', ...MAIN.map((x) => '3 ' + x), '2 min.css 1', '3 1 …lor:red}.nav .btn:focus{color:#fff;background:#000;border…', '2 Inline style 1 1', '3 1 .card .btn { margin: 0; }',
+        '1 .md:flex 1 place', '2 main.css 1', '3 12 .md\\:flex { display: flex; }',
+        '1 .btn-primary 2 places', '2 app.css 1', '3 1 .btn{top:0}.btn-primary{top:1px}', '2 main.css 1', '3 7 .btn-primary { }',
+        '1 .w-1/2 1 place', '2 main.css 1', '3 13 .w-1\\/2 { width: 50%; }',
+        '1 .js-go not found',
+      ];
+      const sorted = (r) => [...r].sort().join('\n');
+      check('a button in Inspect goes to the places of its classes in the CSS files', ok && (await words('#src-class-of')) === 'Classes of <button id="one">' && rows.length > 0, (await words('#src-class-of')) + '|' + show(rows));
+      check('each class is there in the order of the element, also one that no file has', rows.filter((r) => r[0] === '1').join() === WANT.filter((r) => r[0] === '1').join(), show(rows));
+      check('with its files, and of each place the line and a piece of the rule', sorted(rows) === sorted(WANT), show(rows));
+      check('the piece of a file on one line is short', rows.filter((r) => r[0] === '3').length === 15 && rows.every((r) => r.length < 90), String(Math.max(0, ...rows.map((r) => r.length))));
+      check('it says how many places there are, whatever the filter of the list says', (await words('#src-find-said')) === '15 places in 4 of 4 files.', await words('#src-find-said'));
+      check('only stylesheets were read for it, each once', asked.filter((x) => /\.css$/.test(x)).sort().join() === 'classes/app.css,classes/main.css,classes/min.css' && !asked.some((x) => /\.js$|map$/.test(x)), asked.join());
+      check('one text at a time goes to the worker', ok && (await panel.evaluate(() => window.most)) === 1, String(await panel.evaluate(() => window.most)));
+      check('the buttons that save a search are not there', !!(await words('#src-class-of')) && !(await words('#src-find-md')) && !(await words('#src-find-json')));
+      const marked = await panel.evaluate(() => [...document.querySelectorAll('.src-hit mark')].map((m) => m.textContent));
+      check('the name itself is marked', marked.length === 15 && marked.every((m) => ['.btn', '.md\\:flex', '.btn-primary', '.w-1\\/2'].includes(m)), marked.join());
+
+      // A click opens the file there.
+      const open = async (part) => {
+        await panel.evaluate((t) => { const r = [...document.querySelectorAll('.src-hit')].find((x) => x.textContent.includes(t)); if (r) r.click(); }, part);
+        await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-spot'), null, 5000);
+        return panel.evaluate(() => { const r = document.querySelector('.code-spot'); return r ? srcS.view.file.name + ' ' + r.querySelector('.code-no').textContent + ' ' + r.textContent.length + ' ' + r.textContent.includes(srcS.view.hit.hit) : 'no file'; });
+      };
+      const there = await open('.a .btn');
+      check('a click opens the file at the place', /^main\.css 4 \d+ true$/.test(there), there);
+      check('and the way back says where it goes', (await words('#src-back')) === '← Results', await words('#src-back'));
+      await press('#src-back');
+      check('back there are the same places', !!rows.length && (await list()).join() === rows.join(), show(await list()));
+      const far = await open('.nav .btn:focus');
+      check('in a file on one line it opens the piece that holds it', /^min\.css \S* \d{1,4} true$/.test(far), far);
+      await press('#src-back');
+      const near = await open('.md\\:flex');
+      check('a name with a backslash is found there too', /^main\.css 12 \d+ true$/.test(near), near);
+      await press('#src-back');
+      await panel.evaluate(() => window.show('tokens'));
+      await panel.evaluate(() => window.show('sources'));
+      check('another DevForge tab and back keeps them', !!rows.length && (await list()).join() === rows.join(), show(await list()));
+
+      // The original SCSS.
+      const NESTED = 'Names put together in SCSS or Less, such as &-name, cannot be found there, only names that are written out.';
+      check('before the source maps are read it offers that, and says nothing of SCSS', /^Look in \d+ scripts and stylesheets$/.test(await words('#src-find-maps')) && !(await words('#src-find-notes')).includes('SCSS'), (await words('#src-find-maps')) + '|' + (await words('#src-find-notes')));
+      await press('#src-find-maps');
+      await settled(panel, () => srcS.scan && srcS.scan.find && srcS.scan.maps && !srcS.scan.maps.busy && srcS.scan.find.all === 6, null, 10000);
+      await state('done');
+      rows = await list();
+      check('in the original SCSS a name that is written out is found, not one in a comment', rows.filter((r) => /_btn\.scss/.test(r)).join() === '2 scss/_btn.scss 1' && rows.includes('3 2 .btn {'), show(rows));
+      check('one that is put together is not, and that is said', rows.filter((r) => r.startsWith('1 .btn-primary')).join() === '1 .btn-primary 2 places' && (await words('#src-find-notes')).includes(NESTED), show(rows) + (await words('#src-find-notes')));
+      check('a Sass file without braces is named as not searched', (await words('#src-find-notes')).includes('1 file was not searched: scss/_old.sass (its rules have no braces).'), await words('#src-find-notes'));
+      const orig = await open('.btn {');
+      check('a click opens the file there as well', /^(main\.css|_btn\.scss) 2 \d+ true$/.test(orig), orig);
+      await press('#src-back');
+
+      // A new element, a reload, another page, another browser tab: the places of the old element are not shown.
+      await panel.evaluate(() => { srcS.text = ''; });
+      await pick('#two');
+      await panel.evaluate(() => window.show('sources'));
+      await settled(panel, () => document.querySelector('#src-tree .src-row'), null, 5000);
+      check('after another element is selected the places of the old one are gone', rows.length > 5 && (await nothing()), show(await list()));
+      check('the files are listed again', rows.length > 5 && /^1 This page \d+ files$/.test((await list())[0]) && (await panel.isVisible('#src-filter')), show(await list()));
+      await find('#two');
+      rows = await list();
+      check('and the new one has its own', rows.join('|') === '1 .card 1 place|2 Inline style 1 1|3 1 .card .btn { margin: 0; }' && (await words('#src-class-of')) === 'Classes of <a id="two">', show(rows));
+      // Another class on the same element.
+      await target.evaluate(() => document.querySelector('#two').classList.add('new'));
+      await pick('#two');
+      await panel.evaluate(() => window.show('sources'));
+      await settled(panel, () => document.querySelector('#src-tree .src-frame'), null, 5000);
+      check('the same element with another class starts anew', rows.length === 3 && (await nothing()), show(await list()));
+      await find('#two');
+      check('and then has both', (await list()).filter((r) => r[0] === '1').join() === '1 .card 1 place,1 .new not found', show(await list()));
+      // What is on show while the list is read again.
+      await panel.evaluate(() => {
+        const real = window.scanSources;
+        window.scanSources = async () => { window.meanwhile = document.querySelector('#src-class-of').checkVisibility() + ' ' + document.querySelectorAll('.src-class').length; window.scanSources = real; return real(); };
+      });
+      await target.reload();
+      await settled(panel, () => DF.state.info === null && !document.querySelector('#src-list .spin'), null, 8000);
+      const gone = await settled(panel, () => document.querySelector('#src-tree .src-frame'), null, 8000);
+      check('after a reload they are gone at once, before the list is read again', (await panel.evaluate(() => window.meanwhile)) === 'false 0', String(await panel.evaluate(() => window.meanwhile)));
+      check('and stay so', rows.length === 3 && gone && (await nothing()), show(await list()));
+      await press('#src-class-go');
+      check('and there is no element to look for', (await words('#src-class-said')).startsWith('No element is selected.'), await words('#src-class-said'));
+      await find('#one');
+      const had = (await list()).length;
+      // The page is loaded again while Inspect is open, and there the same element is picked again.
+      await panel.evaluate(() => window.show('inspect'));
+      await target.reload();
+      await settled(panel, () => DF.state.info === null, null, 8000);
+      await pick('#one');
+      await panel.evaluate(() => window.show('sources'));
+      await settled(panel, () => document.querySelector('#src-tree .src-frame'), null, 8000);
+      check('nor does the same element of the page loaded again get them', had > 5 && (await panel.evaluate(() => DF.state.info.id)) === 'one' && (await nothing()), show(await list()));
+      await find('#one');
+      const other = await env.ctx.newPage();
+      await other.goto(site + 'classes-none');
+      await other.bringToFront();
+      await settled(panel, () => srcS.scan && srcS.scan.page.endsWith('/classes-none') && !document.querySelector('#src-list .spin'), null, 8000);
+      check('with another browser tab in front they are not shown', had > 5 && (await nothing()), show(await list()));
+      await find('#one');
+      check('a page without CSS files says so', (await words('#src-find-said')) === 'This page has no CSS files to look in.' && (await list()).join() === '1 .btn not found', (await words('#src-find-said')) + '|' + show(await list()));
+      await other.close();
+      await target.bringToFront();
+      await settled(panel, () => srcS.scan && srcS.scan.page.endsWith('/demo/classes') && document.querySelector('#src-tree .src-row'), null, 8000);
+      check('nor when that tab comes back', had > 5 && (await nothing()), show(await list()));
+
+      // Many classes, and more places than are listed.
+      await find('#many');
+      rows = await list();
+      check('of an element with 30 classes each one is listed', rows.filter((r) => r[0] === '1').length === 30 && rows[0] === '1 .u-1 151 places' && rows.at(-1) === '1 .u-30 not found', show(rows.slice(0, 3)) + rows.length);
+      check('of one class the first 100 places in a file are listed, and how many more there are', (await words('#src-find-said')) === '152 places in 2 of 6 files. Of each class at most 100 a file are listed, and 5,000 in all. 50 more are not.' && (await panel.evaluate(() => document.querySelectorAll('.src-hit').length)) === 102, await words('#src-find-said'));
+      const most = await panel.evaluate(() => { const was = DFSearch.MAX.hits; DFSearch.MAX.hits = 60; return was; });
+      await find('#many');
+      check('and there is a limit for all of them together', (await words('#src-find-said')).endsWith(' and 60 in all. 92 more are not.') && (await panel.evaluate(() => document.querySelectorAll('.src-hit').length)) === 60, await words('#src-find-said'));
+      await panel.evaluate((n) => { DFSearch.MAX.hits = n; }, most);
+      await panel.setViewportSize({ width: 247, height: 700 });
+      const wide = await panel.evaluate(() => document.documentElement.scrollWidth);
+      check('on the narrowest panel nothing sticks out', rows.length > 30 && wide <= 247, String(wide));
+      await panel.setViewportSize({ width: 380, height: 700 });
+
+      // In a shadow root, and a search for a text afterwards.
+      await pick('#host');
+      await panel.evaluate(async () => { const r = await call('children', DF.state.h); setSelection(await call('select', r.shadow.find((x) => x.tag === 'i').h)); });
+      await press('#insp-classes');
+      await state('done');
+      check('of an element in a shadow root it says which style blocks are missing', (await words('#src-find-notes')).includes('This element is in a shadow root. Style blocks in there are not in this list.'), await words('#src-find-notes'));
+      await panel.evaluate(() => window.show('sources'));
+      await settled(panel, () => srcS.scan && document.querySelector('#src-tree .src-row'), null, 8000);
+      await panel.fill('#src-find', 'btn');
+      await panel.press('#src-find', 'Enter');
+      await settled(panel, () => srcS.scan && srcS.scan.find && !srcS.scan.find.classes && srcS.scan.find.state === 'done', null, 8000);
+      check('a search for a text takes their place, with its own buttons', had > 5 && !(await words('#src-class-of')) && !!(await words('#src-find-md')) && /results? in/.test(await words('#src-find-said')), (await words('#src-class-of')) + '|' + (await words('#src-find-said')));
+      await press('#src-find-back');
+
+      // Gone to another tab before the list of files was there.
+      await pick('#one');
+      await panel.evaluate(() => { srcS.scan = null; (document.querySelector('#insp-classes') || document.body).click(); window.show('tokens'); });
+      await panel.waitForTimeout(500);
+      await panel.evaluate(() => window.show('sources'));
+      await settled(panel, () => srcS.scan && document.querySelector('#src-tree .src-row'), null, 8000);
+      check('a wish for the classes ends when the tab is left', had > 5 && (await nothing()), show(await list()));
+
+      // While it is still looking.
+      await target.goto(site + 'classes-slow');
+      await settled(panel, () => srcS.scan && srcS.scan.page.endsWith('/classes-slow') && !document.querySelector('#src-list .spin'), null, 8000);
+      await pick('#one');
+      await press('#insp-classes');
+      const busy = await settled(panel, () => /^Looking in [1-5] of 6 files\.$/.test((document.querySelector('#src-find-said') || {}).textContent) && (document.querySelector('#src-find-more') || {}).textContent === 'Stop', null, 5000);
+      check('while it looks it counts the files and can be stopped', busy, await words('#src-find-said'));
+      await pick('#two');
+      const ended = await settled(panel, () => srcS.scan && srcS.scan.find.state === 'stopped' && srcS.scan.find.done < 6, null, 1500);
+      await panel.evaluate(() => window.show('sources'));
+      await panel.waitForTimeout(1000);
+      check('another element selected meanwhile ends it', busy && ended && (await nothing()) && (await panel.evaluate(() => srcS.scan.find)) === null, show(await list()));
+      await press('#src-class-go');
+      await settled(panel, () => /^Looking in [1-5]/.test((document.querySelector('#src-find-said') || {}).textContent), null, 5000);
+      await press('#src-find-more');
+      const halt = await words('#src-find-said');
+      rows = await list();
+      check('stopped, it lists what was found so far', /^Stopped after [1-5] of 6 files\. [1-5] places? so far\.$/.test(halt) && String(rows[0]).startsWith('1 .card ') && rows.length > 2, halt + '|' + show(rows));
+      await press('#src-find-more');
+      await state('done');
+      check('and goes on from there', (await words('#src-find-said')) === '6 places in 6 of 6 files.' && (await list()).filter((r) => r[0] === '2').length === 6, (await words('#src-find-said')) + show(await list()));
+      const stored = JSON.stringify(await panel.evaluate(async () => [await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }]));
+      check('nothing of it is stored', had > 5 && !/slow-1|Classes of/.test(stored), stored.slice(0, 200));
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+      await target.close();
+    }
     if (run('SourcesPretty')) {
       // Sources tab: colours and pretty print of the open file.
       const base = `http://127.0.0.1:${fx.demo.port}/demo/`;

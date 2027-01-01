@@ -781,6 +781,8 @@ th.sortable:hover {
 #src-find-form > .row {
   margin: var(--s2) 0 0;
 }
+#src-class-said,
+#src-class-of,
 #src-find-said,
 #src-find-notes {
   overflow-wrap: anywhere;

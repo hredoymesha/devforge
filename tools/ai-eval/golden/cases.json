@@ -2680,7 +2680,7 @@
     },
     {
      "id": "E2",
-     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. The results can be saved. An open file has its own Find in this file. Its Notes line opens. It says what looks like a secret and on which line. It says whether the file has a source map, and which packages are on the page in more than one copy. [Read again] adds what the page loaded since.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. The results can be saved. [Classes of the selected element] lists, for the element picked in Inspect, each place where a CSS file uses one of its classes. An open file has its own Find in this file. Its Notes line opens. It says what looks like a secret and on which line. It says whether the file has a source map, and which packages are on the page in more than one copy. [Read again] adds what the page loaded since.",
      "values": [
       "Sources"
      ]
@@ -2737,7 +2737,7 @@
     },
     {
      "id": "E3",
-     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. The results can be saved. An open file has its own Find in this file. Its Notes line opens. It says what looks like a secret and on which line. It says whether the file has a source map, and which packages are on the page in more than one copy. [Read again] adds what the page loaded since.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. The results can be saved. [Classes of the selected element] lists, for the element picked in Inspect, each place where a CSS file uses one of its classes. An open file has its own Find in this file. Its Notes line opens. It says what looks like a secret and on which line. It says whether the file has a source map, and which packages are on the page in more than one copy. [Read again] adds what the page loaded since.",
      "values": [
       "Sources"
      ]
@@ -2780,16 +2780,16 @@
     },
     {
      "id": "E2",
-     "text": "Tab \"Builder\": Adds ready-made sections to the open page, such as a hero, pricing or a footer. You see them at once, in the site's own font and colours, and can move, copy, hide, restyle or edit them. Undo takes back any change. Save a section to the Workspace to place it again later, or download them all as HTML, React, Vue or Web Component code.",
+     "text": "Tab \"Sources\": Lists the files this page is made of as a tree: the page and each frame in it, then sites, folders and files. Code written inside the page is under Inline. Each file shows its type, size and status. A click on a file opens its code, to read and copy. [Pretty print] puts minified code on lines of its own. Original sources (maps) lists the files the code was made from, such as TypeScript or SCSS, when the site gives them. They stay listed while you look at another browser tab. An open file can be saved as the server sent it or pretty-printed, or copied. A folder, or everything, can be saved as a ZIP. [Search] looks for a text or a pattern in all files at once and lists every place, by file and line. The results can be saved. [Classes of the selected element] lists, for the element picked in Inspect, each place where a CSS file uses one of its classes. An open file has its own Find in this file. Its Notes line opens. It says what looks like a secret and on which line. It says whether the file has a source map, and which packages are on the page in more than one copy. [Read again] adds what the page loaded since.",
      "values": [
-      "Builder"
+      "Sources"
      ]
     },
     {
      "id": "E3",
-     "text": "Tab \"Compare\": Takes two snapshots of a page and shows what changed between them. Use the same page before and after a change, or two different addresses. A snapshot saved to a file can be compared on another day. It compares the text, links, images, the styles of the main elements, the colours and fonts, the load times and a screenshot.",
+     "text": "Tab \"Builder\": Adds ready-made sections to the open page, such as a hero, pricing or a footer. You see them at once, in the site's own font and colours, and can move, copy, hide, restyle or edit them. Undo takes back any change. Save a section to the Workspace to place it again later, or download them all as HTML, React, Vue or Web Component code.",
      "values": [
-      "Compare"
+      "Builder"
      ]
     }
    ],

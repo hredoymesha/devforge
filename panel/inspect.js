@@ -445,7 +445,8 @@ function renderDetails() {
       ),
       h('button', { on: { click: () => show('css') } }, 'CSS →'),
       h('button', { on: { click: () => show('export') } }, 'Export →'),
-      h('button', { on: { click: () => show('recreate') } }, 'Recreate →')
+      h('button', { on: { click: () => show('recreate') } }, 'Recreate →'),
+      h('button', { id: 'insp-classes', on: { click: classesInSources } }, 'Classes in CSS files →')
     ),
     quickEdits(d),
     componentSection(d)

@@ -166,6 +166,10 @@ Not released yet.
   button above the results reads them. Results can be saved as Markdown or JSON; when one of them shows
   something that looks like a key, the Secrets check asks first and can mask it. A note says when the text
   or an option is no longer the one the results are for.
+- Sources: where the classes of the selected element are in the CSS files. "Classes in CSS files" in Inspect,
+  or a button in Sources, lists each class of the element with every rule that uses it, by file and line, and
+  a click opens the file there. Whole names only, also names with a backslash such as `.md\:flex`. Style
+  blocks are included, and original CSS, SCSS and Less files once they were read.
 - Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
   or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
   the panel.
@@ -256,6 +260,10 @@ Not released yet.
   for a few seconds.
 - Sources: a search looks in original files only after they were read, lists the first 5,000 results, and pauses after
   reading 50 MB.
+- Sources: the classes of an element are looked for in files and style blocks. Rules that a script adds to the
+  page and style blocks inside a shadow root are not included. In SCSS and Less a name that is put together,
+  such as `&-name`, is not found, and Sass files without braces are not searched. Of one class at most 100
+  places a file are listed; the panel says how many more there are.
 - Sources: original files are listed only after you ask for them, and only where the site gives source maps.
   Pages of the browser itself, such as a new tab, cannot be read.
 - Sources: notes find secrets by their shape, so they can miss one or name something harmless. Packages in

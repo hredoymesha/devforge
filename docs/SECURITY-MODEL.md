@@ -30,7 +30,8 @@ them. Capture from page start (Settings) runs before page scripts and is the str
 ## 2. Downloads of page-derived addresses
 
 Exports, the Site download, source-map recovery, the Subresource Integrity helper, a file opened or saved in the
-Sources tab, its search in all files and its search for source maps fetch addresses that a page chose.
+Sources tab, its search in all files, its search for classes and its search for source maps fetch addresses that
+a page chose.
 
 - `blocksPrivate()` (`lib/safe.js`) parses the host (IPv4, IPv6 including IPv4-mapped, NAT64 and
   6to4 forms, special-use ranges, trailing dots, malformed literals) and refuses private, loopback
