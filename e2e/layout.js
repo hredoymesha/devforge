@@ -230,6 +230,19 @@ function measure() {
     await panel.waitForSelector('#src-code .code-row');
     await settle();
     note('sources > open file' + tag, w, await panel.evaluate(measure));
+    // Its notes, with the longest things they say.
+    await panel.evaluate(() => {
+      const at = (peer) => 'node_modules/.pnpm/@scope+a-rather-long-package-name@10.20.30_' + peer + '/node_modules/@scope/a-rather-long-package-name/index.js';
+      const { view, scan } = srcS;
+      view.file = { ...view.file, kind: 'js' };
+      view.got.found = [{ label: 'hard-coded credential-like value', line: 123456, prefix: '' }, { label: 'Stripe live secret key', line: 1, prefix: 'sk_' + 'live_' }];
+      scan.maps = { list: [{ id: 0, name: 'a-rather-long-file-name-that-goes-on.min.js', kind: 'js', from: [view.file.url], state: 'read', files: [{ path: at('a'), text: '' }, { path: at('b'), text: '' }] }] };
+      srcS.tell(true);
+      document.querySelector('#src-notes').open = true;
+    });
+    await settle();
+    note('sources > notes on a file' + tag, w, await panel.evaluate(measure));
+    await panel.evaluate(() => { srcS.scan.maps = undefined; document.querySelector('#src-notes').open = false; });
     await panel.click('#src-pretty');
     await panel.waitForFunction(() => srcS.view.print && srcS.view.print.marks);
     // The note on long lines, which this page has none of.

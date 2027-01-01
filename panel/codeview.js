@@ -4,10 +4,10 @@ const CODE_MORE = 12; // rows drawn above and below the ones on screen
 const CODE_KINDS = ['', 'comment', 'string', 'number', 'keyword', 'name']; // as in lib/codecolor.mjs
 const CODE_WAIT = 60000; // ms for one piece of work on a file
 
-// One piece of work in panel/codeworker.mjs. done hears { text } when it was pretty printed, then { marks },
-// or { failed } or { slow }. Returns a function that stops it.
-function codeWork(job, done) {
-  const worker = new Worker(DFTrusted.scriptUrl('panel/codeworker.mjs'), { type: 'module' });
+// One piece of work in panel/codeworker.mjs, or in the worker `file` names. done hears { text } when it was pretty
+// printed, then { marks }, or { failed } or { slow }. Returns a function that stops it.
+function codeWork(job, done, file = 'panel/codeworker.mjs') {
+  const worker = new Worker(DFTrusted.scriptUrl(file), { type: 'module' });
   const stop = () => {
     clearTimeout(timer);
     worker.terminate();

@@ -4,11 +4,12 @@
 // the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
 // and the character at the top. Both texts get their colours in `marks`.
 // kept: the original files of tabs behind the one in front, by tab id, the newest last: see putAway().
+// notes: whether the notes on the open file are open: see panel/sourcenotes.js.
 // look is what the search field holds. A search itself is scan.find: see panel/sourcesearch.js.
 // save is the ZIP that is being made and said how the last one ended: see panel/sourcesave.js.
 // tell draws what changed in the maps, tellSave what changed in save and said, tellFind what a search found; they
 // do nothing while another tab of the panel is open.
-const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, tell: () => {} };
+const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, notes: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
@@ -119,7 +120,7 @@ async function readSource(f, scan) {
     if (/too large/.test(e.message)) throw new Error(big);
     throw new Error('The file could not be read: ' + notRead(e, f.url, off));
   }
-  const got = { bytes: r.bytes, type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, ...DFCode.decode(r.bytes, r.type, charsetOf(f, scan)) };
+  const got = { bytes: r.bytes, type: r.type.split(';')[0].trim(), size: r.bytes.length, own: r.own, map: r.map, ...DFCode.decode(r.bytes, r.type, charsetOf(f, scan)) };
   if (got.text === undefined && /^image\//.test(got.type)) {
     const pic = await createImageBitmap(new Blob([r.bytes], { type: got.type })).catch(() => null);
     if (pic) Object.assign(got, { width: pic.width, height: pic.height });
@@ -199,7 +200,7 @@ async function mapOf(f, id, scan) {
   const refs = DFOriginals.refs(f.inline ? r.text : new TextDecoder().decode(r.bytes), r.map);
   if (!refs.length) return null;
   const base = f.url || (scan.frames.find((x) => x.key === f.frame) || {}).page || scan.page;
-  const map = { id, name: f.name, title: 'Map inside ' + (f.url || f.name + ' of ' + base), url: '', state: 'waiting', why: '', files: [] };
+  const map = { id, name: f.name, kind: f.kind, from: [f.url || f.id], title: 'Map inside ' + (f.url || f.name + ' of ' + base), url: '', state: 'waiting', why: '', files: [] };
   if (/^data:/i.test(refs[0])) fillMap(map, refs.map(DFSite.inlineMapText), base);
   else {
     map.url = DFOriginals.address(refs[0], base);
@@ -258,8 +259,12 @@ async function lookForMaps() {
     else found[n] = map;
   });
   // Two files can name one map.
-  const seen = new Set();
-  maps.list = found.filter((m) => m && (!m.url || (!seen.has(m.url) && seen.add(m.url))));
+  const seen = new Map();
+  maps.list = found.filter((m) => {
+    if (!m || !m.url || !seen.has(m.url)) return m && seen.set(m.url, m);
+    seen.get(m.url).from.push(...m.from);
+    return false;
+  });
   const waiting = maps.list.filter((m) => m.state === 'waiting');
   maps.all += waiting.length;
   if (live()) srcS.tell();
@@ -773,6 +778,7 @@ registerTab('sources', 'Sources', async (v) => {
     copyText.hidden = !text;
     copyUrl.hidden = !f.url;
   }
+  const noted = fileNotes();
   const toList = h('button', { id: 'src-back', on: { click: () => closeFile() } });
   const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
@@ -783,6 +789,7 @@ registerTab('sources', 'Sources', async (v) => {
     fileBar,
     fileSaid,
     about,
+    noted.el,
     seekBar,
     pieces,
     body
@@ -888,6 +895,7 @@ registerTab('sources', 'Sources', async (v) => {
     ];
     if (l) seekSay(view, !view.seen || view.seen.at < l.end);
     pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
+    noted.show(view);
     clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
   }
   function showFile(view) {
@@ -937,11 +945,13 @@ registerTab('sources', 'Sources', async (v) => {
     view.print = view.unprinted = null;
     if (got && got.text !== undefined) {
       got.lang = DFCode.langOf(file, got.type, got.text);
+      got.named = DFOriginals.refs(got.text, got.map).length > 0;
       // An original file is as its author wrote it, and pretty print does not know TypeScript, JSX or SCSS.
       got.prints = !!got.lang && got.lang !== 'scss' && file.kind !== 'source';
     }
     if (left) return;
     if (!error) return showFile(view);
+    noted.show(view);
     about.textContent = '';
     offer(view);
     switches.hidden = seekBar.hidden = true;
@@ -953,6 +963,7 @@ registerTab('sources', 'Sources', async (v) => {
   };
   // hit: the search result to show, or nothing.
   function openFile({ file, label }, hit) {
+    noted.show(null);
     const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit, seek: '', seen: null });
     const done = load(view);
     fileSaid.textContent = '';
@@ -965,6 +976,7 @@ registerTab('sources', 'Sources', async (v) => {
     const had = viewer.contains(document.activeElement) || document.activeElement === document.body;
     srcS.view = null;
     stop();
+    noted.stop();
     code.empty();
     clear(body);
     swap(false);
@@ -1051,11 +1063,13 @@ registerTab('sources', 'Sources', async (v) => {
     left = true;
     srcS.tell = srcS.tellSave = srcS.tellFind = () => {};
     stop();
+    noted.stop();
   });
   onPage(read);
   srcS.tell = (step) => {
     const i = rows.findIndex((x) => x.type === 'ask');
     if (!srcS.scan) return;
+    if (srcS.view && srcS.view.got) noted.show(srcS.view);
     if (step && i >= 0) $('.src-name', el(i)).textContent = DFSources.askLabel(srcS.scan);
     if (step) return finding() && mapsBar();
     kinds();

@@ -32,6 +32,7 @@ const FAKE = {
   aws: 'AKIA' + 'IOSFODNN7EXAMPLE',
   stripe: 'sk_live_' + 'a1B2c3D4e5F6g7H8i9J0k1L2',
   dbPassword: 'fixture-not-a-real-secret',
+  word: 'Xk7Qp2' + 'Lm9Vt4Rb',
 };
 
 function listen(handler) {
@@ -54,6 +55,7 @@ const text = (res, body, type = 'text/plain', status = 200) => {
 
 async function startFixtures() {
   let vulnPort = 0;
+  let notesLost = 0;
   const vulnFixed = { git: false }; // a test can switch an exposure off to see the re-check say "fixed"
   let versionedBody = 'one';
   const sink = await listen((req, res) => text(res, 'SECRET-FROM-PRIVATE-HOST'));
@@ -484,6 +486,40 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p === '/demo/save-slow') return html(res, '<!doctype html><html><head><title>Slow</title></head><body><h1>Slow</h1>' + (/key/.test(req.url) ? '<script src="/demo/save/js/keys.js"></script>' : '') + Array.from({ length: 14 }, (_, i) => '<script src="/demo/save/slow-' + i + '.js"></script>').join('') + '<script>window.ready = true;</script></body></html>');
       if (/slow-\d+\.js$/.test(p)) return void setTimeout(() => text(res, 'window.s = 1;', js), 300);
     }
+    // Sources tab, notes on one file: keys far down a file, maps that are there, gone the first time, or no map at all,
+    // and packages in two versions, twice in the same version, and in two files of the page.
+    if (p.startsWith('/demo/notes')) {
+      const js = 'application/javascript';
+      const map = (files) => text(res, JSON.stringify({ version: 3, sources: Object.keys(files), sourcesContent: Object.values(files), names: [], mappings: 'AAAA' }), 'application/json');
+      const pnpm = (folder, name) => 'webpack://shop/./node_modules/.pnpm/' + folder + '/node_modules/' + name + '/index.js';
+      if (p === '/demo/notes') return html(res, '<!doctype html><title>Notes</title><img src="/demo/bean.png" alt="">' + ['keys.js', 'app.js', 'extra.js', 'again.js', 'head.js', 'lost.js', 'page.js', 'plain.js'].map((x) => '<script src="/demo/notes/' + x + '"></script>').join(''));
+      if (p === '/demo/notes/keys.js') return text(res, 'step();\n'.repeat(299) + 'let pay = "' + FAKE.stripe + '";\n\nlet password = "' + FAKE.word + '";\n', js);
+      if (p === '/demo/notes/app.js') return text(res, 'window.app = 1;\n//# sourceMappingURL=app.js.map', js);
+      if (p === '/demo/notes/app.js.map')
+        return map({
+          'webpack://shop/./src/index.ts': 'let app;',
+          [pnpm('pair@1.0.0', 'pair')]: 'one',
+          [pnpm('pair@2.1.0', 'pair')]: 'two',
+          [pnpm('@kit+ui@0.2.6_a@1.0.0', '@kit/ui')]: 'ui',
+          [pnpm('@kit+ui@0.2.6_b@1.0.0', '@kit/ui')]: 'ui',
+          'webpack://shop/./node_modules/twin/index.js': 'twin',
+          'webpack://shop/./node_modules/odd/a.js': 'a',
+          'webpack://shop/./node_modules/twin/node_modules/odd/b.js': 'b',
+          'webpack://shop/./node_modules/single/index.js': 'single',
+        });
+      if (p === '/demo/notes/extra.js') return text(res, 'window.extra = 1;\n//# sourceMappingURL=extra.js.map', js);
+      if (p === '/demo/notes/extra.js.map') return map({ 'webpack://shop/./node_modules/twin/index.js': 'twin' });
+      if (p === '/demo/notes/again.js') return text(res, 'window.extra = 2;\n//# sourceMappingURL=extra.js.map', js);
+      if (p === '/demo/notes/head.js') {
+        res.setHeader('SourceMap', 'extra.js.map');
+        return text(res, 'window.head = 1;', js);
+      }
+      if (p === '/demo/notes/lost.js') return text(res, 'window.lost = 1;\n//# sourceMappingURL=lost.js.map', js);
+      if (p === '/demo/notes/lost.js.map') return notesLost++ ? map({ 'webpack://shop/./node_modules/single/index.js': 'single' }) : void setTimeout(() => text(res, 'gone', 'text/plain', 404), 1500);
+      if (p === '/demo/notes/page.js') return text(res, 'window.page = 1;\n//# sourceMappingURL=page.js.map', js);
+      if (p === '/demo/notes/page.js.map') return html(res, '<!doctype html><title>Shop</title>');
+      if (p === '/demo/notes/plain.js') return text(res, 'window.plain = 1;', js);
+    }
     // Sources tab, search: a minified file, one that is not UTF-8, one of another site, one too big, one missing,
     // three that a bad pattern never finishes, and a frame. "needle" is in most of them.
     if (p.startsWith('/demo/find')) {
@@ -495,6 +531,8 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p === '/demo/find-many') return html(res, '<!doctype html><title>Many</title>' + Array.from({ length: 12 }, (_, i) => '<script src="/demo/find/many-' + i + '.js"></script>').join(''));
       if (p === '/demo/find-big') return html(res, '<!doctype html><title>Big</title>' + Array.from({ length: 30 }, (_, i) => '<script src="/demo/find/big-' + i + '.js"></script>').join(''));
       if (p === '/demo/find-more') return html(res, '<!doctype html><title>More</title>' + ['shop.js', 'keys.js', 'long.js', 'thin.js'].map((x) => '<script src="/demo/find/' + x + '"></script>').join(''));
+      // The key is in the address of the script, not in a line that is found.
+      if (p === '/demo/find-address') return html(res, '<!doctype html><title>Address</title><script src="/demo/find/thin.js?key=' + FAKE.stripe + '"></script>');
       if (p === '/demo/find/shop.js') return text(res, 'window.shop = "needle";\n//# sourceMappingURL=shop.js.map', js);
       if (p === '/demo/find/shop.js.map') {
         const map = { version: 3, sources: ['webpack://shop/./src/cart.ts', 'webpack://shop/./src/index.ts', 'webpack://shop/./lib/index.ts', 'webpack://shop/./src/gone.ts'], sourcesContent: ['type Needle = string;\nconst needle: Needle = "' + FAKE.stripe + '";\n', 'import "./cart"; // needle\n', 'export {}; // needle\n', null], names: [], mappings: 'AAAA' };

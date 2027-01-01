@@ -169,6 +169,10 @@ Not released yet.
 - Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
   or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
   the panel.
+- Sources: notes on an open file, in one line that opens. They say what in it looks like a secret, by kind
+  and line and never the value, whether its source map is there, is missing or could not be read, and which
+  packages are on the page in more than one copy, with "the same version twice" told apart from "two
+  versions". A button goes on to Bundle analysis in the Site tab.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at
@@ -254,6 +258,9 @@ Not released yet.
   reading 50 MB.
 - Sources: original files are listed only after you ask for them, and only where the site gives source maps.
   Pages of the browser itself, such as a new tab, cannot be read.
+- Sources: notes find secrets by their shape, so they can miss one or name something harmless. Packages in
+  more than one copy are found only in source maps that were read, and the maps do not always show whether
+  two copies are the same version; the note says so then.
 
 ### Development
 - `tools/ai-eval/` is the release gate for the AI features: 82 cases with known answers, an answer

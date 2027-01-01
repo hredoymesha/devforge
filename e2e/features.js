@@ -10102,12 +10102,15 @@ async function main() {
 
       // The original files.
       asked.length = 0;
+      await panel.evaluate(() => { const b = document.querySelector('#src-find-maps'); window.told = []; new MutationObserver(() => told.push(b.textContent)).observe(b, { childList: true, characterData: true, subtree: true }); });
       await panel.click('#src-find-maps');
       const reading = await settled(panel, () => document.querySelector('#src-find-maps').textContent === 'Reading 4 of 5. Click to stop.', null, 3000);
       await panel.evaluate(() => { document.querySelector('.src-hit').focus(); });
       const kept = await panel.evaluate(() => (window.row = document.activeElement).textContent);
       await settled(panel, () => srcS.scan.find.all > 5, null, 10000);
       await state('done');
+      const told = await panel.evaluate(() => [...new Set(told)].join('|'));
+      check('the button counts while it reads', [1, 2, 3].every((n) => told.includes('Reading ' + n + ' of 4.')), told);
       const full = 'shop.js 1, keys.js 3, shop/src/cart.ts 3, shop/src/index.ts 1, shop/lib/index.ts 1';
       check('one click reads them and takes them into the search, after the results that are there', reading && (await names()) === full && (await words('#src-find-maps')) === '', reading + ' ' + (await names()) + '|' + (await words('#src-find-maps')));
       check('those rows stay as they are, with the keyboard on one', await panel.evaluate((t) => window.row.isConnected && document.activeElement === window.row && window.row.textContent === t, kept));
@@ -10129,26 +10132,32 @@ async function main() {
       await panel.selectOption('#src-kind', '');
 
       // The results as a file.
+      // Without the dialog the file is taken all the same, so that the checks on it can say what is wrong.
+      const guard = () => panel.waitForSelector('.guard-dialog', { timeout: 5000 }).then(() => true, () => false);
       const save = async (format, choice) => {
-        const [dl] = await Promise.all([panel.waitForEvent('download'), panel.click('#src-find-' + format).then(() => panel.click('#guard-' + choice, { timeout: 5000 }))]);
-        return { name: dl.suggestedFilename(), text: fs.readFileSync(await dl.path(), 'utf8') };
+        const file = panel.waitForEvent('download', { timeout: 10000 }).catch(() => null);
+        await panel.click('#src-find-' + format);
+        const asks = await guard();
+        if (asks) await panel.click('#guard-' + choice);
+        const dl = await file;
+        return { asks, name: dl ? dl.suggestedFilename() : '', text: dl ? fs.readFileSync(await dl.path(), 'utf8') : '' };
       };
+      const parse = (t) => { try { return JSON.parse(t); } catch (_) { return { files: [], secretsCheck: { found: [] } }; } };
       await look('needle');
       await panel.click('#src-find-md');
-      await panel.waitForSelector('.guard-dialog', { timeout: 5000 });
-      const dialog = await panel.textContent('.guard-dialog');
+      const dialog = (await guard()) ? await panel.textContent('.guard-dialog') : 'no dialog';
       check('the Secrets check asks first, and names kind, file and line only', /found 3 values that look like secrets, in 2 files/.test(dialog) && /Stripe live secret key · shop\/src\/cart\.ts · line 2/.test(dialog) && !bits(dialog).length && !(await panel.locator('#guard-omit').count()), dialog);
       let saved = 0;
       panel.on('download', () => saved++);
-      await panel.click('#guard-cancel');
+      if (dialog !== 'no dialog') await panel.click('#guard-cancel');
       await panel.waitForTimeout(400);
-      check('Cancel saves nothing', saved === 0 && !(await panel.locator('.guard-dialog').count()));
+      check('Cancel saves nothing', dialog !== 'no dialog' && saved === 0 && !(await panel.locator('.guard-dialog').count()));
       const md = await save('md', 'mask');
-      check('masked Markdown holds no part of a key, not even of one that is cut off', !bits(md.text).length && /3 values that look like secrets were replaced/.test(md.text) && /- Line 2: `const needle: Needle = "\[REDACTED:stripe-secret\]/.test(md.text), md.text);
+      check('masked Markdown holds no part of a key, not even of one that is cut off', md.asks && !bits(md.text).length && /3 values that look like secrets were replaced/.test(md.text) && /- Line 2: `const needle: Needle = "\[REDACTED:stripe-secret\]/.test(md.text), md.text);
       check('it has the page, the search and every result', /^# Search results\n/.test(md.text) && md.text.includes('- Page: `' + site + 'find-more`') && md.text.includes('- Searched for: `needle`') && (md.text.match(/^- Line /gm) || []).length === 9 && md.text.includes('## `shop/lib/index.ts`') && md.text.includes('``let needle3 = `a`;``'), md.text);
       check('the name of the file says what it is', /^search-127-0-0-1-[\dT-]+\.md$/.test(md.name), md.name);
-      const json = JSON.parse((await save('json', 'mask')).text);
-      check('masked JSON is the same in JSON', json.kind === 'devforge-search-results' && json.results === 9 && json.files.flatMap((f) => f.listed).length === 9 && json.secretsCheck.found.length === 3 && !bits(JSON.stringify(json)).length, JSON.stringify(json).slice(0, 900));
+      const json = parse((await save('json', 'mask')).text);
+      check('masked JSON is the same in JSON', json.kind === 'devforge-search-results' && json.results === 9 && json.files.flatMap((f) => f.listed).length === 9 && (json.secretsCheck || { found: [] }).found.length === 3 && !bits(JSON.stringify(json)).length, JSON.stringify(json).slice(0, 900));
       const whole = await save('json', 'keep');
       check('kept, the values stay and the file warns', whole.text.includes(stripe) && /3 values that look like secrets are still in this file\. Treat it as sensitive\./.test(whole.text), whole.text.slice(0, 900));
       await look('Zebra');
@@ -10261,6 +10270,181 @@ async function main() {
       check('the keyboard goes to the button before it', await panel.evaluate(() => document.activeElement.id === 'src-find-back'));
       await panel.waitForTimeout(900);
       check('and the results stay', /^shop\.js 1, keys\.js 3/.test(await names()) && (await words('#src-find-said')).includes(' results in '), (await names()) + (await words('#src-find-said')));
+
+      // A key in the address of a file, outside the pieces that were found.
+      await target.goto(site + 'find-address');
+      await listed('/demo/find-address');
+      await look('zebra');
+      for (const format of ['md', 'json']) {
+        const file = await save(format, 'mask');
+        check('a key in the address of a file is masked too (' + format + ')', file.asks && /thin\.js\?key=\[REDACTED:stripe-secret\]/.test(file.text) && !bits(file.text).length, file.asks + ' ' + file.text.slice(0, 700));
+      }
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+      await target.close();
+    }
+    if (run('SourcesNotes')) {
+      // Sources tab: what it says about one open file: possible secrets, its source map, and packages that are on
+      // the page in more than one copy.
+      const { FAKE } = require('./fixtures.js');
+      const site = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'notes');
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const words = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); return e && e.checkVisibility() ? e.innerText.replace(/\s*\n\s*/g, '|') : ''; }, sel);
+      const sum = () => words('#src-notes-sum');
+      const says = async (want) => (await settled(panel, (x) => { const e = document.querySelector('#src-notes-sum'); return !!e && e.checkVisibility() && e.textContent === x; }, want, 5000)) && (await sum()) === want;
+      const press = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); if (e) e.click(); }, sel);
+      const list = async () => { if (await panel.isVisible('#src-back')) await panel.click('#src-back'); };
+      const open = async (name) => {
+        await list();
+        await panel.fill('#src-filter', name);
+        await panel.locator('#src-tree .src-file', { hasText: name }).first().click();
+        await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-row'), null, 8000);
+      };
+      const secret = (text, all) => Array.from({ length: text.length - 3 }, (_, i) => text.slice(i, i + 4)).filter((x) => all.includes(x));
+      const stripe = FAKE.stripe.slice(8);
+      const parts = (all) => [...secret(stripe, all), ...secret(FAKE.word, all)];
+      // All there is in the panel's page: text, attributes, and what the fields hold.
+      const dom = () => panel.evaluate(() => document.documentElement.outerHTML + [...document.querySelectorAll('input, textarea')].map((e) => e.value).join('\n'));
+
+      await panel.evaluate(() => show('sources'));
+      await settled(panel, () => srcS.scan && srcS.scan.page.endsWith('/demo/notes') && document.querySelector('#src-tree .src-row') && !document.querySelector('#src-list .spin'), null, 10000);
+
+      // Secrets, and a file without a source map.
+      await open('keys.js');
+      check('one line over the code says what is known about the file', await says('Notes: 2 possible secrets · source map missing'), await sum());
+      check('the rest opens on a click', (await words('#src-notes-secrets')) === '' && (await press('#src-notes-sum'), (await words('#src-notes-secrets')) !== ''), await words('#src-notes'));
+      check('each secret has its kind, its line and no more than the start all such keys have', (await words('#src-notes-secrets')) === '2 places look like a secret:|Stripe live secret key, line 300: sk_live_…|hard-coded credential-like value, line 302', await words('#src-notes-secrets'));
+      const shown = await dom();
+      check('no four characters of a key are anywhere in the panel', /line 302/.test(shown) && !parts(shown).length, /line 302/.test(shown) + ' ' + parts(shown).join());
+      check('a file without a source map says so', (await words('#src-notes-map')) === 'Source map: missing. Neither the file nor its server names one.', await words('#src-notes-map'));
+      check('and then there is nothing to say about packages', !!(await sum()) && (await words('#src-notes-packs')) === '', await words('#src-notes-packs'));
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      check('pretty-printed, it says whose lines these are', /\|Lines are those of the file as it came\.$/.test(await words('#src-notes-secrets')) && /line 300/.test(await words('#src-notes-secrets')), await words('#src-notes-secrets'));
+      await panel.click('#src-pretty');
+      await panel.evaluate(() => { window.clips = []; navigator.clipboard.writeText = async (t) => void window.clips.push(t); });
+      await panel.click('#src-copy');
+      await panel.click('#guard-mask', { timeout: 5000 });
+      await settled(panel, () => window.clips.length, null, 3000);
+      const copied = await panel.evaluate(() => window.clips.join());
+      check('a masked copy of the file holds none of it, and no notes', /REDACTED:stripe-secret/.test(copied) && !parts(copied).length && !/possible secrets/.test(copied) && !!(await sum()), copied.slice(-200));
+
+      // Before the source maps are read.
+      await open('app.js');
+      check('the notes stay open for the next file', (await words('#src-notes-map')) !== '');
+      check('a file that names a source map says it is there and how to read it', (await says('Notes: no secrets found · source map there')) && (await words('#src-notes-map')) === 'Source map: there, not read yet. Read it under Original sources in the list.', (await sum()) + '|' + (await words('#src-notes-map')));
+      check('no secret is said too', (await words('#src-notes-secrets')) === 'No secrets found.', await words('#src-notes-secrets'));
+      check('packages wait for the maps', (await words('#src-notes-packs')) === 'Packages: not checked yet. That takes the source maps.', await words('#src-notes-packs'));
+      await open('head.js');
+      check('a source map that only the server names counts too', await says('Notes: no secrets found · source map there'), await sum());
+      await open('notes');
+      check('the page itself gets no note on a source map', (await says('Notes: no secrets found')) && (await words('#src-notes-map')) === '', (await sum()) + '|' + (await words('#src-notes-map')));
+
+      // While they are read, and after.
+      await list();
+      await panel.fill('#src-filter', '');
+      await panel.evaluate(() => { const r = document.querySelector('#src-tree .src-maps'); if (r.getAttribute('aria-expanded') === 'false') r.click(); });
+      await panel.click('#src-tree .src-ask');
+      await open('lost.js');
+      const during = await settled(panel, () => { const e = document.querySelector('#src-notes-map'); return !!e && e.textContent === 'Source map: there, being read.'; }, null, 3000);
+      await open('app.js');
+      const early = await panel.evaluate(() => srcS.scan.maps.busy + ' ' + srcS.scan.maps.list.some((m) => m.name === 'app.js' && m.state === 'read') + ' ' + ['sum', 'packs', 'bundle'].map((x) => { const e = document.querySelector('#src-notes-' + x); return e && e.checkVisibility() ? e.textContent : ''; }).join('|'));
+      check('until the last map is in, nothing is said about packages', /^true true Notes: [^|]*source map there\|Packages: not checked yet\. That takes the source maps\.\|$/.test(early), early);
+      await open('lost.js');
+      await settled(panel, () => srcS.scan.maps && !srcS.scan.maps.busy, null, 10000);
+      check('a file that is open hears of its map at once', during && (await words('#src-notes-map')) === 'Source map: could not be read (HTTP 404).', during + ' ' + (await words('#src-notes-map')));
+      check('the line over the code says it too', await says('Notes: no secrets found · source map could not be read'), await sum());
+      await open('page.js');
+      check('a web page in place of a map has its own reason', (await words('#src-notes-map')) === 'Source map: could not be read (what came is not a source map).', await words('#src-notes-map'));
+      check('without its map nothing is said about packages', !!(await sum()) && (await words('#src-notes-packs')) === '', await words('#src-notes-packs'));
+      await open('app.js');
+      check('a map that was read', (await says('Notes: no secrets found · source map there · 4 packages in more than one copy')) && (await words('#src-notes-map')) === 'Source map: there, with 9 original files.', (await sum()) + '|' + (await words('#src-notes-map')));
+      const packs = await panel.evaluate(() => [...document.querySelectorAll('#src-notes-packs li')].map((e) => e.firstChild.textContent));
+      check('two versions are told from the same version twice, and from what is not known', packs.join('|') === '@kit/ui: the same version twice, 0.2.6.|odd: 2 copies. The source maps do not show whether the versions differ.|pair: two versions, 1.0.0 and 2.1.0.|twin: the same version twice, as far as the 1 file in both copies shows.', packs.join('|'));
+      const twin = await panel.evaluate(() => { const e = [...document.querySelectorAll('#src-notes-packs li')].pop(); return e ? e.innerText : ''; });
+      check('each copy has its file and its folder', /\napp\.js: shop\/node_modules\/twin\nextra\.js: shop\/node_modules\/twin$/.test(twin), twin);
+      await open('extra.js');
+      check('a file gets only the packages it holds', (await says('Notes: no secrets found · source map there · 1 package in more than one copy')) && /twin/.test(await words('#src-notes-packs')) && !/pair/.test(await words('#src-notes-packs')), await words('#src-notes-packs'));
+      await open('again.js');
+      check('so does a second file that names the same map', (await says('Notes: no secrets found · source map there · 1 package in more than one copy')) && (await words('#src-notes-map')) === 'Source map: there, with 1 original file.', (await sum()) + '|' + (await words('#src-notes-map')));
+      await open('index.js');
+      const own = await panel.evaluate(() => srcS.view.file.path);
+      check('an original file says it of its own package', /@kit\/ui/.test(own) && (await words('#src-notes-map')) === '' && /@kit\/ui: the same version twice/.test(await words('#src-notes-packs')) && !/twin|pair/.test(await words('#src-notes-packs')), own + ' ' + (await words('#src-notes-packs')));
+      await open('index.ts');
+      check('and your own file nothing', (await says('Notes: no secrets found')) && (await words('#src-notes-packs')) === '', (await sum()) + (await words('#src-notes-packs')));
+
+      // The map that was gone is asked for again.
+      await list();
+      await panel.fill('#src-filter', '');
+      await panel.evaluate(() => [...document.querySelectorAll('#src-tree .src-map')].find((r) => /lost\.js/.test(r.textContent)).click());
+      await settled(panel, () => srcS.scan.maps.list.some((m) => m.name === 'lost.js' && m.state === 'read'), null, 5000);
+      await open('lost.js');
+      check('a map that is read later counts for the packages', (await says('Notes: no secrets found · source map there · 1 package in more than one copy')) && /single: the same version twice/.test(await words('#src-notes-packs')), (await sum()) + '|' + (await words('#src-notes-packs')));
+
+      // A file that is not text.
+      await list();
+      await panel.fill('#src-filter', 'bean.png');
+      await panel.locator('#src-tree .src-file', { hasText: 'bean.png' }).first().click();
+      await settled(panel, () => srcS.view && srcS.view.got, null, 5000);
+      const bare = await panel.evaluate(() => ['#src-notes', '#src-seek', '#src-pretty', '#src-copy', '#src-save'].filter((x) => { const e = document.querySelector(x); return e && e.checkVisibility(); }).join());
+      check('a picture has no notes and no field to find a text in', bare === '#src-save', bare);
+
+      // The way to Bundle analysis.
+      await open('app.js');
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab and back keeps the notes', (await says('Notes: no secrets found · source map there · 5 packages in more than one copy')) && /pair/.test(await words('#src-notes-packs')), await sum());
+      check('the code keeps its room under open notes', !!(await sum()) && (await panel.evaluate(() => { const [a, b] = ['#src-notes', '#src-code'].map((x) => document.querySelector(x) && document.querySelector(x).getBoundingClientRect()); return !!a && a.height <= 260 && b.height >= 150 && b.top >= a.bottom && b.bottom <= innerHeight; })), await panel.evaluate(() => ['#src-notes', '#src-code'].map((x) => JSON.stringify(document.querySelector(x) && document.querySelector(x).getBoundingClientRect())).join()));
+      await press('#src-notes-bundle');
+      check('the button goes to Bundle analysis in the Site tab', await settled(panel, () => { const e = document.querySelector('#site-bundle-zip'); return DF.state.tab === 'site' && document.activeElement === e && e.getBoundingClientRect().bottom <= innerHeight && e.getBoundingClientRect().top >= 0; }, null, 3000), await panel.evaluate(() => DF.state.tab + ' ' + document.activeElement.id));
+
+      // When the check of a file does not come back.
+      await panel.evaluate(() => show('sources'));
+      const turn = async (answer) => {
+        await panel.evaluate((a) => { window.realWork = window.realWork || window.codeWork; window.codeWork = (job, done, file) => { if (!file) return window.realWork(job, done); setTimeout(() => done(a), 50); return () => {}; }; }, answer);
+        await open('keys.js');
+        const got = [await says('Notes: secrets not checked · source map missing'), await words('#src-notes-secrets')].join(' ');
+        await panel.evaluate(() => { window.codeWork = window.realWork; });
+        return got;
+      };
+      const late = [await turn({ slow: true }), await turn({ failed: true })];
+      check('a check that takes too long or breaks is not called clean', late.join('|') === 'true Secrets: not checked. It took too long.|true Secrets: not checked. The check did not work on this file.', late.join('|'));
+      await open('plain.js');
+      check('the next file is checked again', await says('Notes: no secrets found · source map missing'), await sum());
+      await open('keys.js');
+      await says('Notes: 2 possible secrets · source map missing');
+      await panel.evaluate(() => { window.before = srcS.view.got; });
+      await panel.click('#src-reload');
+      const anew = await settled(panel, () => srcS.view.got !== window.before && !!srcS.view.got.found, null, 5000);
+      check('so is a file that is read again', anew && await says('Notes: 2 possible secrets · source map missing'), await sum());
+      // The page no longer gives the file.
+      await panel.evaluate(() => { window.realFetch = window.fetchPageFile; window.fetchPageFile = async () => { throw new Error('HTTP 500'); }; document.querySelector('#src-reload').click(); });
+      await settled(panel, () => document.querySelector('#src-body .sev-error'), null, 5000);
+      const gone = await panel.evaluate(() => { const e = document.querySelector('#src-notes'); return (e ? e.hidden : 'no notes') + ' ' + document.querySelector('#src-body').textContent; });
+      check('when the file cannot be read again its old notes go', gone === 'true The file could not be read: HTTP 500', gone);
+      await panel.evaluate(() => { window.fetchPageFile = window.realFetch; document.querySelector('#src-reload').click(); });
+      check('and come back with it', await says('Notes: 2 possible secrets · source map missing'), await sum());
+      await panel.evaluate(() => { srcS.view.got.found = Array.from({ length: 1060 }, (_, i) => ({ label: 'GitHub token', line: i + 1, prefix: '' })); srcS.tell(true); });
+      const many = await panel.evaluate(() => { const li = [...document.querySelectorAll('#src-notes-secrets li')]; return li.length + ' ' + (li.pop() || {}).textContent + ' ' + (document.querySelector('#src-notes-sum') || {}).textContent; });
+      check('of very many the first 50 are listed', many === '51 and 1,010 more Notes: 1,060 possible secrets · source map missing', many);
+      await panel.evaluate(() => { window.ended = 0; window.codeWork = (job, done, file) => (file ? () => void window.ended++ : window.realWork(job, done)); });
+      await open('extra.js');
+      const next = await panel.evaluate(() => { const row = [...document.querySelectorAll('#src-tree .src-file')].find((r) => /extra\.js/.test(r.textContent)); const was = (document.querySelector('#src-notes') || {}).hidden; document.querySelector('#src-back').click(); const ended = window.ended; row.click(); return [was, ended, !srcS.view.got, (document.querySelector('#src-notes') || {}).hidden].join(); });
+      check('closing a file ends its check, and the notes wait for the next one', next === 'false,1,true,true', next);
+      await settled(panel, () => !!srcS.view.got, null, 5000);
+      await panel.evaluate(() => { window.ended = 0; window.fetchPageFile = async () => { throw new Error('HTTP 500'); }; document.querySelector('#src-reload').click(); });
+      await settled(panel, () => document.querySelector('#src-body .sev-error'), null, 5000);
+      const lost = await panel.evaluate(() => window.ended);
+      await panel.evaluate(() => { window.fetchPageFile = window.realFetch; document.querySelector('#src-reload').click(); });
+      check('so does a file that cannot be read again', lost === 1, String(lost));
+      await panel.evaluate(() => { window.codeWork = window.realWork; });
+      await settled(panel, () => srcS.view.got && !(document.querySelector('#src-notes') || { hidden: true }).hidden, null, 5000);
+      const stored = JSON.stringify(await panel.evaluate(async () => [await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }]));
+      check('nothing of it is stored', !!(await sum()) && !/possible secret|sk_live|src-notes/.test(stored) && !parts(stored).length, stored.slice(0, 200));
       check('no page errors', errors.length === 0, errors.join(' | '));
       await panel.close();
       await target.close();
@@ -10279,19 +10463,21 @@ async function main() {
       const log = (r) => /^http/.test(r.url()) && asked.push(r.url().replace(/^http:\/\/|:\d+/g, ''));
       target.on('request', log);
       panel.on('request', log);
-      // Every worker is counted, and whether it was ended.
+      // Every worker is counted, and whether it was ended. Those for the notes on a file are counted apart.
       const watch = (p) => p.evaluate(() => {
         window.refused = [];
         document.addEventListener('securitypolicyviolation', (e) => window.refused.push(e.violatedDirective));
         const Real = window.Worker;
         window.made = [];
+        window.noted = [];
         window.Worker = class extends Real {
-          constructor(...a) { super(...a); made.push(this); }
+          constructor(...a) { super(...a); (String(a[0]).endsWith('/noteworker.mjs') ? window.noted : window.made).push(this); }
           terminate() { this.over = true; super.terminate(); }
         };
       });
       await watch(panel);
       const workers = () => panel.evaluate(() => window.made.length + ',' + window.made.filter((w) => !w.over).length);
+      const noteWorkers = () => panel.evaluate(() => window.noted.length + ',' + window.noted.filter((w) => !w.over).length);
       await panel.evaluate(() => show('sources'));
       await wait('/demo/view/min.js');
       const pick = (what, p = panel) => p.evaluate((w) => [...document.querySelectorAll('.src-file')].find((x) => { const n = x.querySelector('.src-name'); return n.title.endsWith(w) || n.textContent === w; }).click(), what);
@@ -10365,6 +10551,7 @@ async function main() {
       check('each piece of work has a worker of its own, and none is left', (await workers()) === '4,0', await workers());
       await tick();
       check('what was done once is not done again', (await workers()) === '4,0', await workers());
+      check('the notes take one more each time a file is opened, none for pretty print, and it ends too', (await noteWorkers()) === '3,0', await noteWorkers());
       await back();
       const json = await open('/view/min.json');
       check('the choice stays for the next file, and JSON keeps every digit', json.pretty && json.rows.join('\n') === ['1|{', '2|  "big": 12345678901234567890,', '3|  "list": [1, 2, 3],', '4|  "o": {', '5|    "k": "v, w"', '6|  },', '7|  "big": null', '8|}'].join('\n') && json.lit.name.join() === '"big","list","o","k","big"' && json.lit.string.join() === '"v, w"', json.rows.join('\n') + JSON.stringify(json.lit));
@@ -10431,7 +10618,7 @@ async function main() {
 
       // Work that is not wanted any more is stopped.
       await back();
-      const hold = (how) => panel.evaluate((how) => { window.made.length = 0; const Real = window.Worker; window.Worker = class extends Real { postMessage(m) { if (how === 'never') return; if (how === 'fails') return setTimeout(() => this.onerror(new Event('error'))); super.postMessage(m); } }; window.unhold = () => (window.Worker = Real); }, how);
+      const hold = (how) => panel.evaluate((how) => { window.made.length = 0; window.noted.length = 0; const Real = window.Worker; window.Worker = class extends Real { postMessage(m) { if (how === 'never') return; if (how === 'fails') return setTimeout(() => this.onerror(new Event('error'))); super.postMessage(m); } }; window.unhold = () => (window.Worker = Real); }, how);
       const free = () => panel.evaluate(() => window.unhold());
       await hold('never');
       await pick('/view/min.css');
@@ -10454,6 +10641,7 @@ async function main() {
       await target.goto(base + 'sources');
       await settled(panel, () => srcS.view === null, null, 8000);
       stops.page = await workers();
+      check('the same ends the work for the notes', (await noteWorkers()) === '3,0', await noteWorkers());
       check('switching it off, closing the file, another DevForge tab and another page end the work', JSON.stringify(stops) === '{"off":"3,1,false","back":"3,0","tab":"4,0","again":"5,1","page":"5,0"}', JSON.stringify(stops));
       await target.goBack();
       await wait('/demo/view/min.css');

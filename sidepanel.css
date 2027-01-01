@@ -489,6 +489,9 @@ h2 {
   flex-wrap: wrap;
   margin: var(--s2) 0;
 }
+.row[hidden] {
+  display: none;
+}
 .row.center {
   justify-content: center;
 }
@@ -836,6 +839,25 @@ th.sortable:hover {
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+#src-notes {
+  flex: none;
+}
+#src-notes-all {
+  max-height: min(160px, 25vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#src-notes-all > div {
+  margin-top: var(--s1);
+}
+#src-notes ul {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+#src-notes li .mono {
+  color: var(--mut);
+  font-size: 11px;
 }
 #src-pieces.off {
   visibility: hidden;

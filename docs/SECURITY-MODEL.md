@@ -59,8 +59,8 @@ an extension, so host-name checks and the redirect rule do not catch it.
   The browser refuses a plain string at an HTML or script-URL sink (`innerHTML`, `srcdoc`, `DOMParser`,
   `<script src>`). Two named policies exist (`lib/trusted.js`): `devforge-html` for the sandboxed Recreate
   preview and Site's HTML rewrite, and `devforge-url`, which accepts only a relative path: a saved file,
-  or the worker of the Sources tab. The manifest lists those two names and no others. The worker makes no
-  policy of its own. It gets the text of the open file as a message, never runs it, and has no access to
+  or a worker of the Sources tab. The manifest lists those two names and no others. The workers make no
+  policy of their own. They get the text of a file as a message, never run it, and have no access to
   the page or to extension APIs. `test/trusted.test.js` fails if a file writes to a sink, and every
   browser suite records Trusted Types violations. Only the Playground
   sandbox page allows `eval`, and it runs on an opaque origin with no extension APIs. It accepts a run
@@ -76,7 +76,9 @@ an extension, so host-name checks and the redirect rule do not catch it.
   agent and the Site rewrite) guard against catastrophic backtracking and against unsafe output.
 - Exports (ZIPs, single files, AI prompts) are checked for credential-like values before they are saved
   (`lib/exportguard.js`). Matches are masked, kept with a warning or left out, as the user chooses. The
-  check is on shape and is not a guarantee.
+  check is on shape and is not a guarantee. The notes on an open file in the Sources tab use the same check.
+  Its worker hands back only the kind, the line and the start all keys of that kind share (such as `AIza`),
+  never a part of the value itself.
 - Network data is redacted by default (`lib/safe.js`). Keys are matched by word, so `authToken` and
   `client_secret` are masked while `author` is not. CSV exports neutralise spreadsheet formulas.
 
