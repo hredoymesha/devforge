@@ -9420,6 +9420,13 @@ async function main() {
       await settled(panel, () => document.querySelector('#src-list .sev-error'), null, 8000);
       await go('typescript');
       check('on a page DevForge cannot read it shows why', await panel.isVisible('#src-list .sev-error'));
+      await target.goto(base + 'save');
+      await at('/save');
+      await panel.fill('#src-filter', 'gone');
+      const missing = await settled(panel, () => [...document.querySelectorAll('#src-tree .sev-error')].some((x) => x.textContent === '404'), null, 4000);
+      const withMissing = await go('source save zip');
+      check('and on a page with a file that was not found it goes there all the same', missing && / \| src-save-all$/.test(withMissing), missing + withMissing);
+      await panel.fill('#src-filter', '');
       await target.goto(base + 'orig-slow');
       await at('/orig-slow');
       await look();

@@ -1231,7 +1231,7 @@ async function goInSources(find) {
   if (srcS.scan && srcS.scan.find) endFind(srcS.scan.find);
   if (srcS.scan) srcS.scan.find = null;
   show('sources');
-  for (let i = 0; i < 100 && DF.state.tab === 'sources' && !$('#src-list .sev-error'); i++) {
+  for (let i = 0; i < 100 && DF.state.tab === 'sources' && !$('#src-list .card.sev-error'); i++) {
     const el = find();
     if (el) return el.focus();
     await new Promise((r) => setTimeout(r, 100));
