@@ -655,6 +655,108 @@ async function main() {
 
     /* ---------- network: OpenAPI and types export ---------- */
     console.log('\nNetwork: OpenAPI and types export');
+    if (run('WorkspaceLimits')) {
+      // What is saved can be listed and opened again. What cannot is refused, and nothing says "Saved".
+      const { panel, errors } = await openPanel(env, vuln);
+      const MAX = 25e6;
+      const pid = await panel.evaluate(async () => {
+        for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id);
+        window.said = [];
+        const real = window.toast;
+        window.toast = (text, ...x) => { window.said.push(text); real(text, ...x); };
+        return (DF.state.project = (await DFStore.createProject('Limits')).id);
+      });
+      // Saves as a button does: its error is shown, and it can be read in the status line.
+      const save = (title, size, extra = {}) => panel.evaluate(async ([title, size, extra]) => {
+        window.said.length = 0;
+        const why = await saveToWorkspace('note', title, { text: 'x'.repeat(size) }, extra).then(() => '', (e) => e.message);
+        const listed = (await DFStore.listItems(DF.state.project)).filter((it) => it.title === title);
+        return { why, said: window.said.join('|'), stored: (await DFStore.rawItems()).length, listed: listed.length, size: listed[0] ? listed[0].payload.text.length : 0 };
+      }, [title, size, extra]);
+      const TOO = 'It is larger than 25 MB, so nothing was saved.';
+      const big = await save('Big', 26e6);
+      check('an item over 25 MB is refused and says so', big.why === TOO && !big.said && !big.stored, JSON.stringify(big));
+      // What the rest of the item weighs, see DFStored.weight.
+      const rest = await panel.evaluate(async () => { const it = await saveToWorkspace('note', 'Full', { text: '' }); const n = DFStored.weight(it, 1e9); await DFStore.deleteItem(it.id); return n; });
+      const full = await save('Full', MAX - rest);
+      check('one of exactly 25 MB is saved, listed and opened', !full.why && full.said === 'Saved to workspace: Full' && full.listed === 1 && full.size === MAX - rest, JSON.stringify(full));
+      const over = await save('Over', MAX - rest + 1);
+      check('and one character more is not', over.why === TOO && over.stored === 1 && !over.listed, JSON.stringify(over));
+      const id = (await panel.evaluate(async () => (await DFStore.listItems(DF.state.project))[0])).id;
+      const again = await save('Full', MAX, { id });
+      check('an item that grew too large leaves the saved one as it was', again.why === TOO && again.listed === 1 && again.size === MAX - rest, JSON.stringify(again));
+      const scan = await panel.evaluate(async (big) => {
+        DF.state.settings.autoSaveScans = true;
+        await secAutoSave({ version: 2, id: 'big-scan-01', target: 'http://127.0.0.1/', scannedAt: new Date().toISOString(), findings: [], note: 'x'.repeat(big) });
+        return [!!SEC.autoSaved, SEC.autoSaveNote];
+      }, MAX);
+      check('a security report is no exception', scan[0] === false && scan[1] === 'Not saved automatically: ' + TOO, scan.join());
+      const none = await panel.evaluate((project) => DFStore.saveItem({ kind: 'note', title: 'x', payload: 1 }).then(() => 'saved', (e) => e.message + '|' + project), pid);
+      check('nor is an item that no list could show for another reason', /^It does not belong to a project, so nothing was saved\./.test(none), none);
+
+      // The browser takes the item and then finds that there is no room for it.
+      const room = await panel.evaluate(async () => {
+        const real = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...x) { const r = real.apply(this, x); r.addEventListener('success', () => r.transaction.abort()); return r; };
+        window.said.length = 0;
+        const why = await saveToWorkspace('note', 'No room', { text: 'x' }).then(() => '', (e) => e.message);
+        IDBObjectStore.prototype.put = real;
+        return [why, window.said.join(), (await DFStore.rawItems()).filter((it) => it.title === 'No room').length];
+      });
+      check('what the browser could not write down is not called saved', !!room[0] && !room[1] && room[2] === 0, room.join('|'));
+      await panel.evaluate(async (x) => DFStore.deleteItem(x), id);
+
+      // A sealed item is about a third larger.
+      await save('Nineteen', 19e6);
+      await save('Small', 10);
+      await panel.evaluate(async () => { await DFOwnerSession.workspaceInit(); await DFOwnerSession.setup('correct horse battery staple'); show('owner'); });
+      await panel.waitForSelector('#owner-ws-enable');
+      panel.once('dialog', (d) => d.accept());
+      await panel.evaluate(() => { window.said.length = 0; document.querySelector('#owner-ws-enable').click(); });
+      await settled(panel, () => (document.querySelector('#owner-ws-msg') || {}).textContent || window.said.length, null, 30000);
+      await settled(panel, () => document.querySelector('#owner-ws-disable'), null, 5000);
+      const state = () => panel.evaluate(async () => ({ msg: (document.querySelector('#owner-ws-msg') || {}).textContent, said: window.said.join('|'), items: (await DFStore.listItems(DF.state.project)).map((i) => i.title + ' ' + !!i.locked).sort().join(), raw: (await DFStore.rawItems()).map((r) => !!r.sealed + ' ' + (r.title || '')).sort().join() }));
+      const on = await state();
+      check('an item that would be too large once it is encrypted stays as it is, and is named', on.raw === 'false Nineteen,true ' && on.items === 'Nineteen false,Small false' && on.msg === '1 item was not encrypted, because it would be larger than 25 MB then: Nineteen. It is still stored as plain data.' && !/now encrypted/.test(on.said), JSON.stringify(on));
+      const sealed = await save('Sealed', 19e6);
+      check('a new one is measured after it was encrypted', sealed.why === 'Encrypted, it is larger than 25 MB, so nothing was saved.' && !sealed.listed && !sealed.said, JSON.stringify(sealed));
+      const fits = await save('Fits', 18e6);
+      check('one that fits is saved sealed and opens', !fits.why && fits.listed === 1 && fits.size === 18e6 && (await panel.evaluate(async () => (await DFStore.rawItems()).filter((r) => r.sealed).length)) === 2, JSON.stringify(fits));
+      const change = await panel.evaluate(async () => {
+        ownerChangeNotice = '';
+        await DFOwnerSession.changePassphrase('correct horse battery staple', 'purple giraffe window lantern', null, (r) => { window.left = r.left; });
+        return [window.left.join(), (await DFStore.rawItems()).filter((r) => !r.sealed).map((r) => r.title).join(), (await DFStore.listItems(DF.state.project)).length];
+      });
+      check('a change of the passphrase names it too, and all are there', change.join('|') === 'Nineteen|Nineteen|3', change.join('|'));
+      await panel.evaluate(() => show('owner'));
+      await panel.waitForSelector('#owner-change-go', { state: 'attached' });
+      await panel.evaluate(() => { for (const [id, v] of [['#owner-cur', 'purple giraffe window lantern'], ['#owner-new', 'correct horse battery staple'], ['#owner-new2', 'correct horse battery staple']]) document.querySelector(id).value = v; document.querySelector('#owner-change-go').click(); });
+      const told = await settled(panel, () => /still stored as plain data\.$/.test((document.querySelector('#owner-change-ok') || {}).textContent || ''), null, 30000);
+      check('and the Owner tab says so', told, await panel.evaluate(() => document.querySelector('#owner-change-ok').textContent + '|' + document.querySelector('#owner-change-msg').textContent));
+
+      // Numbers take less room in a sealed item, so it can be too large only when it is opened up again.
+      const odd = (title) => panel.evaluate(async (title) => { const before = (await DFStore.rawItems()).length; const why = await DFStore.saveItem({ project: DF.state.project, kind: 'note', title, payload: { n: new Array(1600000).fill(1), text: 'x'.repeat(12.5e6) } }).then(() => '', (e) => e.message); return [why, (await DFStore.rawItems()).length - before].join('|'); }, title);
+      const numbers = await odd('Numbers');
+      check('an item that fits only while it is encrypted is refused too', numbers === 'It is larger than 25 MB, so nothing was saved.|0', numbers);
+      // As an older version did.
+      await panel.evaluate(() => { window.rule = DFStored.item; DFStored.item = (item) => ({ ok: true, item }); });
+      await odd('Numbers');
+      await panel.evaluate(() => { DFStored.item = window.rule; });
+      const off = await panel.evaluate(async () => { const why = await DFOwnerSession.workspaceUnsealAll().then(() => '', (e) => e.message); return [why, DFOwnerSession.workspaceActive(), (await DFStore.listItems(DF.state.project)).map((i) => i.title).sort().join()].join('|'); });
+      check('one that is there already keeps the encryption on, and is not lost', off === 'It is larger than 25 MB, so nothing was saved.|true|Fits,Nineteen,Numbers,Small', off);
+      const full2 = await panel.evaluate(async () => {
+        const real = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...x) { const r = real.apply(this, x); r.addEventListener('success', () => r.transaction.abort()); return r; };
+        const why = await DFOwnerSession.workspaceSealAll().then((left) => 'left ' + left, (e) => e.message);
+        IDBObjectStore.prototype.put = real;
+        return why;
+      });
+      check('no room while the items are encrypted is an error, not an item that is too large', /^The browser has no room/.test(full2), full2);
+      await panel.evaluate(async () => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFOwnerSession.reset(); await DFStore.deleteProject(DF.state.project); DF.state.project = null; });
+      check('no page errors meanwhile', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
     if (run('Network')) {
       const api = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/`);
       await api.panel.evaluate(() => startCapture());

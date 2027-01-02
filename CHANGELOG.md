@@ -145,6 +145,10 @@ Not released yet.
   one of the new tab. The Site tab then said that the page had changed after the last scan, though it had not.
 - Site ZIP: when a site had a file and a folder at the same address (`/docs` and `/docs/a.js`), the ZIP
   could not be unpacked completely. The folder now gets a slightly different name.
+- Workspace: an item over 25 MB was called saved, but no list showed it again. It is refused now, with the
+  reason. An encrypted item is about a third larger, so turning the encryption on could hide an item of
+  19 MB. Such an item now stays as it is, and the Owner tab names it.
+- Workspace: when the disk was full, an item could be called saved although the browser had not kept it.
 
 ### Added
 - Sources, a new tab: every file the page in front is made of (the page, scripts, styles, pictures, fonts,

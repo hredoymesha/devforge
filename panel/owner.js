@@ -176,8 +176,8 @@ const DFOwnerSession = (() => {
       for (const [id, tech] of Object.entries(technical)) next.items[id] = await DFOwner.seal(key, tech);
       await chrome.storage.local.set({ [OWNER_SEALED_KEY]: next });
       if (origins) await chrome.storage.local.set({ [OWNER_ORIGINS_KEY]: await DFOwner.seal(key, origins, 'origins') });
-      if (wasWorkspace) await this.workspaceSealAll(onProgress);
-      const result = { technical: Object.keys(technical).length, origins: origins ? origins.length : 0, workspace: wasWorkspace };
+      const left = wasWorkspace ? await this.workspaceSealAll(onProgress) : [];
+      const result = { left, technical: Object.keys(technical).length, origins: origins ? origins.length : 0, workspace: wasWorkspace };
       // Before notify(): the Owner tab redraws on it, and the redrawn copy must already know the outcome.
       if (typeof onDone === 'function') onDone(result);
       arm();
@@ -271,21 +271,27 @@ const DFOwnerSession = (() => {
     },
     // Encrypts every existing item. Each one is read back and compared before its plaintext record
     // is replaced, so a failure leaves that record as it was. Items already sealed are skipped.
+    // Gives the titles of those that would be too large for the Workspace then: they stay plain.
     async workspaceSealAll(onProgress) {
       const k = need();
       await chrome.storage.local.set({ [OWNER_WORKSPACE_KEY]: { enabled: true, since: Date.now() } });
       wsActive = true;
       const raw = await DFStore.rawItems();
+      const left = [];
       let done = 0;
       for (const rec of raw) {
         if (!DFWsSeal.isSealed(rec)) {
           const sealed = await DFWsSeal.sealItem(k, rec);
           const back = await DFWsSeal.revealItem(k, sealed);
           if (DFWsSeal.canonical(back) !== DFWsSeal.canonical(rec)) throw new Error('Could not verify the encrypted copy of "' + (rec.title || rec.id) + '"; nothing was changed for it.');
-          await DFStore.putRaw(sealed);
+          await DFStore.put(sealed).catch((e) => {
+            if (e.name !== 'ItemRefusedError') throw e;
+            left.push(rec.title || rec.id);
+          });
         }
         if (onProgress) onProgress(++done, raw.length);
       }
+      return left;
     },
     // Turns encryption off and writes every item back as plain data. Needs the passphrase.
     async workspaceUnsealAll(onProgress) {
@@ -293,7 +299,7 @@ const DFOwnerSession = (() => {
       const raw = await DFStore.rawItems();
       let done = 0;
       for (const rec of raw) {
-        if (DFWsSeal.isSealed(rec)) await DFStore.putRaw(await DFWsSeal.revealItem(k, rec));
+        if (DFWsSeal.isSealed(rec)) await DFStore.put(await DFWsSeal.revealItem(k, rec));
         if (onProgress) onProgress(++done, raw.length);
       }
       await chrome.storage.local.remove(OWNER_WORKSPACE_KEY);
@@ -650,6 +656,9 @@ function ownerAccessCard() {
   );
 }
 
+const ownerLeft = (left) =>
+  !left.length ? '' : plural(left.length, 'item was', 'items were') + ' not encrypted, because ' + (left.length === 1 ? 'it' : 'they') + ' would be larger than 25 MB then: ' + left.slice(0, 3).join(', ') + (left.length > 3 ? ' and ' + (left.length - 3) + ' more' : '') + '. ' + (left.length === 1 ? 'It is' : 'They are') + ' still stored as plain data.';
+
 // Optional encryption of Workspace items at rest. See lib/wsseal.js for what is and is not covered.
 function ownerWorkspaceCard() {
   const box = h('div', { role: 'status', 'aria-live': 'polite' });
@@ -665,9 +674,10 @@ function ownerWorkspaceCard() {
       if (!confirm('Encrypt ' + plural(st.plain, 'Workspace item') + ' with your owner passphrase?\n\nYou will need to unlock Owner mode to open them. If you forget the passphrase they cannot be recovered. Download a plain backup first if you are unsure.')) return;
       enable.disabled = true;
       try {
-        await DFOwnerSession.workspaceSealAll((n, t) => status('Encrypting ' + n + ' of ' + t + '…'));
+        const left = await DFOwnerSession.workspaceSealAll((n, t) => status('Encrypting ' + n + ' of ' + t + '…'));
         status('');
-        toast('Workspace is now encrypted');
+        msg.textContent = ownerLeft(left);
+        if (!left.length) toast('Workspace is now encrypted');
       } catch (e) {
         status('');
         msg.textContent = e.message;
@@ -782,7 +792,7 @@ function ownerSessionCard() {
           nw.value,
           (n, t) => status('Re-encrypting ' + n + ' of ' + t + '…'),
           (r) => {
-            ownerChangeNotice = 'Passphrase changed. Re-sealed ' + plural(r.technical, 'diagnostic record') + (r.workspace ? ' and the encrypted Workspace' : '') + (r.origins ? ', and ' + plural(r.origins, 'authorised site') : '') + '.';
+            ownerChangeNotice = 'Passphrase changed. Re-sealed ' + plural(r.technical, 'diagnostic record') + (r.workspace ? ' and the encrypted Workspace' : '') + (r.origins ? ', and ' + plural(r.origins, 'authorised site') : '') + '.' + (r.left.length ? ' ' + ownerLeft(r.left) : '');
           }
         );
         status('');
