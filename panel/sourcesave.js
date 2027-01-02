@@ -69,7 +69,7 @@ async function saveFiles(files, { cut, what, set }) {
   let other = set ? files.filter(DFSave.wordless).length : 0;
   const known = list.reduce((n, f) => n + (f.kind === 'failed' ? 0 : f.size || 0), 0);
   let over = set && known > DFSave.SET;
-  const tooMuch = () => stopSave('Nothing was saved. The Workspace holds ' + fmtBytes(DFSave.SET) + ' in one set at most, and ' + (known > DFSave.SET ? 'these files are ' + fmtBytes(known) : 'these files are more') + ' together. Save one folder or filter the list first, or save them as ZIP.');
+  const tooMuch = () => stopSave('Nothing was saved. The Workspace holds ' + fmtBytes(DFSave.SET) + ' in one set at most, and ' + (known > DFSave.SET ? 'these files are ' + fmtBytes(known) : 'these files come to more than that') + ' together. Save one folder or filter the list first, or save them as ZIP.');
   if (over) return tooMuch();
   const got = [];
   const missed = [];

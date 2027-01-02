@@ -10959,7 +10959,7 @@ async function main() {
       const real = await limit(bytes - 1);
       asked.length = 0;
       const over = await save();
-      check('over 10 MB nothing is saved, and it says how much it is', real === 10 * 1024 * 1024 && /^Nothing was saved\. The Workspace holds 9\.\d MB in one set at most, and these files are (9\.\d MB|more) together\. Save one folder or filter the list first, or save them as ZIP\.$/.test(over) && (await items()).length === 3 && !(await panel.evaluate(() => window.toasts.length)), over);
+      check('over 10 MB nothing is saved, and it says how much it is', real === 10 * 1024 * 1024 && /^Nothing was saved\. The Workspace holds 9\.\d MB in one set at most, and these files (are 9\.\d MB|come to more than that) together\. Save one folder or filter the list first, or save them as ZIP\.$/.test(over) && (await items()).length === 3 && !(await panel.evaluate(() => window.toasts.length)), over);
       await limit(1000);
       asked.length = 0;
       const known = await save();
@@ -10970,7 +10970,7 @@ async function main() {
       await limit(10);
       asked.length = 0;
       const unknown = await save();
-      check('when they are not, reading stops there', /and these files are more together/.test(unknown) && (await items()).length === 3 && !/Saved/.test(unknown) && asked.length > 0 && !asked.includes('save/js/box.js'), unknown + asked);
+      check('when they are not, reading stops there', /at most, and these files come to more than that together\. Save one folder/.test(unknown) && (await items()).length === 3 && !/Saved/.test(unknown) && asked.length > 0 && !asked.includes('save/js/box.js'), unknown + asked);
       await panel.evaluate(() => srcS.scan.files.forEach((f, i) => { f.size = window.sizes[i]; }));
       await limit(bytes);
       const full = await save();
