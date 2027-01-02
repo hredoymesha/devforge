@@ -7,11 +7,11 @@
 // notes: whether the notes on the open file are open: see panel/sourcenotes.js.
 // look is what the search field holds. A search itself is scan.find: see panel/sourcesearch.js. wish: Inspect asked
 // for the classes of its element: see panel/sourceclasses.js.
-// a is the load that was kept to compare with, loadSaid a line about it: see panel/sourceloads.js.
+// a is the load that was kept to compare with, reading the one that is to take its place, loadSaid a line about them: see panel/sourceloads.js.
 // save is the ZIP that is being made and said how the last one ended: see panel/sourcesave.js.
 // tell draws what changed in the maps, tellSave what changed in save and said, tellFind what a search found, tellLoad
 // what became of A; they do nothing while another tab of the panel is open.
-const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, wish: false, a: null, loadSaid: { text: '', next: false }, tellLoad: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, notes: false, tell: () => {} };
+const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, wish: false, a: null, reading: null, loadSaid: { text: '', next: false }, tellLoad: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, notes: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
@@ -532,18 +532,19 @@ registerTab('sources', 'Sources', async (v) => {
   }
 
   // Two loads of the page. The second click of a double click would stop what the first one started.
-  const keep = h('button', { id: 'src-keep', on: { click: (e) => { if (!srcS.a || srcS.a.state !== 'busy') keepLoad(); else if (e.detail < 2) dropLoad('Stopped. Nothing was kept as A.'); } } });
+  const keep = h('button', { id: 'src-keep', on: { click: (e) => { if (!srcS.reading) keepLoad(); else if (e.detail < 2) endReading('stop'); } } });
   const compare = h('button', { id: 'src-compare', on: { click: () => { for (const key of Object.keys(shown)) delete shown[key]; compareLoads(); } } }, 'Compare with A');
   const aSaid = h('div', { id: 'src-a-said', class: 'sev-info', role: 'status' });
   const loadBar = h('div', { id: 'src-loads' }, h('div', { class: 'row' }, keep, compare), aSaid);
   srcS.tellLoad = () => {
-    const { a, scan, loadSaid } = srcS;
+    const { a, reading, scan, loadSaid } = srcS;
     const job = finding();
-    keep.textContent = a && a.state === 'busy' ? 'Stop' : 'Keep this load as A';
-    keep.disabled = !scan;
+    const comparing = !!job && !!job.a && job.state === 'busy';
+    keep.textContent = reading ? 'Stop' : 'Keep this load as A';
+    keep.disabled = !scan || comparing;
     compare.hidden = !scan || !DFLoads.belongs(a, loadHere());
-    compare.disabled = !!job && !!job.a && job.state === 'busy';
-    const lines = [...(a && scan ? DFLoads.about(a, loadHere(), fmtBytes) : []), loadSaid.text].filter(Boolean);
+    compare.disabled = !!reading || comparing;
+    const lines = [...(scan && (reading || a) ? DFLoads.about(reading || a, loadHere(), fmtBytes, a) : []), loadSaid.text].filter(Boolean);
     if (lines.join() !== [...aSaid.children].map((x) => x.textContent).join()) clear(aSaid).append(...lines.map((t) => h('div', null, t)));
   };
   const more = h('button', { id: 'src-find-more', on: { click: () => { const job = finding(); if (job.a) return stopCompare(); if (job.state !== 'busy') return goOnFind(job); endFind(job); srcS.tellFind(); } } });

@@ -192,6 +192,27 @@ test('what is said about A: there, of another tab or address, not complete', () 
   assert.equal(L.belongs(null, here), false);
 });
 
+test('while a new A is read, the older one is named with its time', () => {
+  const busy = a({ state: 'busy', at: '14:09:00', done: 1, all: 2 });
+  assert.deepEqual(L.about(busy, here, size, a()), ['Reading 1 of 2 files for a new A.', 'Until it is complete, A stays this page as it was at 14:03:22: 3 files, 2 KB kept.']);
+  assert.deepEqual(L.about(busy, { ...here, tab: 2 }, size, a()), ['Reading 1 of 2 files for a new A.', 'Until it is complete, A stays that of another tab, a.example/x?q=1, of 14:03:22.']);
+  assert.deepEqual(L.about(busy, { ...here, page: 'https://a.example/y' }, size, a()), ['Reading 1 of 2 files for a new A.', 'Until it is complete, A stays that of another address in this tab, a.example/x?q=1, of 14:03:22.']);
+  assert.deepEqual(L.about(busy, here, size, null), ['Reading 1 of 2 files for A.']);
+});
+
+test('what is said when the reading of A ends before it is complete', () => {
+  const ends = (why, old) => L.ended(why, old, size(51200));
+  assert.equal(ends('stop', null), 'Stopped. Nothing was kept as A.');
+  assert.equal(ends('load', null), 'The page was loaded again before A was complete, so nothing was kept. Click Keep this load as A once more.');
+  assert.equal(ends('away', null), 'Another page came to the front before A was complete, so nothing was kept.');
+  assert.equal(ends('tab', null), 'Chrome replaced the tab before A was complete, so nothing was kept.');
+  assert.equal(ends('stop', a()), 'Stopped. The A of 14:03:22 stays.');
+  assert.equal(ends('load', a()), 'The page was loaded again before the new A was complete, so the A of 14:03:22 stays. Click Keep this load as A once more.');
+  assert.equal(ends('away', a()), 'Another page came to the front before the new A was complete, so the A of 14:03:22 stays.');
+  assert.equal(ends('tab', a()), 'Chrome replaced the tab before the new A was complete, so the A of 14:03:22 stays.');
+  assert.equal(ends('full', a()), 'The A of 14:03:22 and the new one are over 50 KB together, so the older one stays. Click Keep this load as A once more to let it go first.');
+});
+
 test('what is said about a comparison', () => {
   const notes = (x, y, over, now = {}) => L.notes({ list: L.diff(x.list, y) }, a({ ...x, ...over }), { of: 'two', cut: false, ...now });
   const LIMIT = 'The files were fetched again, so A and B are what the server gave at those two moments, not what the page got.';

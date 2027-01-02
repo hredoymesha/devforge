@@ -175,7 +175,8 @@ Not released yet.
   again "Compare with A" lists which were changed, added, removed or stayed the same, and which failed to
   load. A file with a new hash or version in its name, such as `app.1a2b.js` and `app.9f8e.js`, is paired with
   the old one; when more than one could fit it is not, and the list says why. A removed file can still be
-  read as A kept it. A is never written to disk, and goes when its tab or the panel is closed.
+  read as A kept it. Keeping another load leaves the older A in place until the new one is complete. A is
+  never written to disk, and goes when its tab or the panel is closed.
 - Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
   or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
   the panel.

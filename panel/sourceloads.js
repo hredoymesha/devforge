@@ -1,6 +1,7 @@
 // Sources tab: two loads of one page, file by file. A is the load the user kept, srcS.a: the list of its files and
 // the bytes of each text file, in the memory of the panel only. It is of one tab and one address, and goes with that
-// tab. What belongs together and what is said is in lib/loads.js.
+// tab. srcS.reading is the load that is read to become A, and A stays what it was until that is complete.
+// What belongs together and what is said is in lib/loads.js.
 const LOAD_AHEAD = 4;
 const clockNow = () => new Date().toLocaleTimeString('en-GB');
 const loadHere = () => ({ tab: DF.state.tabId, page: DFSite.norm(DF.state.url), of: pageKey() });
@@ -88,22 +89,29 @@ async function readLoad(job, entries, scan, live, back) {
     }
     Object.assign(entries[n], got);
     job.done++;
-    job.tell();
+    job.tell(entries[n]);
   }
 }
 
-function dropLoad(text, next) {
-  const { a } = srcS;
-  srcS.a = null;
-  if (a && a.worker) a.worker.stop();
-  sayLoad(text, next);
+// Half a load would look like a whole one, so nothing of it is kept.
+function endReading(why) {
+  const { reading, a } = srcS;
+  srcS.reading = null;
+  reading.worker.stop();
+  sayLoad(DFLoads.ended(why, a, fmtBytes(DFLoads.MAX.bytes)), why !== 'stop' && why !== 'full');
 }
-// Ends the reading of A when its page is not in front any more. Half of it would look like a whole.
 function checkLoad() {
-  const { a } = srcS;
-  if (!a || a.state !== 'busy') return;
-  if (!inFront(a)) dropLoad('Another page came to the front before A was complete, so nothing was kept.', true);
-  else if (a.of !== pageKey()) dropLoad('The page was loaded again before A was complete, so nothing was kept. Click Keep this load as A once more.', true);
+  const { reading } = srcS;
+  if (reading && !inFront(reading)) endReading('away');
+  else if (reading && reading.of !== pageKey()) endReading('load');
+}
+// A comparison with the A of before goes.
+function setLoad(a) {
+  srcS.a = a;
+  if (srcS.scan && srcS.scan.find && isOld(srcS.scan.find)) {
+    dropOld();
+    srcS.tell();
+  }
 }
 
 // A page that is still loading has no name of its own yet.
@@ -113,23 +121,40 @@ const SETTLING = 'The page is still loading. Click again when it is complete.';
 async function keepLoad() {
   const { scan } = srcS;
   if (settling()) return sayLoad(SETTLING, true);
+  if (srcS.a && srcS.a.tight === scan.of) setLoad(null);
+  const old = srcS.a;
   const list = DFLoads.list(scan.files);
   const entries = list.filter((e) => e.read);
-  const a = { tab: scan.tab, page: scan.page, of: scan.of, at: clockNow(), cut: DFLoads.cut(scan), state: 'busy', done: 0, all: entries.length, size: 0, list, worker: loadWorker(), tell: () => srcS.tellLoad() };
-  if (srcS.a) dropLoad('');
-  srcS.a = a;
+  const job = { tab: scan.tab, page: scan.page, of: scan.of, at: clockNow(), cut: DFLoads.cut(scan), state: 'busy', done: 0, all: entries.length, size: 0, list, worker: loadWorker() };
+  srcS.reading = job;
   sayLoad('');
+  // What both hold is there once, and together they stay under the limit for one.
+  const held = new Map((old ? old.list : []).filter((e) => e.bytes).map((e) => [e.hash, e.bytes]));
+  let both = old ? old.size : 0;
+  job.tell = (e) => {
+    // The older one went with its tab.
+    if (srcS.a !== old) {
+      held.clear();
+      both = 0;
+    }
+    if (held.has(e.hash)) e.bytes = held.get(e.hash);
+    else if (e.bytes) both += e.len;
+    if (both > DFLoads.MAX.bytes) {
+      old.tight = scan.of;
+      endReading('full');
+    } else srcS.tellLoad();
+  };
   const live = () => {
     checkLoad();
-    return srcS.a === a;
+    return srcS.reading === job;
   };
-  await readLoad(a, entries, scan, live, true);
-  if (!live()) return;
-  a.worker.stop();
+  await readLoad(job, entries, scan, live, true);
+  job.worker.stop();
   const same = await askLoad(scan);
   if (!live()) return;
-  if (!same) return dropLoad('The page was loaded again before A was complete, so nothing was kept. Click Keep this load as A once more.', true);
-  Object.assign(a, { state: 'done', worker: null, list: list.map(DFLoads.kept) });
+  if (!same) return endReading('load');
+  srcS.reading = null;
+  setLoad({ ...job, state: 'done', worker: null, tell: null, list: list.map(DFLoads.kept) });
   srcS.tellLoad();
 }
 
@@ -170,8 +195,13 @@ function stopCompare() {
 }
 
 chrome.tabs.onRemoved.addListener((id) => {
-  if (srcS.a && srcS.a.tab === id) dropLoad('');
+  if (srcS.a && srcS.a.tab === id) {
+    setLoad(null);
+    sayLoad('');
+  }
+  if (srcS.reading && srcS.reading.tab === id) endReading('away');
 });
 chrome.tabs.onReplaced.addListener((id, was) => {
   if (srcS.a && srcS.a.tab === was) srcS.a.tab = id;
+  if (srcS.reading && srcS.reading.tab === was) endReading('tab');
 });

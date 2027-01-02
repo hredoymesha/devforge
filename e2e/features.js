@@ -10695,7 +10695,7 @@ async function main() {
         return ready() && (await exec(() => performance.timeOrigin).catch(() => 0)) === docOrigin.get(DF.state.tabId) && ready();
       }, end, 10000);
       const said = () => words('#src-a-said');
-      const keep = async () => { await press('#src-keep'); return settled(panel, () => srcS.a && srcS.a.state === 'done', null, 10000); };
+      const keep = async () => { await press('#src-keep'); return settled(panel, () => srcS.a && srcS.a.state === 'done' && !srcS.reading, null, 10000); };
       const compare = async () => { await press('#src-compare'); return settled(panel, () => srcS.scan && srcS.scan.find && srcS.scan.find.a && srcS.scan.find.state === 'done', null, 10000); };
       const again = async (end = '/demo/loads') => {
         const of = await panel.evaluate(() => srcS.scan && srcS.scan.of);
@@ -10879,7 +10879,7 @@ async function main() {
       await on('/demo/loads');
 
       // The limit.
-      const MAX = await panel.evaluate(() => { if (typeof DFLoads === 'undefined') return 0; const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = 60; return was; });
+      const MAX = await panel.evaluate(() => { if (typeof DFLoads === 'undefined') return 0; const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = 60; srcS.a = null; return was; });
       await keep();
       const less = await said();
       check('over the limit it says what was not kept', MAX === 50 * 1024 * 1024 && /\|\d+ files were not kept in A, so they cannot be compared: loads \(over 60 B together\), .* and \d+ more\./.test(less), less);
@@ -10905,6 +10905,7 @@ async function main() {
       await press('#src-keep');
       check('a page that is still loading is not kept', loading && (await said()).endsWith('|The page is still loading. Click again when it is complete.') && (await panel.evaluate(() => !srcS.a || srcS.a.page.endsWith('/demo/loads'))), await said());
       await on('/demo/loads-slow');
+      await panel.evaluate(() => { srcS.a = null; srcS.tellLoad(); });
       await press('#src-keep');
       const busy = await reading();
       check('while A is read it counts the files and can be stopped', busy && (await words('#src-keep')) === 'Stop' && !(await offered()), (await said()) + (await words('#src-keep')));
@@ -10913,7 +10914,7 @@ async function main() {
       check('and no worker is left behind', busy && (await panel.evaluate(() => window.alive)) === 0, String(await panel.evaluate(() => window.alive)));
       await panel.dblclick('#src-keep', { position: { x: 8, y: 8 } });
       const twice = await reading();
-      check('a double click starts it and does not stop it', twice && (await panel.evaluate(() => !!srcS.a && srcS.a.state === 'busy')) && (await words('#src-keep')) === 'Stop', await said());
+      check('a double click starts it and does not stop it', twice && (await words('#src-keep')) === 'Stop', await said());
       await press('#src-keep');
       await press('#src-keep');
       await reading();
@@ -10938,6 +10939,7 @@ async function main() {
       await press('#src-compare');
       const half = await settled(panel, () => /^Comparing [1-5] of 7 files\.$/.test((document.querySelector('#src-find-said') || {}).innerText), null, 5000);
       check('while it compares it counts, can be stopped, and lists nothing yet', half && (await words('#src-find-more')) === 'Stop' && !(await list()).length, (await words('#src-find-said')) + text(await list()));
+      check('meanwhile no other load can be kept, and no second comparison started', half && !(await offered()) && (await panel.evaluate(() => document.querySelector('#src-keep').disabled)));
       await press('#src-find-more');
       check('stopped, the files are listed again and it says so', half && (await plain()) && (await said()).endsWith('|The comparison was stopped.'), await said());
       await press('#src-compare');
@@ -10947,6 +10949,170 @@ async function main() {
       check('a reload meanwhile ends the comparison, and A stays', half && (await plain()) && (await offered()) && (await said()).endsWith('|The page was loaded again before the comparison was complete.'), await said());
       const stored = JSON.stringify(await panel.evaluate(async () => [await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }, (await indexedDB.databases()).map((d) => d.name), await caches.keys()]));
       check('nothing of it is stored', busy && !/slow-1|only in A|loads-slow/.test(stored), stored.slice(0, 300));
+
+      // The older A stays until the new one is complete.
+      const age = () => panel.evaluate(() => { if (srcS.a) { srcS.a.at = '01:02:03'; window.older = srcS.a; } });
+      const stays = () => panel.evaluate(() => !!srcS.a && srcS.a === window.older && srcS.a.list.some((e) => e.bytes && e.bytes.length) && !srcS.reading && !window.alive);
+      const newer = (whose = 'this page as it was at 01:02:03: 7 files, [\\d.]+ K?B kept\\.$') => settled(panel, (w) => new RegExp('^Reading [1-5] of 7 files for a new A\\.\\nUntil it is complete, A stays ' + w).test((document.querySelector('#src-a-said') || {}).innerText), whose, 5000);
+      const ends = async (line) => { const got = await said(); return [(await stays()) && got.endsWith(line) && (await words('#src-keep')) === 'Keep this load as A', got]; };
+      const start = async (whose) => { await press('#src-keep'); return newer(whose); };
+      await age();
+      await compare();
+      const one = await start();
+      check('while a new A is read, it says so and which A there is until then', one && (await words('#src-keep')) === 'Stop', await said());
+      check('a comparison with the older one stays on show, and no other can be started', one && /^A of 01:02:03 and/.test(await words('#src-class-of')) && !!(await words('#src-compare')) && !(await offered()), (await words('#src-class-of')) + '|' + (await words('#src-compare')));
+      await press('#src-keep');
+      let [fine, line] = await ends('|Stopped. The A of 01:02:03 stays.');
+      check('stopped, the older A is still there', one && fine && (await offered()), line);
+      await press('#src-find-back');
+      check('and can be compared with', one && (await compare()) && (await words('#src-find-said')) === '0 changed, 0 added, 0 removed, 7 unchanged.', await words('#src-find-said'));
+      await press('#src-find-back');
+      await start();
+      await press('#src-keep');
+      await again('/demo/loads-slow');
+      check('the line of Stop goes with the next load', one && !(await said()).includes('Stopped'), await said());
+      await panel.dblclick('#src-keep', { position: { x: 8, y: 8 } });
+      const both = await newer();
+      check('a double click reads a new one and leaves the older', both && (await panel.evaluate(() => srcS.a === window.older)), await said());
+      await again('/demo/loads-slow');
+      [fine, line] = await ends('|The page was loaded again before the new A was complete, so the A of 01:02:03 stays. Click Keep this load as A once more.');
+      check('a reload ends only the new one', both && fine && (await offered()), line);
+      const third = await start();
+      await other.bringToFront();
+      await on('/demo/loads-other');
+      [fine, line] = await ends('|Another page came to the front before the new A was complete, so the A of 01:02:03 stays.');
+      check('another tab in front ends only the new one', third && fine && line.startsWith('A belongs to another tab, '), line);
+      // Of another tab.
+      await other.goto(site.replace('127.0.0.1', 'example.com') + 'loads-slow');
+      await on('/demo/loads-slow');
+      const far = await start('that of another tab, 127\\.0\\.0\\.1:\\d+/demo/loads-slow, of 01:02:03\\.$');
+      check('an older A of another tab is named with its address', far, await said());
+      // Chrome gives the tab another id.
+      const swapped = await panel.evaluate(() => {
+        const own = DF.state.tabId;
+        chrome.tabs.onReplaced.dispatch(own + 5000, own + 4000);
+        if (!srcS.reading) return 'ended by another tab';
+        chrome.tabs.onReplaced.dispatch(own + 1000, own);
+        const words = srcS.loadSaid.text + (srcS.reading ? ' reading' : '');
+        chrome.tabs.onReplaced.dispatch(own, own + 1000);
+        return words;
+      });
+      check('a tab under another id ends only the new one', far && swapped === 'Chrome replaced the tab before the new A was complete, so the A of 01:02:03 stays.' && (await stays()), swapped);
+      await target.bringToFront();
+      await on('/demo/loads-slow');
+      const held1 = await start();
+      const follows = await panel.evaluate(() => {
+        const own = srcS.a.tab;
+        chrome.tabs.onReplaced.dispatch(own + 1000, own);
+        const there = srcS.a && srcS.a.tab === own + 1000 && !srcS.reading;
+        chrome.tabs.onReplaced.dispatch(own, own + 1000);
+        return there && srcS.a.tab === own;
+      });
+      check('and the older A of that tab goes with the new id', held1 && follows && (await stays()), String(follows));
+      // Closed tabs.
+      const shut = await env.ctx.newPage();
+      await shut.goto(site + 'loads-slow');
+      await shut.bringToFront();
+      await on('/demo/loads-slow');
+      const away = await start('that of another tab, .*, of 01:02:03\\.$');
+      await shut.close();
+      await settled(panel, () => !srcS.reading, null, 3000);
+      check('closing the tab that is read leaves the A of another tab', away && (await stays()), await said());
+      const shut2 = await env.ctx.newPage();
+      await shut2.goto(site + 'loads-slow');
+      await shut2.bringToFront();
+      await on('/demo/loads-slow');
+      await keep();
+      await age();
+      const two = await start();
+      await shut2.close();
+      await settled(panel, () => !srcS.reading && !srcS.a, null, 3000);
+      check('closing the tab of A drops both', two && (await panel.evaluate(() => !srcS.reading && !srcS.a && !window.alive)), await said());
+      const shut3 = await env.ctx.newPage();
+      await shut3.goto(site + 'loads-slow');
+      await shut3.bringToFront();
+      await on('/demo/loads-slow');
+      await keep();
+      await age();
+      // Together they would be over it, and the older one is gone by then.
+      await panel.evaluate(() => { window.max = DFLoads.MAX.bytes; DFLoads.MAX.bytes = srcS.a.size + 20; });
+      await target.bringToFront();
+      await on('/demo/loads-slow');
+      const own = await start('that of another tab, .*, of 01:02:03\\.$');
+      await shut3.close();
+      await settled(panel, () => !srcS.a, null, 3000);
+      check('closing the tab of an older A behind leaves the one that is read', own && (await panel.evaluate(() => !srcS.a && !!srcS.reading)) && /^Reading \d of 7 files for A\.$/.test(await said()), await said());
+      await settled(panel, () => srcS.a && !srcS.reading, null, 8000);
+      check('and it becomes A', own && (await panel.evaluate(() => !!srcS.a && srcS.a.list.filter((e) => e.bytes).length === 7)) && (await offered()), await said());
+      check('with bytes of its own from there on', own && (await panel.evaluate(() => { DFLoads.MAX.bytes = window.max; const was = window.older.list.map((e) => e.bytes); return srcS.a.list.filter((e) => was.includes(e.bytes)).length; })) < 7);
+      // The page is asked once more at the end.
+      const ask = (now) => panel.evaluate((what) => { const real = window.exec; window.exec = async (...x) => { if (!String(x[0]).includes('timeOrigin') || !srcS.reading || srcS.reading.done < srcS.reading.all) return real(...x); window.exec = real; if (what === 'stop') document.querySelector('#src-keep').click(); return what === 'stop' ? real(...x) : 1; }; }, now);
+      await age();
+      await ask('load');
+      await keep();
+      [fine, line] = await ends('|The page was loaded again before the new A was complete, so the A of 01:02:03 stays. Click Keep this load as A once more.');
+      check('a page that was loaded again at the very end is noticed', fine, line);
+      await ask('stop');
+      await keep();
+      [fine, line] = await ends('|Stopped. The A of 01:02:03 stays.');
+      check('Stop works until the very end', fine, line);
+      await start();
+      const gone = await panel.evaluate(() => { const { tab } = srcS.a; const was = !!srcS.reading; chrome.tabs.onRemoved.dispatch(tab, {}); return was + ' ' + !!srcS.a + ' ' + !!srcS.reading; });
+      check('both go as soon as Chrome says that the tab is closed', gone === 'true false false', gone);
+
+      // The new one takes its place, and what both have is in memory once.
+      await turn('a');
+      await target.goto(site + 'loads');
+      await on('/demo/loads');
+      await keep();
+      await age();
+      await turn('b');
+      await again();
+      await compare();
+      await keep();
+      const swap = await panel.evaluate(() => {
+        const was = new Map((window.older ? window.older.list : []).filter((e) => e.bytes).map((e) => [e.hash, e.bytes]));
+        const held = srcS.a ? srcS.a.list.filter((e) => e.bytes) : [];
+        const same = held.filter((e) => was.has(e.hash));
+        return { other: srcS.a !== window.older && srcS.a.at !== '01:02:03', same: same.length, shared: same.filter((e) => was.get(e.hash) === e.bytes).length, size: srcS.a.size, sum: held.reduce((n, e) => n + e.bytes.length, 0), find: !!srcS.scan.find };
+      });
+      check('complete, it takes the place of the older one', swap.other && /^A is this page as it was at [\d:]+: 2\d files/.test(await said()), JSON.stringify(swap));
+      check('with one copy of what did not change, and its own size', swap.same > 4 && swap.shared === swap.same && swap.size === swap.sum && swap.sum > 0, JSON.stringify(swap));
+      check('the comparison with the older one goes', !swap.find && (await plain()), text(await list()));
+      // Both count: one more of them than fits.
+      await age();
+      await turn('a');
+      await again();
+      const room = await panel.evaluate(() => { const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = srcS.a.size + 200; return was; });
+      await keep();
+      [fine, line] = await ends(' KB together, so the older one stays. Click Keep this load as A once more to let it go first.');
+      check('when both are over the limit together, the older one stays and it says what to do', fine && /\|The A of 01:02:03 and the new one are over [\d.]+ KB together/.test(line), line);
+      await again();
+      check('that line goes with the next load', !(await said()).includes('together, so the older one stays'), await said());
+      await keep();
+      await keep();
+      check('then the next click lets the older one go first', (await panel.evaluate(() => srcS.a && srcS.a !== window.older && srcS.a.list.filter((e) => e.why).length)) === 1, await said());
+      await age();
+      await again();
+      await keep();
+      const sum2 = await panel.evaluate(() => srcS.a !== window.older && srcS.a.size * 2 > DFLoads.MAX.bytes);
+      check('what both have counts once', sum2, await said());
+      // That click was offered for that load only.
+      await turn('b');
+      await age();
+      await again();
+      await keep();
+      await again();
+      await press('#src-keep');
+      const offeredOnce = await panel.evaluate(() => srcS.a === window.older);
+      await settled(panel, () => !srcS.reading, null, 5000);
+      check('after a reload the older one is not let go at once', offeredOnce && (await stays()), await said());
+      await panel.evaluate((n) => { DFLoads.MAX.bytes = n; }, room);
+      await turn('b');
+      await target.goto(site + 'loads-slow');
+      await on('/demo/loads-slow');
+      await keep();
+      await other.goto(site.replace('127.0.0.1', 'example.com') + 'loads-other');
 
       // A goes with its tab, and with the panel.
       await other.bringToFront();
