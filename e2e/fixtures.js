@@ -585,7 +585,7 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (/slow-\d\.css$/.test(p)) return void setTimeout(() => text(res, '.btn{top:0}.card{top:1px}', css), 400);
     }
     // Sources tab: a page whose files are others after /demo/loads/turn: some new, some gone, some with another hash
-    // in their name. "/demo/loads-slow" takes its time.
+    // in their name. Of "/demo/loads-held" A cannot hold any file. "/demo/loads-slow" takes its time.
     if (p.startsWith('/demo/loads')) {
       const js = 'application/javascript';
       const b = loadsTurned;
@@ -599,6 +599,8 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
         const pics = ['same.png', 'pic.png', b ? 'logo.9f8e7d6c.png' : 'logo.1a2b3c4d.png', b ? '' : 'gone.png'].filter(Boolean);
         return html(res, '<!doctype html><title>Loads</title><link rel="icon" href="data:,"><style>h1{margin:0}</style><script>let kept = 1;</script><script>let turn = "' + (b ? 'b' : 'a') + '";</script>' + scripts.map((x) => '<script src="/demo/loads/' + x + '"></script>').join('') + pics.map((x) => '<img src="/demo/loads/' + x + '" alt="">').join('') + '<img src="' + other + '/demo/loads/away.png" alt="">');
       }
+      // First a script that is too long for the list, one that leads away and one that is missing; then 250 styles.
+      if (p === '/demo/loads-held') return html(res, '<!doctype html><title>Held</title><link rel="icon" href="data:,">' + (b ? '<style>i{top:0}</style>'.repeat(250) : '<script>//' + 'x'.repeat(2100000) + '</script><script src="/demo/loads/jump.js"></script><script src="/demo/loads/late.js"></script>'));
       if (p === '/demo/loads-slow') return html(res, '<!doctype html><title>Slow loads</title><link rel="icon" href="data:,">' + [1, 2, 3, 4, 5, 6].map((i) => '<script async src="/demo/loads/slow-' + i + '.js"></script>').join(''));
       if (p === '/demo/loads-other') return html(res, '<!doctype html><title>Other</title><link rel="icon" href="data:,"><script src="/demo/loads/same.js"></script>');
       if (/slow-\d\.js$/.test(p)) return void setTimeout(() => text(res, '// slow', js), 400);

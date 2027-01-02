@@ -10849,6 +10849,35 @@ async function main() {
       await target.bringToFront();
       await on('/demo/loads');
 
+      // What A could not hold.
+      await turn('a');
+      await target.goto(site + 'loads-held');
+      await on('/demo/loads-held');
+      await keep();
+      check('a file whose text was cut in the list is not kept as if it were whole', /4 files, .*Inline script 1 \(over 2 MB, so only its start is known\)/.test(await said()), await said());
+      await turn('b');
+      await again('/demo/loads-held');
+      // Looks how many workers run when the page is asked at the end.
+      await panel.evaluate(() => { const real = window.exec; window.exec = (...x) => { if (String(x[0]).includes('timeOrigin')) window.atEnd = window.alive; return real(...x); }; });
+      const gaps = await compare();
+      check('the worker is ended as soon as the last file is compared', gaps && (await panel.evaluate(() => window.atEnd + ' ' + window.alive)) === '0 0', await panel.evaluate(() => window.atEnd + ' ' + window.alive));
+      for (const [file, why] of [['Inline script 1', 'over 2 MB, so only its start is known'], ['jump.js', 'redirect not followed'], ['late.js', 'HTTP 404']]) {
+        await panel.evaluate((t) => { const r = [...document.querySelectorAll('.src-file')].find((x) => x.querySelector('.src-name').textContent === t); if (r) r.click(); }, file);
+        await settled(panel, () => srcS.view && !document.querySelector('#src-body .spin') && document.querySelector('#src-body').innerText, null, 5000);
+        const why2 = await words('#src-body');
+        check('a file that is gone and that A could not hold says why: ' + file, gaps && why2.startsWith('A does not hold this file: ' + why) && !(await words('#src-open-facts')), why2 + '|' + (await words('#src-open-facts')));
+        await press('#src-back');
+      }
+      const added = async () => { await panel.evaluate(() => { const r = [...document.querySelectorAll('#src-tree .src-row')].find((x) => x.querySelector('.src-name').textContent === 'Added'); if (r && r.getAttribute('aria-expanded') === 'false') r.click(); }); return (await list()).filter((r) => r[0] === '2'); };
+      const some = (await added()).filter((r) => /Inline style/.test(r)).length;
+      await panel.evaluate(() => { const r = document.querySelector('#src-tree .src-more'); if (r) r.click(); });
+      const every = (await added()).filter((r) => /Inline style/.test(r)).length;
+      await compare();
+      const fresh = (await added()).filter((r) => /Inline style/.test(r)).length;
+      check('a second comparison starts with the first 200 files of a group again', some + ' ' + every + ' ' + fresh === '200 250 200', some + ' ' + every + ' ' + fresh);
+      await target.goto(site + 'loads');
+      await on('/demo/loads');
+
       // The limit.
       const MAX = await panel.evaluate(() => { if (typeof DFLoads === 'undefined') return 0; const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = 60; return was; });
       await keep();
@@ -10864,8 +10893,13 @@ async function main() {
 
       // While it reads.
       const reading = () => settled(panel, () => /^Reading [1-5] of 7 files for A\.$/.test((document.querySelector('#src-a-said') || {}).innerText), null, 5000);
+      await panel.evaluate(() => {
+        const real = window.scanSources;
+        window.scanSources = async () => { window.scanSources = real; window.early = !srcS.scan && document.querySelector('#src-keep').disabled; return real(); };
+      });
       await target.goto(site + 'loads-slow');
       await on('/demo/loads-slow');
+      check('before there is a list, there is nothing to keep', (await panel.evaluate(() => window.early)) === true && (await panel.evaluate(() => !document.querySelector('#src-keep').disabled)), String(await panel.evaluate(() => window.early)));
       await target.evaluate(() => { location.reload(); });
       const loading = await settled(panel, () => navPending.size > 0, null, 3000);
       await press('#src-keep');
@@ -10877,6 +10911,10 @@ async function main() {
       await press('#src-keep');
       check('stopped, nothing of it is kept', busy && (await said()) === 'Stopped. Nothing was kept as A.' && (await panel.evaluate(() => !srcS.a)) && !(await offered()), await said());
       check('and no worker is left behind', busy && (await panel.evaluate(() => window.alive)) === 0, String(await panel.evaluate(() => window.alive)));
+      await panel.dblclick('#src-keep', { position: { x: 8, y: 8 } });
+      const twice = await reading();
+      check('a double click starts it and does not stop it', twice && (await panel.evaluate(() => !!srcS.a && srcS.a.state === 'busy')) && (await words('#src-keep')) === 'Stop', await said());
+      await press('#src-keep');
       await press('#src-keep');
       await reading();
       await again('/demo/loads-slow');

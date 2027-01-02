@@ -53,6 +53,11 @@ test('a pair that is not clear is removed and added, and says why', () => {
   // One of them did not change, so the name alone does not say which the others are.
   const left = diff([['part.1a2b.js', 'h1'], ['part.3c4d.js', 'h2']], [['part.1a2b.js', 'h1'], ['part.7a8b.js', 'h4']]);
   assert.deepEqual(say(left).sort(), ['added - part.7a8b.js (more than one file fits)', 'removed part.3c4d.js - (more than one file fits)', 'same part.1a2b.js part.1a2b.js']);
+  // One file on one side and two on the other, either way round.
+  const one = ['part.1a2b.js', 'h1'];
+  const both = [['part.5e6f.js', 'h3'], ['part.7a8b.js', 'h4']];
+  assert.deepEqual(say(diff([one], both)).sort(), ['added - part.5e6f.js (more than one file fits)', 'added - part.7a8b.js (more than one file fits)', 'removed part.1a2b.js - (more than one file fits)']);
+  assert.deepEqual(say(diff(both, [one])).sort(), ['added - part.1a2b.js (more than one file fits)', 'removed part.5e6f.js - (more than one file fits)', 'removed part.7a8b.js - (more than one file fits)']);
   const bare = diff([['x/0a1b2c3d4e5f.js', 'h1']], [['x/f5e4d3c2b1a0.js', 'h2']]);
   assert.ok(bare.length === 2 && bare.every((x) => x.why === 'its name is only a hash'), say(bare).join());
   // Without anything it could be there is nothing to say.
@@ -171,6 +176,10 @@ test('what is said about A: there, of another tab or address, not complete', () 
   assert.deepEqual(L.about(a({ state: 'busy', done: 1, all: 2 }), here, size), ['Reading 1 of 2 files for A.']);
   assert.deepEqual(L.about(a(), { ...here, tab: 2 }, size), ['A belongs to another tab, a.example/x?q=1, so it is not compared with this page. Keeping this load takes its place.']);
   assert.deepEqual(L.about(a(), { ...here, page: 'https://a.example/y' }, size), ['A belongs to another address in this tab, a.example/x?q=1, so it is not compared with this page. Keeping this load takes its place.']);
+  // A long address is cut: 80 characters are shown.
+  const long = (n) => L.about(a({ page: 'https://a.example/' + 'x'.repeat(n - 10) }), here, size)[0].split(', ')[1];
+  assert.equal(long(80), 'a.example/' + 'x'.repeat(70));
+  assert.equal(long(81), 'a.example/' + 'x'.repeat(69) + '…');
   const less = a();
   less.list[0] = { ...less.list[0], hash: undefined, why: 'over 50 MB together' };
   less.list[1] = { ...less.list[1], hash: undefined, failed: 'HTTP 404' };
