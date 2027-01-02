@@ -46,6 +46,12 @@ test('secrets: lines are counted as the open file counts them, also with other l
   assert.deepEqual(N.secrets('a;'.repeat(600000) + key).map((s) => s.line), [1]);
 });
 
+test('secrets: the place of each, from its first character to its last', () => {
+  const key = FAKE.stripe.join('');
+  const text = 'a;'.repeat(600000) + 'let a="' + key + '";\n"' + key + '"';
+  assert.deepEqual(N.secrets(text).map((s) => text.slice(s.start, s.end)), [key, key]);
+});
+
 test('secrets: every place is a note of its own, and nothing is found in plain code', () => {
   const key = '"' + FAKE.stripe.join('') + '"';
   assert.equal(N.secrets(Array(30).fill(key).join('\n')).length, 30);

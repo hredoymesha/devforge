@@ -10479,8 +10479,86 @@ async function main() {
       const copied = await panel.evaluate(() => window.clips.join());
       check('a masked copy of the file holds none of it, and no notes', /REDACTED:stripe-secret/.test(copied) && !parts(copied).length && !/possible secrets/.test(copied) && !!(await sum()), copied.slice(-200));
 
+      // A click on a secret goes to its place in the code.
+      const marked = () => panel.evaluate(() => {
+        const e = document.querySelector('.code-spot');
+        const box = document.querySelector('#src-code').getBoundingClientRect();
+        if (!e) return 'none';
+        const all = [...document.querySelectorAll('.code-spot')].map((x) => { const r = document.createRange(); r.setStart(x.lastChild.firstChild, x.dfSpot.startOffset); r.setEnd(x.lastChild.firstChild, x.dfSpot.endOffset); const b = r.getBoundingClientRect(); return [r.toString(), b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.left >= box.left - 1 && b.left < box.right]; });
+        return all.map(([t]) => t).join('') + ' ' + all[0][1] + ' ' + [...document.querySelectorAll('.code-spot')][0].firstChild.textContent;
+      });
+      const note = (n) => panel.evaluate((i) => { const b = document.querySelectorAll('#src-notes-secrets li button')[i]; if (b) { b.focus(); b.click(); } return !!b; }, n);
+      await open('keys.js');
+      await says('Notes: 2 possible secrets · source map missing');
+      await panel.waitForTimeout(200);
+      check('before a click nothing is marked', (await marked()) === 'none' && (await words('#src-notes-said')) === '', await marked());
+      const second = (await note(1)) && (await marked());
+      check('a click on a secret goes to it and marks it', second === FAKE.word + ' true 302', second + '');
+      check('a line says where it is, and the keyboard stays on the note', (await words('#src-notes-said')) === 'Line 302 is marked in the code.' && (await panel.evaluate(() => document.activeElement.textContent)) === 'hard-coded credential-like value, line 302', await words('#src-notes-said'));
+      await note(0);
+      check('the next one takes its place', (await marked()) === FAKE.stripe + ' true 300', await marked());
+      await panel.evaluate(() => srcS.tell(true));
+      check('the keyboard stays there when the notes are drawn again', /line 300: sk_live_…$/.test(await panel.evaluate(() => document.activeElement.textContent)), await panel.evaluate(() => document.activeElement.textContent));
+      const told = await panel.evaluate(() => { const e = document.querySelector('#src-notes'); return e.outerHTML + e.textContent; });
+      check('the notes themselves still hold none of it', /line 302/.test(told) && !parts(told).length, parts(told).join());
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      check('pretty print keeps the mark', (await marked()).startsWith(FAKE.stripe + ' true '), await marked());
+      await note(1);
+      check('and a click finds the place there too', (await marked()).startsWith(FAKE.word + ' true ') && (await words('#src-notes-said')) === 'The place is marked in the code.', (await marked()) + (await words('#src-notes-said')));
+      await panel.click('#src-pretty');
+      check('also back in the file as it came', (await marked()) === FAKE.word + ' true 302', await marked());
+      // It is near the end of the file, and the lines that come with pretty print take their room from the code.
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      await panel.waitForTimeout(200);
+      check('near the end of a file it stays in sight too', (await marked()).startsWith(FAKE.word + ' true '), await marked());
+      await panel.click('#src-pretty');
+      // Find in this file and the notes share the mark: the last one used has it.
+      await panel.fill('#src-seek', 'step');
+      await settled(panel, () => /of/.test(document.querySelector('#src-seek-said').textContent), null, 3000);
+      const sought = await marked();
+      await note(0);
+      const back = await marked();
+      await panel.click('#src-seek-next');
+      const on = await marked();
+      check('Find in this file takes the mark over, and gives it back', /^step true/.test(sought) && back === FAKE.stripe + ' true 300' && /^step true/.test(on) && (await words('#src-notes-said')) === '', [sought, back, on, await words('#src-notes-said')].join('|'));
+      await panel.fill('#src-seek', '');
+      await settled(panel, () => !srcS.view.seen, null, 3000);
+      await note(0);
+      await panel.evaluate(() => { window.before = srcS.view.got; document.querySelector('#src-reload').click(); });
+      await settled(panel, () => srcS.view.got !== window.before && !!srcS.view.got.found, null, 5000);
+      check('a file that is read again has no old mark', (await marked()) === 'none' && (await words('#src-notes-said')) === '', (await marked()) + (await words('#src-notes-said')));
+      // Minified: everything is on line 1.
+      await open('long.js');
+      await says('Notes: 1 possible secret · source map missing');
+      await note(0);
+      const wrapped = await marked();
+      await panel.click('#src-wrap');
+      await settled(panel, () => !srcS.wrap, null, 2000);
+      const flat = await marked();
+      await panel.evaluate(() => { document.querySelector('#src-code').scrollLeft = 0; document.querySelector('#src-code').scrollTop = 0; });
+      await panel.waitForTimeout(200);
+      await note(0);
+      const again = await marked();
+      await panel.click('#src-wrap');
+      check('in minified code it goes to the character, not only to the line', [wrapped, flat, again].every((x) => x.startsWith(FAKE.stripe + ' true ')), [wrapped, flat, again].join('|'));
+      await panel.click('#src-pretty');
+      await settled(panel, () => srcS.view.print && srcS.view.print.marks, null, 15000);
+      const printed = await marked();
+      await panel.click('#src-pretty');
+      check('also pretty-printed, where that is on another line', printed.startsWith(FAKE.stripe + ' true ') && !/ 1$/.test(printed), printed);
+      // A place after the last row that is drawn.
+      await panel.evaluate(() => { window.rows = DFCode.MAX.rows; DFCode.MAX.rows = 50; });
+      await open('keys.js');
+      await says('Notes: 2 possible secrets · source map missing');
+      await note(1);
+      check('a place after the rows that are shown is said, not marked', (await marked()) === 'none' && (await words('#src-notes-said')) === 'Line 302 is after the rows that are shown.', (await marked()) + (await words('#src-notes-said')));
+      await panel.evaluate(() => { DFCode.MAX.rows = window.rows; });
+
       // Before the source maps are read.
       await open('app.js');
+      check('the next file starts without a line about a mark', (await words('#src-notes-said')) === '', await words('#src-notes-said'));
       check('the notes stay open for the next file', (await words('#src-notes-map')) !== '');
       check('a file that names a source map says it is there and how to read it', (await says('Notes: no secrets found · source map there')) && (await words('#src-notes-map')) === 'Source map: there, not read yet. Read it under Original sources in the list.', (await sum()) + '|' + (await words('#src-notes-map')));
       check('no secret is said too', (await words('#src-notes-secrets')) === 'No secrets found.', await words('#src-notes-secrets'));
@@ -11794,6 +11872,17 @@ async function main() {
 
       // The export, with a value that looks like a secret next to the change.
       await open('key.js');
+      // A secret marked from the notes has no place among the changes.
+      await settled(panel, () => document.querySelector('#src-notes-secrets button'), null, 5000);
+      await panel.evaluate(() => { const b = document.querySelector('#src-notes-secrets button'); if (b) b.click(); });
+      const marks = () => panel.evaluate(() => document.querySelectorAll('.code-spot').length);
+      const pointed = await marks();
+      await press('#src-diff');
+      await done();
+      const among = await marks();
+      await press('#src-diff');
+      await settled(panel, () => srcS.view && !srcS.view.changes && document.querySelector('.code-row'), null, 5000);
+      check('a place marked from the notes is not marked among the changes', pointed === 1 && among === 0, pointed + ' ' + among);
       const noted = await settled(panel, () => { const e = document.querySelector('#src-notes'); return e && e.checkVisibility(); }, null, 4000);
       await changes('key.js');
       await panel.evaluate(() => srcS.tell());

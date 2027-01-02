@@ -494,8 +494,9 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       const js = 'application/javascript';
       const map = (files) => text(res, JSON.stringify({ version: 3, sources: Object.keys(files), sourcesContent: Object.values(files), names: [], mappings: 'AAAA' }), 'application/json');
       const pnpm = (folder, name) => 'webpack://shop/./node_modules/.pnpm/' + folder + '/node_modules/' + name + '/index.js';
-      if (p === '/demo/notes') return html(res, '<!doctype html><title>Notes</title><img src="/demo/bean.png" alt="">' + ['keys.js', 'app.js', 'extra.js', 'again.js', 'head.js', 'lost.js', 'page.js', 'plain.js'].map((x) => '<script src="/demo/notes/' + x + '"></script>').join(''));
+      if (p === '/demo/notes') return html(res, '<!doctype html><title>Notes</title><img src="/demo/bean.png" alt="">' + ['keys.js', 'app.js', 'extra.js', 'again.js', 'head.js', 'lost.js', 'page.js', 'plain.js', 'long.js'].map((x) => '<script src="/demo/notes/' + x + '"></script>').join(''));
       if (p === '/demo/notes/keys.js') return text(res, 'step();\n'.repeat(299) + 'let pay = "' + FAKE.stripe + '";\n\nlet password = "' + FAKE.word + '";\n', js);
+      if (p === '/demo/notes/long.js') return text(res, 'function a(b){return b}' + 'a(1);'.repeat(9000) + 'let pay="' + FAKE.stripe + '";' + 'a(2);'.repeat(9000), js);
       if (p === '/demo/notes/app.js') return text(res, 'window.app = 1;\n//# sourceMappingURL=app.js.map', js);
       if (p === '/demo/notes/app.js.map')
         return map({

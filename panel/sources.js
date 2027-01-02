@@ -766,6 +766,10 @@ registerTab('sources', 'Sources', async (v) => {
   const seekSoon = debounce((view) => { if (srcS.view === view && view.got && !left) seek(view); }, 150);
   function seekAim(view) {
     const seen = view.seen;
+    if (view.spot) {
+      view.spot = null;
+      noted.show(view);
+    }
     if (seen && seen.n >= 0) view.follows = true;
     const shown = code.aim(spotOf(view, formOf(view)));
     if (seen) code.reveal();
@@ -847,7 +851,14 @@ registerTab('sources', 'Sources', async (v) => {
     copyText.disabled = saveDiff.disabled;
     copyUrl.hidden = !f.url;
   }
-  const noted = fileNotes();
+  const noted = fileNotes((secret) => {
+    const view = srcS.view;
+    view.spot = secret;
+    view.follows = true;
+    const shown = code.aim(spotOf(view, formOf(view)));
+    code.reveal();
+    return shown;
+  });
   const toList = h('button', { id: 'src-back', on: { click: () => closeFile() } });
   const fresh = h('button', { id: 'src-reload', on: { click: () => (srcS.view.changes ? openChanges : load)(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
@@ -882,14 +893,15 @@ registerTab('sources', 'Sources', async (v) => {
     }
     if (had) (node === code.el ? node : body).focus();
   }
-  // Where the result to point at is in a form of the text, or null: the one of the field over the code, or the one
-  // that was clicked in the list.
+  // Where the place to point at is in a form of the text, or null: the secret that was clicked in the notes, the
+  // result of the field over the code, or the one that was clicked in the list.
   function spotOf(view, form) {
-    const { hit, got, seen } = view;
-    if (seen) return seen.n < 0 ? null : [seen.at, seen.at + seen.what.length];
-    if (!hit || !DFSearch.still(got.text, hit)) return null;
-    if (form === got) return [hit.at, hit.end];
-    return [DFCode.moveTo(got.text, form.text, hit.at), DFCode.moveTo(got.text, form.text, hit.end - 1) + 1];
+    const { hit, got, seen, spot } = view;
+    if (!spot && seen) return seen.n < 0 ? null : [seen.at, seen.at + seen.what.length];
+    if (!spot && (!hit || !DFSearch.still(got.text, hit))) return null;
+    const [from, to] = spot ? [spot.start, spot.end] : [hit.at, hit.end];
+    if (form === got) return [from, to];
+    return [DFCode.moveTo(got.text, form.text, from), DFCode.moveTo(got.text, form.text, to - 1) + 1];
   }
   // Puts a form of the text on show. Until the user scrolls, the search result stays in sight.
   function put(view, form) {
@@ -944,7 +956,7 @@ registerTab('sources', 'Sources', async (v) => {
   // The changes of the open file since A, in the place of its code.
   function openChanges(view) {
     view.turn = {}; // what is being read of the file itself is not needed now
-    view.seen = null;
+    view.seen = view.spot = null;
     stop();
     stop = compareLines(view, srcS.scan, () => showChanges(view));
     view.at = 0;
@@ -1007,6 +1019,8 @@ registerTab('sources', 'Sources', async (v) => {
     under(view, l);
     noted.show(view);
     clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
+    // The lines over the code can have taken some of its room.
+    if (view.follows && text) code.reveal();
   }
   const CUT = 'Only the first ' + DFCode.MAX.rows.toLocaleString('en-US') + ' rows are shown.';
   function tellChanges(view, l) {
@@ -1063,7 +1077,7 @@ registerTab('sources', 'Sources', async (v) => {
     // The place in the new text: the old one can have been pretty printed.
     if (view.print && srcS.pretty) move(view, view.print.text, view.got.text);
     view.got = got;
-    view.print = view.unprinted = null;
+    view.print = view.unprinted = view.spot = null;
     if (got && got.text !== undefined) {
       got.lang = DFCode.langOf(file, got.type, got.text);
       got.named = DFOriginals.refs(got.text, got.map).length > 0;
@@ -1086,7 +1100,7 @@ registerTab('sources', 'Sources', async (v) => {
   function openFile({ file, label, pair }, hit) {
     noted.show(null);
     const job = pair && finding();
-    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit, seek: '', seen: null, pair: pair && { ...pair, was: job.a.at, now: job.at }, changes: null });
+    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit, seek: '', seen: null, spot: null, pair: pair && { ...pair, was: job.a.at, now: job.at }, changes: null });
     const done = load(view);
     fileSaid.textContent = '';
     showFile(view);
