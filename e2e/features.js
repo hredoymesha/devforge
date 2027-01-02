@@ -11155,6 +11155,309 @@ async function main() {
       await other.close();
       await panel.close();
     }
+    if (run('SourcesLines')) {
+      // Sources tab: a changed file line by line.
+      const site = `http://127.0.0.1:${fx.demo.port}/demo/`;
+      const turn = (to) => fetch(site + 'loads/turn?' + to);
+      await turn('a');
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'lines');
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const words = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); return e && e.checkVisibility() ? e.innerText.replace(/\s*\n\s*/g, '|') : ''; }, sel);
+      const press = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); if (e && !e.disabled) e.click(); return !!e; }, sel);
+      const on = () => settled(panel, async () => {
+        const ready = () => srcS.scan && srcS.scan.page.endsWith('/demo/lines') && srcS.scan.of === pageKey() && !navPending.size && document.querySelector('#src-tree .src-row') && !document.querySelector('#src-list .spin');
+        return ready() && (await exec(() => performance.timeOrigin).catch(() => 0)) === docOrigin.get(DF.state.tabId) && ready();
+      }, null, 10000);
+      const again = async () => {
+        const of = await panel.evaluate(() => srcS.scan && srcS.scan.of);
+        await target.reload();
+        await settled(panel, (x) => pageKey() !== x, of, 10000);
+        return on();
+      };
+      const keep = async () => { await press('#src-keep'); return settled(panel, () => srcS.a && srcS.a.state === 'done' && !srcS.reading, null, 10000); };
+      const compare = async () => { await press('#src-compare'); return settled(panel, () => srcS.scan && srcS.scan.find && srcS.scan.find.a && srcS.scan.find.state === 'done', null, 10000); };
+      await panel.evaluate(() => {
+        window.alive = window.diffs = 0;
+        window.stored = [];
+        const Real = window.Worker;
+        window.Worker = class extends Real {
+          constructor(...a) { super(...a); this.diff = String(a[0]).includes('diff'); this.load = String(a[0]).includes('loadworker'); window.alive++; if (this.diff) window.diffs++; if (this.diff) this.addEventListener('message', (e) => { if (!window.half || e.data.found) return; e.stopImmediatePropagation(); if (window.half === 'failed') this.onmessage({ data: { failed: true } }); }); }
+          postMessage(m, t) { if ((this.diff && window.broken) || (this.load && window.unhashed)) this.dispatchEvent(new Event('error')); else if (!this.diff || !window.mute) super.postMessage(m, t); }
+          terminate() { if (!this.ended) window.alive--; this.ended = true; super.terminate(); }
+        };
+        chrome.storage.onChanged.addListener((x, area) => window.stored.push(area + ' ' + Object.keys(x)));
+      });
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().split('/demo/')[1]);
+      panel.on('request', log);
+      target.on('request', log);
+      await panel.evaluate(() => show('sources'));
+      await on();
+      await keep();
+      await turn('b');
+      await again();
+      const ok = await compare();
+      await panel.evaluate(() => { for (const r of document.querySelectorAll('#src-tree [aria-expanded="false"]')) r.click(); });
+      const open = async (label) => {
+        await press('#src-back');
+        await panel.evaluate((t) => { const r = [...document.querySelectorAll('.src-file')].find((x) => x.querySelector('.src-name').textContent === t); if (r) r.click(); }, label);
+        await settled(panel, () => srcS.view && !document.querySelector('#src-body .spin') && document.querySelector('#src-body').innerText, null, 8000);
+        await panel.waitForTimeout(50);
+      };
+      const done = () => settled(panel, () => srcS.view && srcS.view.changes && srcS.view.changes.said && !document.querySelector('#src-body .spin') && (!srcS.view.changes.text || !document.querySelector('#src-diff-save:disabled')), null, 15000);
+      const changes = async (label) => { await open(label); await press('#src-diff'); const r = await done(); return r; };
+      const rows = () => panel.evaluate(() => [...document.querySelectorAll('.code-row')].map((r) => r.children[0].textContent + '|' + r.children[1].textContent + '|' + [...r.classList].filter((c) => /add|del|head/.test(c))));
+      const card = () => words('#src-body .card');
+
+      await open('edit.js');
+      check('a changed file offers its changes', ok && (await words('#src-diff')) === 'Show changes' && !(await words('#src-diff-no')) && !(await words('#src-diff-save')), (await words('#src-diff')) + (await words('#src-diff-no')));
+      await panel.waitForTimeout(300);
+      asked.length = 0;
+      await press('#src-diff');
+      const first = await done();
+      const edit = await rows();
+      check('they are the lines that are gone and new, with three lines around them and the number of each', first && edit.join('\n') === ['|@@ -2,7 +2,7 @@|code-head', '2| let n2 = 1;|', '3| let n3 = 2;|', '4| let n4 = 3;|', '5|-let n5 = 4;|code-del', '5|+let n5 = "five";|code-add', '6| let n6 = 5;|', '7| let n7 = 6;|', '8| let n8 = 7;|', '|@@ -22,9 +22,9 @@|code-head', '22| let n22 = 21;|', '23| let n23 = 22;|', '24| let n24 = 23;|', '25|-let n25 = 24;|code-del', '25| let n26 = 25;|', '26| let n27 = 26;|', '27| let n28 = 27;|', '28|+let more = 1;|code-add', '29| let n29 = 28;|', '30| let n30 = 29;|'].join('\n'), edit.join('\n'));
+      check('with how many, which two loads, and what the signs mean', /^Changes from A, kept at \d\d:\d\d:\d\d, to this load: 2 lines added, 2 lines removed, in 3 places\.\|Lines that start with - are only in A, lines that start with \+ only in this load\.$/.test(await words('#src-open-facts')), await words('#src-open-facts'));
+      check('the file was read again for it, and A was not', first && asked.filter((x) => x === 'lines/edit.js').length === 1 && asked.length === 1, asked.join());
+      check('what belongs to the file itself is out of the way', (await words('#src-diff')) === 'Show the file' && !(await words('#src-save')) && !(await words('#src-save-pretty')) && !(await words('#src-pretty-label')) && (await words('#src-copy')) === 'Copy changes' && !!(await words('#src-diff-save')), await words('#src-file-bar'));
+      await panel.fill('#src-seek', 'five');
+      await settled(panel, () => document.querySelector('#src-seek-said').textContent, null, 3000);
+      check('Find in this file looks in the changes', (await words('#src-seek-said')) === '1 of 1', await words('#src-seek-said'));
+      await panel.fill('#src-seek', '');
+      const look = await panel.evaluate(() => ['add', 'del'].map((c) => { const e = document.querySelector('.code-' + c + ' .code-text'); return e && getComputedStyle(e).backgroundColor; }));
+      check('new and gone lines have a colour each', !!look[0] && !!look[1] && look[0] !== look[1] && !look.includes('rgba(0, 0, 0, 0)'), look.join());
+      await panel.setViewportSize({ width: 247, height: 700 });
+      const wide = await panel.evaluate(() => document.documentElement.scrollWidth);
+      check('on the narrowest panel nothing sticks out', first && wide <= 247, String(wide));
+      await panel.setViewportSize({ width: 380, height: 700 });
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      await settled(panel, () => document.querySelector('.code-row'), null, 3000);
+      check('another DevForge tab and back keeps them', first && (await rows()).join() === edit.join(), (await rows()).join());
+      await press('#src-diff');
+      await settled(panel, () => document.querySelector('.code-row'), null, 3000);
+      check('and back to the file as it is now', first && (await rows())[0] === '1|let n1 = 0;|' && (await words('#src-diff')) === 'Show changes' && !!(await words('#src-save')) && (await words('#src-copy')) === 'Copy file', (await rows())[0]);
+      await panel.dblclick('#src-diff');
+      check('a double click shows them and does not go back at once', (await done()) && (await words('#src-diff')) === 'Show the file', await words('#src-diff'));
+      await press('#src-reload');
+      check('Read again compares again', first && (await done()) && (await rows()).join() === edit.join(), (await rows()).join());
+
+      await panel.evaluate(() => { window.rowsMax = DFCode.MAX.rows; DFCode.MAX.rows = 12; });
+      await changes('edit.js');
+      check('too many rows for the browser: it says that the file has all of them', /\|Only the first [\d,]+ rows are shown\. Save changes has all of them\.$/.test(await words('#src-open-facts')) && (await rows()).length <= 12, await words('#src-open-facts'));
+      await panel.evaluate(() => { DFCode.MAX.rows = window.rowsMax; });
+      await changes('far.js');
+      const room = await panel.evaluate(() => document.querySelector('#src-code').style.getPropertyValue('--digits'));
+      check('there is room for the numbers of the file', room === '4' && (await rows()).some((r) => r.startsWith('1101|+')), room);
+      await press('#src-diff');
+      const top = () => panel.evaluate(() => srcS.view.at);
+      await panel.evaluate(() => { document.querySelector('#src-code').scrollTop = 9000; });
+      await settled(panel, () => srcS.view.at > 1000, null, 3000);
+      const place = await top();
+      await press('#src-diff');
+      await done();
+      const start = await top();
+      await press('#src-reload');
+      await done();
+      await press('#src-diff');
+      await panel.waitForTimeout(100);
+      check('the file comes back at the place where it was left', place > 1000 && start === 0 && Math.abs((await top()) - place) < 40, [place, start, await top()].join());
+      await changes('min.js');
+      const min = await rows();
+      check('minified code is pretty-printed first, and it says so', min.filter((r) => /code-(add|del)/.test(r)).map((r) => r.split('|')[1]).join() === '-  return a + b + 150,+  return a * b + 150' && (await words('#src-open-facts')).includes('|Both were pretty-printed first, so the line numbers are not those of the files.'), min.join('\n') + (await words('#src-open-facts')));
+      await changes('odd.js');
+      check('when that would change the code, they are compared as they came', (await rows()).length >= 3 && (await words('#src-open-facts')).endsWith('|They cannot be pretty-printed without changing their code, so they are compared as they came.'), await words('#src-open-facts'));
+      await changes('half.js');
+      check('nor when only one of the two can be', (await rows()).some((r) => r.includes('-let s=1;g();')) && /cannot be pretty-printed/.test(await words('#src-open-facts')), (await rows()).join('\n').slice(0, 300) + (await words('#src-open-facts')));
+      for (const file of ['small.js', 'large.js']) {
+        await changes(file);
+        const got = (await rows()).map((r) => r.split('|')[1]);
+        check('one of the two is minified: both are pretty-printed, ' + file, got.includes('   return a + 2'.replace(/^ /, '-')) && got.includes('+  return a * 2') && /Both were pretty-printed first/.test(await words('#src-open-facts')), got.slice(0, 9).join('\n'));
+      }
+      for (const file of ['list.txt', 'tint.scss']) {
+        await changes(file);
+        check('a long line of what is never pretty-printed is as it came, and nothing is said about it: ' + file, (await rows()).filter((r) => /^1\|[-+]/.test(r)).length === 2 && !/pretty/.test(await words('#src-open-facts')), (await rows()).join('\n').slice(0, 300) + (await words('#src-open-facts')));
+      }
+      await changes('Inline script 1');
+      check('inline code has changes too', (await rows()).map((r) => r.split('|')[1]).slice(0, 4).join() === '@@ -1 +1 @@,-let inline = 1;,\\ No newline at end of file,+let inline = 2;', (await rows()).join());
+      const HASH = '\\|A, kept at [\\d:]+: [\\d.,]+ K?B, SHA-256 [0-9a-f]{64}\\|Now: [\\d.,]+ K?B, SHA-256 [0-9a-f]{64}$';
+      for (const [file, what, line] of [
+        ['space.js', 'the same after pretty-printing', 'After pretty-printing the two are the same: only white space outside of strings is different\\.'],
+        ['ends.js', 'only the line ends', 'Every line is the same\\. Only the line ends or the encoding are different\\.'],
+        ['big.js', 'over the line limit', 'This file is too big to compare line by line: it has 200,001 lines in A and 200,005 lines now, and the limit is 200,000\\.'],
+        ['bin.js', 'not text', 'This file cannot be compared line by line: it is not text\\.'],
+        ['nul.js', 'not text any more', 'This file cannot be compared line by line: it is not text\\.'],
+        ['text.js', 'not text in A', 'This file cannot be compared line by line: it is not text\\.'],
+      ]) {
+        await changes(file);
+        check('it says so, with both sizes and hashes: ' + what, new RegExp('^' + line + HASH).test(await card()) && !(await rows()).length && !(await words('#src-diff-save')) && !(await words('#src-copy')) && !(await words('#src-seek-bar')), await card());
+      }
+      for (const [file, why] of [['pic.png', 'it is not text.'], ['jump.js', 'A does not hold it (redirect not followed'], ['late.js', 'A could not load it (HTTP 404).'], ['here.js', 'it did not load for the comparison (HTTP 404).']]) {
+        await open(file);
+        check('no changes are offered, and it says why: ' + file, (await words('#src-diff-no')).startsWith('This file cannot be compared line by line: ' + why) && !(await words('#src-diff')), (await words('#src-diff-no')) + (await words('#src-diff')));
+      }
+      for (const file of ['same.js', 'new.js', 'old.js']) {
+        await open(file);
+        check('and nothing is said where there is nothing to compare: ' + file, (await words('#src-open-name')) === file && !(await words('#src-diff-no')) && !(await words('#src-diff')));
+      }
+
+      // The export, with a value that looks like a secret next to the change.
+      await open('key.js');
+      const noted = await settled(panel, () => { const e = document.querySelector('#src-notes'); return e && e.checkVisibility(); }, null, 4000);
+      await changes('key.js');
+      await panel.evaluate(() => srcS.tell());
+      await panel.waitForTimeout(200);
+      check('the notes on the file are not over its changes', noted && !(await words('#src-notes')), noted + (await words('#src-notes')));
+      const KEY = 'sk_' + 'live_4eC39HqLyjWDarjtT1zdp7dc';
+      const save = async (button, choice) => {
+        const got = panel.waitForEvent('download', { timeout: 4000 }).catch(() => null);
+        await press(button);
+        const asks = await settled(panel, () => document.querySelector('.guard-dialog'), null, 4000);
+        const list = await words('.guard-list');
+        await press(choice);
+        const file = choice === '#guard-cancel' ? null : await got;
+        return { asks, list, name: file && file.suggestedFilename(), text: file ? require('node:fs').readFileSync(await file.path(), 'utf8') : '' };
+      };
+      const masked = await save('#src-diff-save', '#guard-mask');
+      check('Save changes asks what to do with a value that looks like a secret', masked.asks && /line \d/i.test(masked.list) && !masked.list.includes(KEY), masked.list);
+      check('masked, it is not in the file, and the file has the changes', masked.name === 'key.js.diff' && !masked.text.includes(KEY) && /^ let key = "\[REDACTED:[\w-]+\]";$/m.test(masked.text) && masked.text.includes('--- key.js\n+++ key.js\n@@ -1,2 +1,2 @@\n-let a = 1;\n+let a = 2;\n') && masked.text.startsWith('Changes of ' + site + 'lines/key.js\nA was kept at ') && /Secrets check: 1 value that looks like a secret was replaced/.test(masked.text), masked.name + masked.text);
+      const kept = await save('#src-diff-save', '#guard-keep');
+      check('kept, it is there with a warning', kept.text.includes(KEY) && /Secrets check: 1 value that looks like a secret is still in this file\. Treat it as sensitive\./.test(kept.text), kept.text);
+      const none = await save('#src-diff-save', '#guard-cancel');
+      check('cancelled, nothing is saved', none.asks && !none.name, String(none.name));
+      // Only lines from the middle of this key are in the changes, and they look like nothing by themselves.
+      await changes('pem.js');
+      const inside = await rows();
+      const pem = await save('#src-diff-save', '#guard-mask');
+      check('lines out of the middle of a private key are masked too', inside.filter((r) => r.includes('MIIEvQ')).length === 8 && !inside.some((r) => /BEGIN|END/.test(r)) && pem.asks && !pem.text.includes('MIIEvQ') && (pem.text.match(/^[ +-]\[REDACTED:private-key-block\]$/gm) || []).length === 8 && /line 9\b/.test(pem.list), pem.list + pem.text + inside.join('\n'));
+      await panel.evaluate(() => { window.copied = []; window.copy = async (t) => window.copied.push(t); });
+      await press('#src-copy');
+      const asks = await settled(panel, () => document.querySelector('.guard-dialog'), null, 4000);
+      await press('#guard-mask');
+      await settled(panel, () => window.copied.length, null, 3000);
+      const copied = await panel.evaluate(() => window.copied.join());
+      check('Copy changes asks too', asks && /^-\[REDACTED:private-key-block\]$/m.test(copied) && !copied.includes('MIIEvQ'), copied);
+
+      // Other answers of the server since the comparison.
+      await changes('moved.js');
+      const two = await rows();
+      await turn('c');
+      await press('#src-reload');
+      await done();
+      check('Read again shows what the server has now', two.some((r) => r.includes('+let moved = 2;')) && (await rows()).some((r) => r.includes('+let moved = 3;')), (await rows()).join());
+      await changes('moved.js');
+      check('a file that is another one again is said to be so', (await rows()).some((r) => r.includes('+let moved = 3;')) && /\|The server sent another file just now than for the comparison at [\d:]+\. This is A next to the file of now\.$/.test(await words('#src-open-facts')), await words('#src-open-facts'));
+      const late = await save('#src-diff-save', '#guard-keep');
+      const times = await panel.evaluate(() => [srcS.view.pair.was, srcS.view.pair.now]);
+      const head = /^A was kept at ([\d:]{8}), the other one read at ([\d:]{8})\.$/m.exec(late.text) || [];
+      check('the saved changes have the time of the file that is in them', !late.asks && head[1] === times[0] && !!head[2] && head[2] !== times[1], head[0] + ' ' + times);
+      await changes('back.js');
+      check('and one that is that of A again', /^The server sent the file of A again just now, so there is no difference any more\.\|.*\|For the comparison at [\d:]+ it sent another one\.$/.test(await card()), await card());
+      await open('edit.js');
+      await open('gone.js');
+      await press('#src-diff');
+      await settled(panel, () => srcS.view && srcS.view.changes && srcS.view.changes.said, null, 5000);
+      check('one that does not load any more', (await card()).startsWith('The file could not be read again: HTTP 404'), await card());
+
+      await open('edit.js');
+      await open('away.js');
+      await press('#src-diff');
+      await settled(panel, () => srcS.view && srcS.view.changes && srcS.view.changes.said, null, 5000);
+      check('one that leads somewhere else now', (await card()).startsWith('The file could not be read again: redirect not followed'), await card());
+      await panel.evaluate(() => { window.unhashed = true; });
+      await changes('edit.js');
+      check('and one whose content could not be checked', (await card()) === 'The file could not be read again: its content could not be checked.', await card());
+      await panel.evaluate(() => { window.unhashed = false; });
+
+      // The worker: too slow, broken, not needed any more.
+      await panel.evaluate(() => { window.mute = true; window.realTimeout = window.setTimeout; window.setTimeout = (f, ms, ...x) => window.realTimeout(f, ms === 60000 ? 50 : ms, ...x); });
+      await changes('edit.js');
+      check('when it takes too long, it is stopped and says so', (await card()).startsWith('Comparing this file line by line took too long, so it was stopped.|A, kept at') && (await panel.evaluate(() => window.alive)) === 0, await card());
+      // The lines come first, the search for secrets in them after that.
+      await panel.evaluate(() => { window.mute = false; window.half = true; window.setTimeout = (f, ms, ...x) => window.realTimeout(f, ms === 60000 ? 900 : ms, ...x); });
+      await open('edit.js');
+      await press('#src-diff');
+      const early = await settled(panel, () => (window.line = document.querySelector('.code-add')) && document.querySelector('#src-diff-save:disabled') && document.querySelector('#src-copy:disabled'), null, 800);
+      await done();
+      await press('#src-diff-save');
+      await settled(panel, () => document.querySelector('#src-file-said').textContent, null, 3000);
+      check('the lines are not drawn once more when that check ends', await panel.evaluate(() => window.line.isConnected));
+      check('without the Secrets check nothing can be saved or copied', early && (await words('#src-file-said')) === 'The Secrets check of these changes could not be completed, so nothing was saved or copied.' && (await rows()).length === edit.length, early + (await words('#src-file-said')));
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      await settled(panel, () => document.querySelector('.code-row'), null, 3000);
+      check('and the lines and what is said about them stay', (await rows()).length === edit.length && /^Changes from A, kept at/.test(await words('#src-open-facts')), await words('#src-open-facts'));
+      await panel.evaluate(() => { window.half = 'failed'; });
+      await changes('edit.js');
+      await press('#src-diff-save');
+      await settled(panel, () => document.querySelector('#src-file-said').textContent, null, 3000);
+      check('nor when that check breaks', (await words('#src-file-said')).startsWith('The Secrets check of these changes could not be completed') && (await rows()).length === edit.length, await words('#src-file-said'));
+      await panel.evaluate(() => { window.half = false; window.mute = true; window.setTimeout = window.realTimeout; });
+      await open('edit.js');
+      await press('#src-diff');
+      const waits = await settled(panel, () => window.alive === 1 && document.querySelector('#src-body .spin'), null, 4000);
+      await press('#src-reload');
+      await panel.waitForTimeout(500);
+      check('comparing once more ends the work before', waits && (await panel.evaluate(() => window.alive)) === 1, String(await panel.evaluate(() => window.alive)));
+      await press('#src-back');
+      check('going back ends the work', waits && (await panel.evaluate(() => window.alive)) === 0, waits + ' ' + (await panel.evaluate(() => window.alive)));
+      await panel.evaluate(() => { window.mute = false; window.broken = true; });
+      await changes('edit.js');
+      check('a worker that breaks is said, too', (await card()).startsWith('This file could not be compared line by line.|A, kept at'), await card());
+      await panel.evaluate(() => { window.broken = false; });
+      await open('slow.js');
+      await press('#src-diff');
+      await press('#src-back');
+      await open('edit.js');
+      await panel.waitForTimeout(1500);
+      check('an answer that comes for a file that is closed changes nothing', (await rows())[0] === '1|let n1 = 0;|' && (await panel.evaluate(() => !srcS.view.changes && !window.alive)), (await rows())[0]);
+      // Asked for while the file itself is still being read.
+      await press('#src-back');
+      await panel.evaluate(() => [...document.querySelectorAll('.src-file')].find((x) => x.querySelector('.src-name').textContent === 'slow.js').click());
+      await panel.waitForTimeout(300);
+      await press('#src-diff');
+      check('the file that is still being read does not come in between', (await done()) && (await rows()).some((r) => r.includes('+let slow = true;')), (await rows()).join());
+      asked.length = 0;
+      await panel.evaluate(() => show('tokens'));
+      await panel.evaluate(() => show('sources'));
+      await panel.waitForTimeout(200);
+      check('nor is it read behind the changes', !asked.length && (await rows()).some((r) => r.includes('+let slow = true;')), asked.join());
+      await press('#src-diff');
+      await settled(panel, () => document.querySelector('.code-row'), null, 4000);
+      check('but when it is to be shown', (await rows()).map((r) => r.slice(0, 20)).join() === '1|let slow = true;|,2||', (await rows()).join());
+      for (const file of ['slow.js', 'late404.js']) {
+        await open(file);
+        const made = await panel.evaluate(() => window.diffs);
+        await press('#src-diff');
+        await press('#src-diff');
+        await panel.waitForTimeout(1500);
+        check('nor one that comes when its file is on show again: ' + file, (await words('#src-diff')) === 'Show changes' && !errors.length && (await panel.evaluate(() => window.diffs)) === made, (await words('#src-diff')) + errors.join());
+      }
+      await open('slow.js');
+      await press('#src-diff');
+      await panel.evaluate(() => show('tokens'));
+      await panel.waitForTimeout(1500);
+      await panel.evaluate(() => show('sources'));
+      check('another DevForge tab while it compares: it starts again', (await done()) && (await rows()).some((r) => r.includes('+let slow = true;')), (await rows()).join());
+
+      // Another load of the page: the comparison is over, the file stays.
+      await changes('edit.js');
+      await panel.evaluate(() => { window.scan = srcS.scan; pageTurned(); });
+      await settled(panel, () => srcS.scan !== window.scan, null, 5000);
+      check('a new list of the same load leaves them there', (await rows()).length === edit.length && (await words('#src-diff')) === 'Show the file', (await rows()).length + (await words('#src-diff')));
+      await again();
+      await settled(panel, () => srcS.view && srcS.view.got && document.querySelector('.code-row'), null, 5000);
+      check('after a reload the file is there, without the changes', (await rows())[0] === '1|let n1 = 0;|' && !(await words('#src-diff')) && !(await words('#src-diff-no')), (await rows())[0] + (await words('#src-diff')));
+      const stored = JSON.stringify(await panel.evaluate(async () => [await chrome.storage.local.get(null), await chrome.storage.session.get(null), { ...localStorage }, await caches.keys()]));
+      check('nothing of it is stored', ok && !/let n\d|demo\/lines/.test(stored), stored.slice(0, 300));
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await turn('a');
+      await target.close();
+      await panel.close();
+    }
     if (run('SourcesPretty')) {
       // Sources tab: colours and pretty print of the open file.
       const base = `http://127.0.0.1:${fx.demo.port}/demo/`;

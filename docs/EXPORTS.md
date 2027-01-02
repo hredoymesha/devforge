@@ -207,6 +207,19 @@ The JSON has `kind: "devforge-search-results"`, `page`, `savedAt`, `search` (`te
 `wholeWord`), `results`, `listed`, `filesSearched`, `filesInAll`, `notes`, `files` (each with `name`, `from`,
 `results` and `listed`: `line`, `before`, `match`, `after`) and, when something was found, `secretsCheck`.
 
+## Sources → Save changes
+
+**Show changes**, in a file that Compare with A lists as changed, puts its changed lines in place of the code.
+**Save changes** saves them as `<file>.diff`, a unified diff that editors and `patch` read. Above it are the address,
+when A was kept, when the other file was read and, for minified code, that both were pretty-printed first. Such a diff fits the
+pretty-printed files, not the files as they came.
+
+The Secrets check works on the whole text of both files, not only on the changed lines: one line out of the
+middle of a private key is still masked. **Copy changes** goes through the same check.
+
+- Files with more than 200,000 lines are not compared line by line. Line ends (Windows or Unix) do not count as
+  a change, and are not in the file.
+
 ## Site → Mirror this site
 
 Copies pages of the site in the open tab into one ZIP. Tick "I own this site, or I have permission to copy

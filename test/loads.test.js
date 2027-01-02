@@ -224,3 +224,60 @@ test('what is said about a comparison', () => {
   const lost = load([['x.js', null]]).map((e) => ({ ...e, why: 'over 50 MB together' }));
   assert.ok(notes({ list: lost }, text.list).includes('1 file was not kept in A, so it cannot be compared: x.js (over 50 MB together).'));
 });
+
+const text = (over) => ({ ...load([['x.js', 'h1']])[0], own: true, bytes: new Uint8Array(3), len: 2048, hash: 'aa', ...over });
+const pair = (x, y, what = 'changed') => ({ what, a: text(x), b: text({ hash: 'bb', bytes: undefined, ...y }), was: '14:03:22', now: '14:05:10' });
+
+test('whether a file can be compared line by line, and why not', () => {
+  const no = (why) => 'This file cannot be compared line by line: ' + why + '.';
+  assert.equal(L.cannot(pair()), '');
+  assert.equal(L.cannot(pair({ bytes: undefined, hash: undefined, failed: 'HTTP 404' }, {}, 'failed')), no('A could not load it (HTTP 404)'));
+  assert.equal(L.cannot(pair({}, { hash: undefined, failed: 'timed out after 20 s' }, 'failed')), no('it did not load for the comparison (timed out after 20 s)'));
+  assert.equal(L.cannot(pair({ bytes: undefined, hash: undefined, why: 'over 50.0 MB together' }, { hash: undefined }, 'skipped')), no('A does not hold it (over 50.0 MB together)'));
+  assert.equal(L.cannot(pair({}, { hash: undefined, why: 'over 8.0 MB' }, 'skipped')), no('it was not read for the comparison (over 8.0 MB)'));
+  assert.equal(L.cannot(pair({ bytes: undefined, hash: undefined }, { hash: undefined })), no('it is not text'));
+  assert.equal(L.cannot(pair({ bytes: undefined, hash: undefined })), no('it is not text'));
+  assert.equal(L.cannot(pair({}, { hash: undefined })), no('it is not text'));
+  // Nothing to say where there is nothing to compare.
+  for (const x of [{ what: 'added', a: null, b: text() }, { what: 'removed', a: text(), b: null }, pair({}, {}, 'same')]) assert.equal(L.cannot(x), null);
+});
+
+const lines = { text: '@@ -1 +1 @@\n-a\n+b', added: 1, removed: 1200, places: 2 };
+const fresh = { hash: 'bb', len: 4096, own: true };
+test('what is said about the changed lines', () => {
+  const t = (r, now, p = pair()) => L.changes({ ...lines, ...r }, p, { ...fresh, ...now }, size);
+  assert.deepEqual(t(), { said: 'Changes from A, kept at 14:03:22, to this load: 1 line added, 1,200 lines removed, in 2 places.', notes: ['Lines that start with - are only in A, lines that start with + only in this load.'] });
+  assert.equal(t({ added: 2, removed: 1, places: 1 }).said, 'Changes from A, kept at 14:03:22, to this load: 2 lines added, 1 line removed, in 1 place.');
+  assert.deepEqual(t({ printed: true }).notes.slice(1), ['Both were pretty-printed first, so the line numbers are not those of the files.']);
+  assert.deepEqual(t({ unprinted: true }).notes.slice(1), ['They cannot be pretty-printed without changing their code, so they are compared as they came.']);
+  assert.deepEqual(t({ rough: true }).notes.slice(1), ['Some parts have too many differences to match each line, so all lines of those parts are listed.']);
+  assert.deepEqual(t({}, { hash: 'cc' }).notes.slice(1), ['The server sent another file just now than for the comparison at 14:05:10. This is A next to the file of now.']);
+  assert.deepEqual(t({}, { own: false }).notes.slice(1), ['Only one of the two was read with your cookies, so they can differ for that reason.']);
+});
+
+test('and when there are no lines to show', () => {
+  const t = (r, now, p = pair()) => L.changes(r, p, { ...fresh, ...now }, size);
+  const facts = ['A, kept at 14:03:22: 2 KB, SHA-256 aa', 'Now: 4 KB, SHA-256 bb'];
+  assert.deepEqual(t({ same: true }), { said: 'Every line is the same. Only the line ends or the encoding are different.', notes: facts });
+  assert.deepEqual(t({ same: true, printed: true }), { said: 'After pretty-printing the two are the same: only white space outside of strings is different.', notes: facts });
+  assert.deepEqual(t({ big: [312000, 1] }), { said: 'This file is too big to compare line by line: it has 312,000 lines in A and 1 line now, and the limit is 200,000.', notes: facts });
+  assert.deepEqual(t({ slow: true }), { said: 'Comparing this file line by line took too long, so it was stopped.', notes: facts });
+  assert.deepEqual(t({ failed: true }), { said: 'This file could not be compared line by line.', notes: facts });
+  assert.deepEqual(t({ binary: true }), { said: 'This file cannot be compared line by line: it is not text.', notes: facts });
+  const back = t({ same: true }, { hash: 'aa', len: 2048 });
+  assert.equal(back.said, 'The server sent the file of A again just now, so there is no difference any more.');
+  assert.deepEqual(back.notes, ['A, kept at 14:03:22: 2 KB, SHA-256 aa', 'Now: 2 KB, SHA-256 aa', 'For the comparison at 14:05:10 it sent another one.']);
+  assert.deepEqual(t({ same: true }, { hash: 'cc' }).notes.slice(2), ['The server sent another file just now than for the comparison at 14:05:10. This is A next to the file of now.']);
+});
+
+test('the changed lines as a file, with the values that look like secrets masked or named', () => {
+  const p = { ...pair(), a: { ...text(), name: 'app.1a2b.js', url: url('app.1a2b.js') }, b: { ...text(), name: 'app.9f8e.js', url: url('app.9f8e.js') } };
+  const r = { ...lines, printed: true, safe: [[13, 14, 'token']], read: '14:06:30' };
+  const head = 'Changes of https://a.example/app.9f8e.js\nA was kept at 14:03:22, the other one read at 14:06:30.\nBoth were pretty-printed first, so the line numbers are not those of the files.\n';
+  const files = '--- app.1a2b.js\n+++ app.9f8e.js\n';
+  assert.equal(L.patch(r, p, 'keep', []), head + files + r.text + '\n');
+  assert.equal(L.patch(r, p, 'mask', []), head + files + '@@ -1 +1 @@\n-[REDACTED:token]\n+b\n');
+  assert.equal(L.patch(r, p, 'keep', ['Token, line 2']), head + 'Secrets check: 1 value that looks like a secret is still in this file. Treat it as sensitive.\n  Token, line 2\n' + files + r.text + '\n');
+  assert.ok(L.patch(r, p, 'mask', ['x', 'y']).includes('Secrets check: 2 values that look like secrets were replaced with [REDACTED:type].\n  x\n  y\n'));
+  assert.ok(L.patch({ ...lines, safe: [] }, { ...p, b: { ...p.b, url: '', name: 'Inline script 2' } }, 'keep', []).startsWith('Changes of Inline script 2\n'));
+});

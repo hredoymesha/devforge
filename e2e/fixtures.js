@@ -57,6 +57,7 @@ async function startFixtures() {
   let vulnPort = 0;
   let notesLost = 0;
   let loadsTurned = false;
+  let linesMoved = false;
   const vulnFixed = { git: false }; // a test can switch an exposure off to see the re-check say "fixed"
   let versionedBody = 'one';
   const sink = await listen((req, res) => text(res, 'SECRET-FROM-PRIVATE-HOST'));
@@ -590,7 +591,8 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       const js = 'application/javascript';
       const b = loadsTurned;
       if (p === '/demo/loads/turn') {
-        loadsTurned = req.url.endsWith('?b');
+        loadsTurned = !req.url.endsWith('?a');
+        linesMoved = req.url.endsWith('?c');
         return text(res, 'ok');
       }
       if (p === '/demo/loads') {
@@ -613,6 +615,40 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       if (p.endsWith('/app.9f8e.js')) return text(res, 'let app = "longer";', js);
       if (p.endsWith('/old.js')) return text(res, 'let old = "only in A";', js);
       return text(res, '// ' + p.split('/').pop().replace(/\..*/, ''), js);
+    }
+    // Sources tab: files to compare line by line, in two forms. After /demo/loads/turn?c some are another one again.
+    if (p.startsWith('/demo/lines')) {
+      const b = loadsTurned;
+      const c = linesMoved;
+      const js = (body) => text(res, body, 'application/javascript');
+      const named = ['edit.js', 'same.js', 'min.js', 'odd.js', 'space.js', 'ends.js', 'big.js', 'key.js', 'pem.js', 'bin.js', 'moved.js', 'back.js', 'gone.js', 'away.js', 'small.js', 'large.js', 'half.js', 'far.js', 'nul.js', 'text.js', 'late404.js', 'slow.js', b ? 'new.js' : 'old.js'];
+      if (p === '/demo/lines') return html(res, '<!doctype html><title>Lines</title><link rel="icon" href="data:,">\n<script>let inline = ' + (b ? 2 : 1) + ';</script>' + [...named.map((x) => '/demo/lines/' + x), '/demo/loads/jump.js', '/demo/loads/late.js', '/demo/loads/here.js'].map((x) => '\n<script src="' + x + '"></script>').join('') + '\n<img src="/demo/loads/pic.png" alt=""><object data-src="/demo/lines/list.txt"></object><object data-src="/demo/lines/tint.scss"></object>');
+      switch (p.split('/').pop()) {
+        case 'edit.js': return js(Array.from({ length: 30 }, (_, i) => (b && i === 24 ? '' : 'let n' + (i + 1) + ' = ' + (b && i === 4 ? '"five"' : i) + ';\n') + (b && i === 27 ? 'let more = 1;\n' : '')).join(''));
+        case 'min.js': return js(Array.from({ length: 300 }, (_, i) => 'function f' + i + '(a,b){return a' + (b && i === 150 ? '*' : '+') + 'b+' + i + '}').join(''));
+        case 'odd.js': return js('let s=1\\`x`;f(s);' + 'g();'.repeat(100) + (b ? 'h(2)' : 'h(1)'));
+        case 'space.js': return js((b ? 'function g(a) {return  a}  ' : 'function g(a){return a}').repeat(40));
+        case 'ends.js': return js(b ? 'one\r\ntwo\r\n' : 'one\ntwo\n');
+        case 'big.js': return js((b ? 'y' : 'x') + '\n'.repeat(b ? 200005 : 200001));
+        case 'key.js': return js('let a = ' + (b ? 2 : 1) + ';\nlet key = "sk_' + 'live_4eC39HqLyjWDarjtT1zdp7dc";\n');
+        case 'pem.js': return js('const pem = `-----BEGIN ' + 'PRIVATE KEY-----\n' + Array.from({ length: 20 }, (_, i) => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC' + (b && i === 10 ? 'new' : 'K') + i).join('\n') + '\n-----END ' + 'PRIVATE KEY-----`;\n');
+        case 'bin.js': return bin(Buffer.concat([Buffer.alloc(200), Buffer.from(b ? 'b' : 'a')]), 'application/javascript');
+        case 'nul.js': case 'text.js': return b === p.endsWith('/nul.js') ? bin(Buffer.alloc(300), 'application/javascript') : js('let text = 1;\n');
+        case 'far.js': return js(Array.from({ length: 1200 }, (_, i) => 'let f' + i + ' = ' + (b && i === 1100 ? 0 : 1) + ';\n').join(''));
+        case 'moved.js': return js('let moved = ' + (c ? 3 : b ? 2 : 1) + ';\n');
+        case 'back.js': return js('let back = ' + (b && !c ? 2 : 1) + ';\n');
+        case 'gone.js': return c ? text(res, 'not here', 'text/plain', 404) : js('let gone = ' + b + ';\n');
+        case 'away.js': return c ? void res.writeHead(302, { location: 'http://example.com:' + String(req.headers.host).split(':')[1] + '/demo/lines/edit.js' }).end() : js('let away = ' + b + ';\n');
+        // One of the two is minified, or only one of them can be pretty printed.
+        case 'small.js': return js(b ? 'function s(a) {\n  return a * 2\n}\n' : 'function s(a){return a+2}' + ';'.repeat(600));
+        case 'large.js': return js(b ? 'function s(a){return a*2}' + ';'.repeat(600) : 'function s(a) {\n  return a + 2\n}\n');
+        case 'half.js': return js((b ? 'let s=1\\`x`;' : 'let s=1;') + 'g();'.repeat(150));
+        case 'list.txt': return text(res, 'one, two, three; '.repeat(40) + b, 'text/plain');
+        case 'tint.scss': return text(res, '.a{&:hover{color:red}}'.repeat(40) + '.b{margin:' + (b ? 2 : 1) + 'px}', 'text/plain');
+        case 'late404.js': return c ? void setTimeout(() => text(res, 'not here', 'text/plain', 404), 700) : js('let late = ' + b + ';\n');
+        case 'slow.js': return void setTimeout(() => js('let slow = ' + b + ';\n'), c ? 1200 : 0);
+        default: return js('// ' + p.split('/').pop());
+      }
     }
     // Sources tab: one of each kind of file, some of them from another site, one missing, one empty.
     if (p === '/demo/sources')

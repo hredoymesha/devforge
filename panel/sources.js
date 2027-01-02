@@ -4,6 +4,7 @@
 // the keyboard is on. view: the one file that is open: got (what was read), print (the same pretty printed)
 // and the character at the top. Both texts get their colours in `marks`.
 // kept: the original files of tabs behind the one in front, by tab id, the newest last: see putAway().
+// Of a file that two loads have, view.pair is both, and view.changes what changed: see panel/sourcediff.js.
 // notes: whether the notes on the open file are open: see panel/sourcenotes.js.
 // look is what the search field holds. A search itself is scan.find: see panel/sourcesearch.js. wish: Inspect asked
 // for the classes of its element: see panel/sourceclasses.js.
@@ -805,34 +806,52 @@ registerTab('sources', 'Sources', async (v) => {
   const saveOwn = does('src-save', 'Save as served', 'The file exactly as the server sends it', (view) => saveOne(view, false));
   const savePretty = does('src-save-pretty', 'Save pretty-printed', 'The same code with line breaks and spaces', (view) => saveOne(view, true));
   const copyText = does('src-copy', 'Copy file', 'The whole text, as it is shown', async (view) => {
-    const text = await guardText(formOf(view).text, view.label);
+    const text = await (view.changes ? guardChanges(view, view.label) : guardText(formOf(view).text, view.label));
     if (text !== null) await copy(text);
   });
   const copyUrl = does('src-copy-url', 'Copy URL', '', async ({ file }) => {
     const url = await guardText(file.url, 'address');
     if (url !== null) await copy(url);
   });
-  const fileBar = h('div', { id: 'src-file-bar', class: 'row' }, saveOwn, savePretty, copyText, copyUrl);
+  const saveDiff = does('src-diff-save', 'Save changes', 'The changed lines as a .diff file', async (view) => {
+    const name = DFSave.nameOf(view.file, view.got && view.got.type) + '.diff';
+    const text = await guardChanges(view, name);
+    if (text !== null) download(name, text, 'text/plain');
+  });
+  // The second click of a double click would go back at once.
+  const diffGo = h('button', { id: 'src-diff', on: { click: (e) => { const view = srcS.view; if (!view.changes) openChanges(view); else if (e.detail < 2) closeChanges(view); } } });
+  const diffNo = h('div', { id: 'src-diff-no', class: 'sev-info' });
+  const fileBar = h('div', { id: 'src-file-bar', class: 'row' }, diffGo, saveOwn, savePretty, saveDiff, copyText, copyUrl);
   const fileSaid = h('div', { id: 'src-file-said', class: 'sev-error', role: 'alert' });
   // What the file can do now: a text that is not there yet, or never comes, can still be saved from its address.
   function offer(view) {
-    const { file: f, got } = view;
+    const { file: f, got, changes, pair } = view;
     const text = !!got && got.text !== undefined;
+    const no = pair ? DFLoads.cannot(pair) : null;
+    diffGo.hidden = no !== '';
+    diffGo.textContent = changes ? 'Show the file' : 'Show changes';
+    diffNo.hidden = !no;
+    diffNo.textContent = no || '';
+    saveDiff.hidden = !changes || !changes.text;
+    saveDiff.disabled = !!changes && !changes.safe && !changes.slow && !changes.failed;
     saveOwn.textContent = f.kind === 'source' || f.inline ? 'Save file' : 'Save as served';
-    saveOwn.hidden = !f.url && !text;
-    savePretty.hidden = !text || !got.prints;
-    copyText.hidden = !text;
+    saveOwn.hidden = !!changes || (!f.url && !text);
+    savePretty.hidden = !!changes || !text || !got.prints;
+    copyText.textContent = changes ? 'Copy changes' : 'Copy file';
+    copyText.hidden = changes ? !changes.text : !text;
+    copyText.disabled = saveDiff.disabled;
     copyUrl.hidden = !f.url;
   }
   const noted = fileNotes();
   const toList = h('button', { id: 'src-back', on: { click: () => closeFile() } });
-  const fresh = h('button', { id: 'src-reload', on: { click: () => load(srcS.view) } }, icon('retry', 13), ' Read again');
+  const fresh = h('button', { id: 'src-reload', on: { click: () => (srcS.view.changes ? openChanges : load)(srcS.view) } }, icon('retry', 13), ' Read again');
   const viewer = h(
     'div',
     { id: 'src-view', hidden: true, on: { keydown: (e) => fileKey(e) } },
     h('div', { class: 'row' }, toList, name, fresh),
     h('div', { id: 'src-open-bar' }, where, switches),
     fileBar,
+    diffNo,
     fileSaid,
     about,
     noted.el,
@@ -870,7 +889,7 @@ registerTab('sources', 'Sources', async (v) => {
   // Puts a form of the text on show. Until the user scrolls, the search result stays in sight.
   function put(view, form) {
     lookIn(view, view.seen ? view.seen.at : view.at);
-    const l = code.show(form.text, view.at, srcS.wrap, form.marks, spotOf(view, form));
+    const l = code.show(form.text, view.at, srcS.wrap, form.marks, spotOf(view, form), form.what && form);
     if (view.follows) code.reveal();
     return l;
   }
@@ -880,7 +899,7 @@ registerTab('sources', 'Sources', async (v) => {
     if (view.seen) view.seen.at = DFCode.moveTo(from, to, view.seen.at);
   }
   // The text on show: as the server sent it, or pretty printed once that is ready.
-  const formOf = (view) => (srcS.pretty && view.print) || view.got;
+  const formOf = (view) => view.changes || (srcS.pretty && view.print) || view.got;
   let stop = () => {};
   // What is still missing for the text on show comes from the worker. The text can be read meanwhile.
   function work(view) {
@@ -917,8 +936,48 @@ registerTab('sources', 'Sources', async (v) => {
     work(view);
     tell(view, now === old ? code.wrap(srcS.wrap) : put(view, now));
   }
+  // The changes of the open file since A, in the place of its code.
+  function openChanges(view) {
+    view.turn = {}; // what is being read of the file itself is not needed now
+    view.seen = null;
+    stop();
+    stop = compareLines(view, srcS.scan, () => showChanges(view));
+    view.at = 0;
+    showFile(view);
+  }
+  function closeChanges(view) {
+    stop();
+    view.at = view.changes.at;
+    view.changes = view.seen = null;
+    showFile(view);
+    if (!view.got) load(view);
+  }
+  function showChanges(view) {
+    const { changes } = view;
+    offer(view);
+    noted.show(null);
+    const text = !!changes.text;
+    switches.hidden = seekBar.hidden = !text;
+    pretty.parentElement.hidden = true;
+    seekFor.value = view.seek;
+    if (!changes.said) {
+      about.textContent = '';
+      return fill(loading('Comparing line by line'));
+    }
+    if (!text) {
+      about.textContent = '';
+      return fill(h('div', { class: 'card', role: 'status' }, changes.said, ...changes.notes.map((t) => h('div', { class: 'sev-info' }, t))));
+    }
+    // The places of secrets came after the lines: those stay as they are.
+    if (code.el.isConnected && changes.drawn) return;
+    code.el.setAttribute('aria-label', 'Changes of ' + view.label);
+    if (!code.el.isConnected) fill(code.el);
+    tell(view, put(view, changes));
+    changes.drawn = true;
+  }
   // Facts and what to know about the text. l: its layout.
   function tell(view, l) {
+    if (view.changes) return tellChanges(view, l);
     const { file: f, got } = view;
     const text = got.text !== undefined;
     const facts = [
@@ -931,7 +990,7 @@ registerTab('sources', 'Sources', async (v) => {
     ];
     const notes = [
       f.truncated && 'Only the first 2 MB are shown.',
-      l && l.cut && 'Only the first ' + DFCode.MAX.rows.toLocaleString('en-US') + ' rows are shown.',
+      l && l.cut && CUT,
       text && f.kind === 'source' && 'An original file, as its source map gives it. The page runs ' + f.by + ' instead.',
       f.old && (f.bytes ? 'This is the file as A kept it.' : 'A kept only the address and the size of this file.') + ' The page does not name it any more.',
       text && !f.old && (f.kind === 'page' || f.kind === 'frame') && 'This is what the server sends now. Scripts may have changed the page since.',
@@ -940,10 +999,19 @@ registerTab('sources', 'Sources', async (v) => {
       view.hit && text && !DFSearch.still(got.text, view.hit) && 'The file changed since the search, so the result is not where it was.',
       view.hit && l && l.cut && view.hit.at >= l.end && 'The search result is after the rows that are shown.',
     ];
-    if (l) seekSay(view, !view.seen || view.seen.at < l.end);
-    pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
+    under(view, l);
     noted.show(view);
     clear(about).append(facts.filter(Boolean).join(' · '), ...notes.filter(Boolean).map((t) => h('div', null, t)));
+  }
+  const CUT = 'Only the first ' + DFCode.MAX.rows.toLocaleString('en-US') + ' rows are shown.';
+  function tellChanges(view, l) {
+    const { said, notes } = view.changes;
+    under(view, l);
+    clear(about).append(said, ...[...notes, l.cut && CUT + ' Save changes has all of them.'].filter(Boolean).map((t) => h('div', null, t)));
+  }
+  function under(view, l) {
+    if (l) seekSay(view, !view.seen || view.seen.at < l.end);
+    pieces.textContent = l && l.pieces ? 'Long lines are shown in pieces of ' + DFCode.MAX.chars.toLocaleString('en-US') + ' characters. Copy gives the real line.' : '';
   }
   function showFile(view) {
     const { file: f, label, got } = view;
@@ -951,6 +1019,7 @@ registerTab('sources', 'Sources', async (v) => {
     where.textContent = where.title = f.url || (f.by ? 'From the source map of ' + f.by + ': ' + f.path : 'In the page itself, not a file of its own');
     toList.textContent = finding() ? '← Results' : '← Files';
     fresh.hidden = !f.url || !!f.old;
+    if (view.changes) return showChanges(view);
     offer(view);
     const text = got && got.text !== undefined;
     switches.hidden = seekBar.hidden = !text;
@@ -1009,9 +1078,10 @@ registerTab('sources', 'Sources', async (v) => {
     viewer.hidden = !open;
   };
   // hit: the search result to show, or nothing.
-  function openFile({ file, label }, hit) {
+  function openFile({ file, label, pair }, hit) {
     noted.show(null);
-    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit, seek: '', seen: null });
+    const job = pair && finding();
+    const view = (srcS.view = { file, label, got: null, at: 0, hit, follows: !!hit, seek: '', seen: null, pair: pair && { ...pair, was: job.a.at, now: job.at }, changes: null });
     const done = load(view);
     fileSaid.textContent = '';
     showFile(view);
@@ -1037,6 +1107,12 @@ registerTab('sources', 'Sources', async (v) => {
     const file = DFSources.every(srcS.scan).find((f) => f.id === view.file.id);
     if (file) {
       view.file = file;
+      // The comparison was of the load before.
+      if (!same && view.pair) {
+        view.pair = null;
+        if (view.changes) closeChanges(view);
+        else offer(view);
+      }
       return same || file.kind === 'source' || load(view);
     }
     closeFile();
@@ -1121,7 +1197,7 @@ registerTab('sources', 'Sources', async (v) => {
   srcS.tell = (step) => {
     const i = rows.findIndex((x) => x.type === 'ask');
     if (!srcS.scan) return;
-    if (srcS.view && srcS.view.got) noted.show(srcS.view);
+    if (srcS.view && srcS.view.got && !srcS.view.changes) noted.show(srcS.view);
     if (step && i >= 0) $('.src-name', el(i)).textContent = DFSources.askLabel(srcS.scan);
     if (step) return finding() && mapsBar();
     kinds();
@@ -1137,8 +1213,10 @@ registerTab('sources', 'Sources', async (v) => {
     const view = srcS.view;
     if (view) {
       swap(true);
-      showFile(view);
-      if (!view.got) await load(view);
+      // Leaving the tab ended the work on them.
+      if (view.changes && !view.changes.said) openChanges(view);
+      else showFile(view);
+      if (!view.got && !view.changes) await load(view);
     }
   } else {
     kinds();

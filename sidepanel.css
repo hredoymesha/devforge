@@ -878,6 +878,9 @@ th.sortable:hover {
   min-height: 0;
   margin-top: var(--s2);
 }
+#src-body .card {
+  overflow-wrap: anywhere; /* hashes */
+}
 #src-body:focus {
   outline: none;
 }
@@ -919,6 +922,16 @@ th.sortable:hover {
 .code-text {
   flex: 1;
   padding-inline-start: 1ch;
+}
+/* Changed lines. Over the background of the theme, so the code keeps its contrast. */
+.code-add .code-text {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+}
+.code-del .code-text {
+  background: color-mix(in srgb, var(--err) 18%, transparent);
+}
+.code-head .code-text {
+  color: var(--mut);
 }
 .code-spot .code-no {
   background: var(--acc);

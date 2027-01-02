@@ -177,6 +177,10 @@ Not released yet.
   the old one; when more than one could fit it is not, and the list says why. A removed file can still be
   read as A kept it. Keeping another load leaves the older A in place until the new one is complete. A is
   never written to disk, and goes when its tab or the panel is closed.
+- Sources: what changed in a file between the two loads, line by line. "Show changes" in a changed file lists the
+  lines that are gone and new, with the lines around them. Minified code is pretty printed first. The changes can
+  be searched, copied and saved as a `.diff` file, after the Secrets check. When two files cannot be compared
+  this way, or only white space is different, the panel says so.
 - Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
   or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
   the panel.
@@ -275,6 +279,9 @@ Not released yet.
   what the page itself got. Pictures, fonts, sound and video are compared by address, size and status only,
   and not at all when the browser does not tell their size. At most 50 MB of a load and 8 MB of a file are
   read; the panel names what was left out. A hash in the name of a folder is not recognised.
+- Sources: a file with more than 200,000 lines is not compared line by line; the panel shows its size and hash
+  in both loads. Pretty-printing two very big minified files (8 MB each) took about 400 MB of memory for a few
+  seconds in our test.
 - Sources: original files are listed only after you ask for them, and only where the site gives source maps.
   Pages of the browser itself, such as a new tab, cannot be read.
 - Sources: notes find secrets by their shape, so they can miss one or name something harmless. Packages in

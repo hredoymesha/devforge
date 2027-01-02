@@ -40,6 +40,7 @@ function codeBox(moved, cut) {
   let cutNow = false;
   let marks = null;
   let spot = null; // [from, to] in the text: the search result to point at
+  let diff = null; // of changed lines, what each is and its number: see compare() in lib/linediff.mjs
   // The colours are drawn over the text without an element for each word: a row stays one piece of text.
   const names = [...CODE_KINDS, 'found'];
   const lights = names.map((name) => name && new Highlight());
@@ -75,7 +76,8 @@ function codeBox(moved, cut) {
   };
   function make(i) {
     const first = !i || l.lines[i - 1] !== l.lines[i];
-    const el = h('div', { class: 'code-row' }, h('span', { class: 'code-no', 'aria-hidden': 'true' }, first ? l.lines[i] : DFCode.isPiece(l, i) ? '↪' : ''), h('span', { class: 'code-text' }, DFCode.rowDrawn(l, i) || h('br')));
+    const n = l.lines[i] - 1;
+    const el = h('div', { class: 'code-row' + (diff ? ['', ' code-add', ' code-del', ' code-head'][diff.what[n]] || '' : '') }, h('span', { class: 'code-no', 'aria-hidden': 'true' }, first ? (diff ? diff.no[n] || '' : n + 1) : DFCode.isPiece(l, i) ? '↪' : ''), h('span', { class: 'code-text' }, DFCode.rowDrawn(l, i) || h('br')));
     el.dfRow = i;
     return el;
   }
@@ -147,7 +149,7 @@ function codeBox(moved, cut) {
     clear(sheet);
     let long = 0;
     for (let i = 0; i < l.count; i++) long = Math.max(long, (i + 1 < l.count ? l.starts[i + 1] : l.end) - l.starts[i]);
-    const digits = String(l.lines[l.count - 1]).length;
+    const digits = widest(l.lines[l.count - 1]);
     box.style.setProperty('--digits', digits);
     sheet.style.height = l.count * tall + 'px';
     sheet.style.minWidth = wrap ? '' : digits + 3 + long + 'ch';
@@ -155,11 +157,13 @@ function codeBox(moved, cut) {
     if (chosen) select(...chosen);
     else draw();
   }
+  // The digits of the highest line number.
+  const widest = (lines) => String(diff ? diff.no.reduce((a, b) => Math.max(a, b), 0) : lines).length;
   // How many columns fit now.
   function room() {
     let lines = 1;
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++;
-    const digits = String(lines).length;
+    const digits = widest(lines);
     const one = probe.getBoundingClientRect();
     if (one.width) chr = one.width / 50;
     if (one.height) tall = Math.round(one.height);
@@ -222,11 +226,12 @@ function codeBox(moved, cut) {
   return {
     el: box,
     // Shows a text with the character `at` at the top. colors: its marks, or null when they come later.
-    // found: [from, to] of a search result in it, or null.
-    show(t, at, wrapped, colors, found) {
+    // found: [from, to] of a search result in it, or null. changed: what and no of each line, for changed lines.
+    show(t, at, wrapped, colors, found, changed = null) {
       l = null;
       marks = colors;
       spot = found;
+      diff = changed;
       text = t;
       wrap = wrapped;
       top = at;
@@ -271,7 +276,7 @@ function codeBox(moved, cut) {
     empty() {
       l = null;
       text = '';
-      marks = spot = null;
+      marks = spot = diff = null;
       lights.forEach((light) => light && light.clear());
       drawn.clear();
       clear(sheet);

@@ -298,7 +298,20 @@ function measure() {
     await panel.evaluate((x) => Object.assign(DF.state, x), picked);
     // A load that was kept, and rows with the longest words.
     await panel.click('#src-keep');
-    await panel.waitForFunction(() => srcS.a && srcS.a.state === 'done');
+    await panel.waitForFunction(() => srcS.a && srcS.a.state === 'done' && !srcS.reading);
+    await panel.evaluate(() => {
+      // Two scripts are made other ones in A: one has another first line, one only other line ends.
+      const [one, two] = srcS.a.list.filter((e) => e.bytes && e.kind === 'js' && new TextDecoder().decode(e.bytes).includes('\n'));
+      const text = (e) => new TextDecoder().decode(e.bytes);
+      const set = (e, t) => Object.assign(e, { bytes: new TextEncoder().encode(t), hash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' });
+      set(one, text(one).replace(/^.*\n/, 'the line before\n'));
+      set(two, text(two).replace(/\n/g, '\r\n'));
+      window.pairs = [one, two].map((e) => e.name);
+    });
+    await panel.evaluate(() => { srcS.reading = { ...srcS.a, state: 'busy', done: 1234, all: 5678 }; srcS.tellLoad(); });
+    await settle();
+    note('sources > a new load beside the kept one' + tag, w, await panel.evaluate(measure));
+    await panel.evaluate(() => { srcS.reading = null; srcS.tellLoad(); });
     await panel.click('#src-compare');
     await panel.waitForFunction(() => srcS.scan.find && srcS.scan.find.state === 'done');
     await panel.evaluate(() => {
@@ -311,6 +324,14 @@ function measure() {
     });
     await settle();
     note('sources > two loads' + tag, w, await panel.evaluate(measure));
+    for (const [n, tab, ready] of [[0, 'changed lines', '.code-add'], [1, 'no changed lines', '#src-body .card']]) {
+      await panel.evaluate((i) => [...document.querySelectorAll('.src-file')].find((x) => x.querySelector('.src-name').textContent === window.pairs[i]).click(), n);
+      await panel.click('#src-diff');
+      await panel.waitForSelector(ready);
+      await settle();
+      note('sources > ' + tab + tag, w, await panel.evaluate(measure));
+      await panel.click('#src-back');
+    }
     await panel.click('#src-find-back');
     await panel.check('#src-find-regex');
     await panel.fill('#src-find', '(');
@@ -379,7 +400,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 16} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 19} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();
