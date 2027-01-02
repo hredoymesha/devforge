@@ -91,7 +91,7 @@ async function saveFiles(files, { cut, what, set }) {
       try {
         if (f.url && f.size > SITE_MAX.file) throw new Error('over ' + fmtBytes(SITE_MAX.file));
         if (f.url && ++asked > SITE_MAX.files) throw new Error('more than ' + SITE_MAX.files.toLocaleString('en-US') + ' files');
-        room(f.size || 0);
+        room(f.kind === 'failed' ? 0 : f.size || 0);
         const r = { file: f, ...(await bytesOf(f, scan)) };
         const text = set && DFSave.keep(r, charsetOf(f, scan));
         if (set && !text) other++;

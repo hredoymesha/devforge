@@ -10979,7 +10979,29 @@ async function main() {
       await panel.evaluate(() => { for (const f of srcS.scan.files) if (f.kind === 'failed') f.size = 5e5; });
       const gone = await save();
       check('a file that could not be read takes no room', /^Saved 13 files .*gone\.js \(HTTP 404\)/.test(gone) && (await items()).length === 5, gone);
-      await panel.evaluate(async (x) => { srcS.scan.files.forEach((f, i) => { f.size = window.sizes[i]; }); await DFStore.deleteItem(x); }, (await items())[4].id);
+      await panel.evaluate(async (x) => DFStore.deleteItem(x), (await items())[4].id);
+      // The same when its turn comes after all the others were read.
+      await panel.evaluate(() => {
+        const files = srcS.scan.files;
+        window.order = files.slice();
+        files.sort((a, b) => (a.kind === 'failed') - (b.kind === 'failed') || (b.name === 'big.css') - (a.name === 'big.css'));
+        window.bytesOf = ((real) => {
+          let open;
+          const first = new Promise((ok) => (open = ok));
+          return async (f, ...x) => {
+            if (f.name !== 'big.css' && f.kind !== 'failed') await first;
+            try { return await real(f, ...x); } finally { if (f.name === 'big.css') setTimeout(open, 50); }
+          };
+        })((window.realBytes = window.bytesOf));
+      });
+      const tail = await save();
+      check('also when it is the last one', /^Saved 13 files .*gone\.js \(HTTP 404\)/.test(tail) && (await items()).length === 5, tail);
+      await panel.evaluate(async (x) => {
+        window.bytesOf = window.realBytes;
+        srcS.scan.files.splice(0, window.order.length, ...window.order);
+        srcS.scan.files.forEach((f, i) => { f.size = window.sizes[i]; });
+        if (x) await DFStore.deleteItem(x);
+      }, ((await items())[4] || {}).id);
       await panel.fill('#src-filter', 'main.css');
       await settled(panel, () => /the 1 found/.test(document.querySelector('#src-save-all').textContent), null, 4000);
       const size = await panel.evaluate(() => srcS.scan.files.find((f) => f.name === 'main.css').size);
