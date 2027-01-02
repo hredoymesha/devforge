@@ -206,6 +206,14 @@ other than UTF-8. Nothing is fetched again for it.
   leave it: in **Save as ZIP**, in **Copy file** and in Export.
 - With Workspace encryption on, the set is encrypted, and nothing is saved while Owner mode is locked.
 
+## Workspace → Hidden items
+
+An item over 25 MB that an older version saved is not listed. A line in the Workspace says how many there are in
+this project, or in all projects during a search. **Download** saves one file for each of them: a screenshot as
+the picture, anything else as JSON with all that was saved (title, address, date and content). Nothing of them is
+shown in the panel, and as with **Download** on a listed item there is no Secrets check. An encrypted item is
+decrypted for its file. While Owner mode is locked nothing is saved. **Delete** asks first.
+
 ## Sources → Search results
 
 **Save as Markdown** and **Save as JSON**, above the results of a search, save what is listed: the page, the

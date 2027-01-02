@@ -147,7 +147,8 @@ Not released yet.
   could not be unpacked completely. The folder now gets a slightly different name.
 - Workspace: an item over 25 MB was called saved, but no list showed it again. It is refused now, with the
   reason. An encrypted item is about a third larger, so turning the encryption on could hide an item of
-  19 MB. Such an item now stays as it is, and the Owner tab names it.
+  19 MB. Such an item now stays as it is, and the Owner tab names it. Items that an older version saved and
+  hid are counted in one line of the Workspace, where they can be downloaded as files or deleted.
 - Workspace: when the disk was full, an item could be called saved although the browser had not kept it.
 
 ### Added
@@ -196,7 +197,8 @@ Not released yet.
 - Sources: notes on an open file, in one line that opens. They say what in it looks like a secret, by kind
   and line and never the value, whether its source map is there, is missing or could not be read, and which
   packages are on the page in more than one copy, with "the same version twice" told apart from "two
-  versions". A button goes on to Bundle analysis in the Site tab.
+  versions". A click on a secret marks its place in the code, also in minified code. A button goes on to
+  Bundle analysis in the Site tab.
 - Home and Settings: when Chrome has no key for Pick, they say "The Pick shortcut is not set" and
   offer a button that opens chrome://extensions/shortcuts. Chrome leaves the key unset when something
   else already uses Ctrl+Shift+U; Edge keeps that key for Read aloud, so there it is never set at
