@@ -704,6 +704,23 @@ async function main() {
         return [why, window.said.join(), (await DFStore.rawItems()).filter((it) => it.title === 'No room').length];
       });
       check('what the browser could not write down is not called saved', !!room[0] && !room[1] && room[2] === 0, room.join('|'));
+      // Chrome can name the reason itself, in words that mean nothing to a user.
+      const quota = await panel.evaluate(async () => {
+        const real = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...x) {
+          const r = real.apply(this, x);
+          Object.defineProperty(r.transaction, 'error', { value: new DOMException('Encountered full disk', 'QuotaExceededError') });
+          r.addEventListener('success', () => r.transaction.abort());
+          return r;
+        };
+        window.said.length = 0;
+        const why = await saveToWorkspace('note', 'No room', { text: 'x' }).then(() => '', (e) => e.message);
+        await secAutoSave({ version: 2, id: 'full-disk-01', target: 'http://127.0.0.1/', scannedAt: new Date().toISOString(), findings: [] });
+        IDBObjectStore.prototype.put = real;
+        return [why, SEC.autoSaveNote, window.said.length, (await DFStore.rawItems()).length];
+      });
+      const FULL = 'The browser has no room for it, so nothing was saved.';
+      check('a disk that is full is said in plain words, also in the Security tab', quota.join('|') === [FULL, 'Not saved automatically: ' + FULL, 0, 1].join('|'), quota.join('|'));
       await panel.evaluate(async (x) => DFStore.deleteItem(x), id);
 
       // A sealed item is about a third larger.
@@ -752,7 +769,18 @@ async function main() {
         return why;
       });
       check('no room while the items are encrypted is an error, not an item that is too large', /^The browser has no room/.test(full2), full2);
-      await panel.evaluate(async () => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFOwnerSession.reset(); await DFStore.deleteProject(DF.state.project); DF.state.project = null; });
+      const empty = () => panel.evaluate(async () => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFOwnerSession.reset(); });
+      await empty();
+      for (const title of ['One', 'Two', 'Three', 'Four', 'Five']) await save(title, 19e6);
+      const names = await panel.evaluate(async () => { await DFOwnerSession.setup('correct horse battery staple'); show('owner'); return (await DFStore.rawItems()).map((i) => i.title); });
+      await panel.waitForSelector('#owner-ws-enable');
+      panel.once('dialog', (d) => d.accept());
+      await panel.evaluate(() => { document.querySelector('#owner-ws-msg').textContent = ''; document.querySelector('#owner-ws-enable').click(); });
+      await settled(panel, () => /plain data/.test((document.querySelector('#owner-ws-msg') || {}).textContent), null, 30000);
+      const many = await panel.textContent('#owner-ws-msg');
+      check('of many such items three are named and the others counted', many === '5 items were not encrypted, because they would be larger than 25 MB then: ' + names.slice(0, 3).join(', ') + ' and 2 more. They are still stored as plain data.', many);
+      await empty();
+      await panel.evaluate(async () => { await DFStore.deleteProject(DF.state.project); DF.state.project = null; });
       check('no page errors meanwhile', errors.length === 0, errors.join(' | '));
       await panel.close();
     }
@@ -10905,6 +10933,9 @@ async function main() {
       check('byte for byte as the server sent them', zip.bytes(page + 'save/js/keys.js').equals(keys) && zip.bytes(page + 'save/js/pack.min.js').equals(await served('save/js/pack.min.js')) && zip.bytes(page + 'save/css/big.css').length > 9e6 && zip.bytes('inline/inline-script-1.js').toString() === 'window.ready = "inline é";');
       const masked = await got(async () => { await panel.click('#set-zip'); await panel.click('#guard-mask', { timeout: 20000 }); });
       check('and asks about secrets like every export', masked.bytes(page + 'save/js/keys.js').toString('latin1') === keys.toString('latin1').replace(/sk_\w+/, '[REDACTED:stripe-secret]'));
+      const fewer = await got(async () => { await panel.click('#set-zip'); await panel.click('#guard-omit', { timeout: 20000 }); });
+      const told = await panel.textContent('#status-text');
+      check('a file the Secrets check left out is not counted as saved', told === 'Saved 12 files as ZIP. 1 file was left out by the Secrets check.' && !fewer.names.includes(page + 'save/js/keys.js') && it.paths.filter((n) => fewer.names.includes(n)).length === 12, told + fewer.names);
       downloads.length = 0;
       await panel.click('#set-zip');
       await panel.click('#guard-cancel', { timeout: 20000 });
@@ -10944,6 +10975,11 @@ async function main() {
       await limit(bytes);
       const full = await save();
       check('exactly the limit fits', /^Saved 13 files/.test(full) && (await items()).length === 4, full);
+      // The size of a file that could not be read is that of an error page.
+      await panel.evaluate(() => { for (const f of srcS.scan.files) if (f.kind === 'failed') f.size = 5e5; });
+      const gone = await save();
+      check('a file that could not be read takes no room', /^Saved 13 files .*gone\.js \(HTTP 404\)/.test(gone) && (await items()).length === 5, gone);
+      await panel.evaluate(async (x) => { srcS.scan.files.forEach((f, i) => { f.size = window.sizes[i]; }); await DFStore.deleteItem(x); }, (await items())[4].id);
       await panel.fill('#src-filter', 'main.css');
       await settled(panel, () => /the 1 found/.test(document.querySelector('#src-save-all').textContent), null, 4000);
       const size = await panel.evaluate(() => srcS.scan.files.find((f) => f.name === 'main.css').size);
