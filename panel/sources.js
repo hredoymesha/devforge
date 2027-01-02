@@ -9,10 +9,11 @@
 // look is what the search field holds. A search itself is scan.find: see panel/sourcesearch.js. wish: Inspect asked
 // for the classes of its element: see panel/sourceclasses.js.
 // a is the load that was kept to compare with, reading the one that is to take its place, loadSaid a line about them: see panel/sourceloads.js.
-// save is the ZIP that is being made and said how the last one ended: see panel/sourcesave.js.
+// save is the ZIP or the set that is being made and said how the last one ended; set: whether to save to the
+// Workspace: see panel/sourcesave.js.
 // tell draws what changed in the maps, tellSave what changed in save and said, tellFind what a search found, tellLoad
 // what became of A; they do nothing while another tab of the panel is open.
-const srcS = { kept: new Map(), save: null, said: '', tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, wish: false, a: null, reading: null, loadSaid: { text: '', next: false }, tellLoad: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, notes: false, tell: () => {} };
+const srcS = { kept: new Map(), save: null, said: '', set: false, tellSave: () => {}, tellFind: () => {}, look: { text: '', regex: false, word: false, match: false }, wish: false, a: null, reading: null, loadSaid: { text: '', next: false }, tellLoad: () => {}, scan: null, text: '', kind: '', open: new Map(), found: new Map(), at: '', view: null, wrap: true, pretty: false, notes: false, tell: () => {} };
 const SRC_ROWS = 200; // drawn at once in one folder
 const SRC_OPEN = 500; // files a filter may find and still open every folder
 const MAP_MAX = 25 * 1024 * 1024; // one script or map, as in the Site tab
@@ -309,7 +310,9 @@ registerTab('sources', 'Sources', async (v) => {
   const kind = h('select', { id: 'src-kind', 'aria-label': 'Type of file', on: { change: (e) => { srcS.kind = e.target.value; srcS.found.clear(); draw(); } } });
   const again = h('button', { id: 'src-read', on: { click: () => read() } }, icon('retry', 13), ' Read again');
 
-  const bar = h('div', { class: 'row src-bar' }, text, kind, again);
+  // What the two save buttons under this row do.
+  const saveTo = h('select', { id: 'src-save-to', on: { change: (e) => { srcS.set = e.target.value === 'set'; saves(); } } }, h('option', { value: 'zip', selected: !srcS.set }, 'ZIP file'), h('option', { value: 'set', selected: srcS.set }, 'Workspace'));
+  const bar = h('div', { class: 'row src-bar' }, text, kind, again, h('label', null, 'Save to ', saveTo));
 
   let rows = []; // what the tree shows, one entry per row
 
@@ -467,9 +470,9 @@ registerTab('sources', 'Sources', async (v) => {
     return x.file || x.more ? rows.find((r) => r.key === x.parent) : null;
   }
   let listed = []; // the files a filter leaves
-  const saveFolder = h('button', { id: 'src-save-folder', on: { click: () => { const x = folderHere(); saveAll.focus(); saveFiles(DFSave.inside(x), { cut: DFSave.cutOf(x), what: x.label }); } } });
+  const saveFolder = h('button', { id: 'src-save-folder', on: { click: () => { const x = folderHere(); saveAll.focus(); saveFiles(DFSave.inside(x), { cut: DFSave.cutOf(x), what: x.label, set: srcS.set }); } } });
   // The second click of a double click would stop what the first one started.
-  const saveAll = h('button', { id: 'src-save-all', on: { click: (e) => (!srcS.save ? saveFiles(listed, { cut: 0, what: '' }) : e.detail < 2 && stopSave('Stopped. Nothing was saved.')) } });
+  const saveAll = h('button', { id: 'src-save-all', on: { click: (e) => (!srcS.save ? saveFiles(listed, { cut: 0, what: '', set: srcS.set }) : e.detail < 2 && !srcS.save.last && stopSave('Stopped. Nothing was saved.')) } });
   const saveBar = h('div', { id: 'src-save-bar', class: 'row', hidden: true }, saveFolder, saveAll);
   const said = h('div', { id: 'src-said', class: 'sev-info', role: 'status' });
   const saveTop = h('div', { id: 'src-saves' }, saveBar, said);
@@ -483,10 +486,12 @@ registerTab('sources', 'Sources', async (v) => {
     lookReady();
     srcS.tellLoad();
     saveFolder.disabled = !x || !!srcS.save;
-    saveFolder.textContent = 'Save ' + (!x ? 'a folder' : x.label === 'This page' ? 'this page' : x.label) + ' as ZIP';
+    const to = srcS.set ? ' to Workspace' : ' as ZIP';
+    saveFolder.textContent = 'Save ' + (!x ? 'a folder' : x.label === 'This page' ? 'this page' : x.label) + to;
     saveFolder.title = x ? x.title || x.label : 'Click a folder in the list first';
     saveAll.disabled = !srcS.save && !listed.length;
-    saveAll.textContent = srcS.save ? 'Stop' : narrowed() ? 'Save the ' + listed.length + ' found as ZIP' : 'Save all as ZIP';
+    saveAll.textContent = srcS.save ? (srcS.save.last ? 'Saving…' : 'Stop') : narrowed() ? 'Save the ' + listed.length + ' found' + to : srcS.set ? 'Save all to Workspace' : 'Save all as ZIP';
+    saveTo.disabled = !!srcS.save;
     said.textContent = srcS.save ? srcS.save.text : srcS.said;
   }
   srcS.tellSave = saves;
@@ -1145,7 +1150,7 @@ registerTab('sources', 'Sources', async (v) => {
         count.textContent = '';
         clear(list).append(loading('Reading the page'));
         srcS.said = '';
-        if (srcS.save) stopSave(SAVE_AWAY);
+        if (srcS.save && !srcS.save.last) stopSave(SAVE_AWAY);
         saves();
       } else if (finding() && isOld(finding())) draw();
       const of = srcS.scan && srcS.scan.of;
@@ -1246,4 +1251,7 @@ registerCommand('sources-maps', 'Sources: original files from source maps', () =
     return $('#src-tree .src-ask') || row;
   });
 }, '', 'typescript scss vue svelte jsx webpack sourcemap unminify');
-registerCommand('sources-zip', 'Sources: save the files of this page as a ZIP', () => goInSources(() => $('#src-save-all:enabled')), '', 'download folder code');
+registerCommand('sources-zip', 'Sources: save the files of this page as a ZIP', () => {
+  srcS.set = false;
+  return goInSources(() => $('#src-save-all:enabled'));
+}, '', 'download folder code');

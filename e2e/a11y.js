@@ -169,6 +169,24 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > page that cannot be read', ...v });
       await panel.evaluate(() => { window.call = window.realCall; document.querySelector('#src-read').click(); });
       await panel.waitForSelector('.src-maps');
+      // A set of files in the Workspace, and one file of it.
+      await panel.selectOption('#src-save-to', 'set');
+      for (const v of await look()) rows.push({ theme, w, tab: 'sources > save to the Workspace', ...v });
+      await panel.selectOption('#src-save-to', 'zip');
+      await panel.evaluate(async () => {
+        const project = (await DFStore.createProject('Sets')).id;
+        const it = await DFStore.saveItem({ project, kind: 'sources', title: 'a.test: 2 files', payload: { version: 1, host: 'a.test', what: '', readme: '# a', files: [{ path: 'site/a.test/a.js', lang: 'js', text: 'let a = "b"; // c\n' }, { path: 'site/a.test/b.css', lang: 'css', raw: 'i{}\xe9', charset: 'windows-1252' }] } });
+        DF.state.project = project;
+        window.madeSet = { project, id: it.id };
+        show('work');
+      });
+      await panel.locator('#view table button', { hasText: 'Open' }).first().click();
+      await panel.waitForSelector('#set-list');
+      for (const v of await look()) rows.push({ theme, w, tab: 'work > set of files', ...v });
+      await panel.locator('#set-list button').nth(1).click();
+      await panel.waitForSelector('#set-body .code-row');
+      for (const v of await look()) rows.push({ theme, w, tab: 'work > file of a set', ...v });
+      await panel.evaluate(async () => { await DFStore.deleteProject(window.madeSet.project); DF.state.project = null; });
     }
   }
   // The AI answer card on the CSS tab, with a checked answer, then with its Checks list open. It needs a

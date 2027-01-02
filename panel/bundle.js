@@ -265,7 +265,8 @@ async function buildBundle(ids, wsIds, opts, onStep) {
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         files.push({ path: base + '.png', data: bytes });
-      } else files.push({ path: base + '.json', data: JSON.stringify(it, null, 2) });
+      } else if (it.kind === 'sources' && DFStored.sourceSet(it.payload).ok) files.push(...DFSave.unpack(DFStored.sourceSet(it.payload).value).map((f) => ({ ...f, path: base + '/' + f.path })));
+      else files.push({ path: base + '.json', data: JSON.stringify(it, null, 2) });
       if (it.payload && it.payload.html != null) files.push({ path: base + '.html', data: it.payload.html });
       if (it.payload && it.payload.css != null) files.push({ path: base + '.css', data: it.payload.css });
       const mine = files.slice(before);

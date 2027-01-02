@@ -8382,7 +8382,7 @@ async function main() {
       const on = () => panel.evaluate(() => { const r = document.activeElement; return r.classList.contains('src-row') ? r.querySelector('.src-name').textContent : r.id || r.tagName; });
       const press = async (...keys) => { for (const k of keys) await panel.keyboard.press(k); return on(); };
       await panel.focus('#src-read');
-      check('Tab goes to the ZIP button and then to one row of the tree, and Tab again leaves it', (await press('Tab')) === 'src-save-all' && (await press('Tab')) === 'This page' && (await panel.evaluate(() => document.querySelectorAll('#src-tree [tabindex="0"]').length)) === 1 && !(await panel.evaluate(() => { const l = [...document.querySelectorAll('#src-tree .src-row')]; return l.filter((r) => r.tabIndex >= 0).length > 1; })));
+      check('Tab goes to "Save to", the ZIP button and then to one row of the tree, and Tab again leaves it', (await press('Tab')) === 'src-save-to' && (await press('Tab')) === 'src-save-all' && (await press('Tab')) === 'This page' && (await panel.evaluate(() => document.querySelectorAll('#src-tree [tabindex="0"]').length)) === 1 && !(await panel.evaluate(() => { const l = [...document.querySelectorAll('#src-tree .src-row')]; return l.filter((r) => r.tabIndex >= 0).length > 1; })));
       const steps = [
         ['ArrowDown', `127.0.0.1:${port}`], ['ArrowRight', 'demo/'], ['ArrowRight', 'src/'], ['ArrowRight', 'src/'], ['ArrowRight', 'dep.js'], ['ArrowRight', 'dep.js'], ['ArrowLeft', 'src/'], ['ArrowLeft', 'src/'], ['ArrowLeft', 'demo/'],
         ['End', 'Frame: shadow.html'], ['ArrowDown', 'Frame: shadow.html'], ['Enter', 'Frame: shadow.html'], ['ArrowRight', `127.0.0.1:${port}`], ['Home', 'This page'], ['ArrowUp', 'This page'], ['i', 'Inline'], ['o', 'Original sources (maps)'], ['Enter', 'Original sources (maps)'], ['t', 'This page'], ['q', 'This page'],
@@ -10785,6 +10785,303 @@ async function main() {
       await panel.close();
       await target.close();
     }
+    if (run('SourcesSet')) {
+      // Sources tab: a set of files saved to the Workspace, opened there and saved as a ZIP again.
+      const port = fx.demo.port;
+      const site = `http://127.0.0.1:${port}/demo/`;
+      const PASS = 'correct horse battery staple';
+      const { panel, target, tabId, errors } = await openPanel(env, site + 'src/frame.html');
+      await followFront(panel, tabId);
+      await target.evaluate(() => navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
+      await target.goto(site + 'save');
+      await target.waitForFunction(() => !!window.ready);
+      await panel.setViewportSize({ width: 380, height: 700 });
+      const asked = [];
+      const log = (r) => /^http/.test(r.url()) && asked.push(r.url().split('/demo/')[1]);
+      target.on('request', log);
+      panel.on('request', log);
+      const downloads = [];
+      panel.on('download', (d) => downloads.push(d));
+      await panel.evaluate(async () => {
+        for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id);
+        await DFOwnerSession.reset(); // an earlier test can have left the encryption on
+        DF.state.project = (await DFStore.createProject('Sets')).id;
+        window.toasts = [];
+        const real = window.toast;
+        window.toast = (text, ...x) => { window.toasts.push(text); real(text, ...x); };
+      });
+      const listed = (part) => settled(panel, (x) => srcS.scan && srcS.scan.page.endsWith(x) && document.querySelectorAll('#src-tree .src-row').length > 2, part, 10000);
+      const press = (name) => panel.evaluate((w) => { const r = [...document.querySelectorAll('#src-tree .src-row')].find((x) => x.querySelector('.src-name').textContent === w); if (r) r.click(); return !!r; }, name);
+      const bar = () => panel.evaluate(() => [...document.querySelectorAll('#src-save-bar button')].map((b) => b.textContent + (b.disabled ? ' (off)' : '')).join(', '));
+      const said = () => panel.textContent('#src-said');
+      const ended = () => settled(panel, () => !srcS.save && srcS.said, null, 25000);
+      const save = async (id = '#src-save-all') => { await panel.evaluate(() => { srcS.said = ''; window.toasts.length = 0; }); await panel.click(id); await ended(); return said(); };
+      const items = () => panel.evaluate(async () => (await DFStore.listItems(DF.state.project)).sort((a, b) => a.created - b.created).map((i) => ({ id: i.id, kind: i.kind, title: i.title, url: i.url, locked: !!i.locked, paths: i.payload && i.payload.files ? i.payload.files.map((f) => f.path) : [], readme: i.payload && i.payload.readme })));
+      const served = async (address) => Buffer.from(await (await fetch(site + address)).arrayBuffer());
+      const unzip = async (d) => { const { files } = await DFZip.read(new Uint8Array(fs.readFileSync(await d.path()))); return { names: files.map((x) => x.path), bytes: (n) => { const one = files.find((x) => x.path === n); return Buffer.from(one ? one.data : ''); } }; };
+      const got = async (run) => { const [d] = await Promise.all([panel.waitForEvent('download', { timeout: 25000 }), run()]); return { name: d.suggestedFilename(), ...(await unzip(d)) }; };
+      const words = (sel) => panel.evaluate((x) => { const e = document.querySelector(x); return e && e.checkVisibility() ? e.innerText.replace(/\s*\n\s*/g, '|') : ''; }, sel);
+      const rows = () => panel.evaluate(() => [...document.querySelectorAll('#set-list button')].map((b) => b.textContent));
+      const openSet = async (n) => { await panel.evaluate(() => show('work')); await panel.waitForSelector('#view table'); await panel.evaluate((i) => [...document.querySelectorAll('#view table button')].filter((b) => b.textContent === 'Open')[i].click(), n); await panel.waitForSelector('#set-list', { timeout: 4000 }).catch(() => {}); };
+      const openFile = async (path) => { await panel.evaluate((p) => [...document.querySelectorAll('#set-list button')].find((b) => b.textContent === p).click(), path); };
+      const page = 'site/127.0.0.1_' + port + '/demo/';
+
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/save');
+      check('files are saved as a ZIP until the Workspace is chosen', (await bar()) === 'Save a folder as ZIP (off), Save all as ZIP' && (await panel.inputValue('#src-save-to')) === 'zip', await bar());
+      await panel.selectOption('#src-save-to', 'set');
+      check('then the buttons say so', (await bar()) === 'Save a folder to Workspace (off), Save all to Workspace', await bar());
+      asked.length = 0;
+      const all = await save();
+      const [it] = await items();
+      const want = ['inline/frame-1/inline-script-1.js', 'inline/inline-script-1.js', 'inline/inline-style-1.css', page + 'save.html', page + 'save/box.html', page + 'save/css/big.css', page + 'save/css/main.css', page + 'save/js/box.js', page + 'save/js/keys.js', page + 'save/js/mine.js', page + 'save/js/pack.min.js', 'site/example.com_' + port + '/demo/save/away.js'].sort();
+      const query = it && it.paths.find((n) => /pack\.min~\w+\.js$/.test(n));
+      check('everything that is code or text is one item of the Workspace', it && it.kind === 'sources' && it.title === '127.0.0.1:' + port + ': 13 files' && it.url === site + 'save' && query && it.paths.filter((n) => n !== query).sort().join() === want.join(), JSON.stringify(it && [it.title, it.url, it.paths]));
+      check('pictures, sound and video are not read for it', !asked.some((x) => /png|mp3|mp4/.test(x)) && asked.includes('save/js/mine.js'), asked.join());
+      check('the tab says what was saved and what was not', /^Saved 13 files \(9\.\d MB\) to the Workspace\. 2 files could not be read: .*gone\.js \(HTTP 404\).*\. README\.md in the set lists them\. 3 files are not code or text, so not in the set\.$/.test(all) && downloads.length === 0, all);
+      check('and the README of the set does', it && /gone\.js: HTTP 404/.test(it.readme) && /\n3 files are not here, because the Workspace holds only code and text/.test(it.readme), it && it.readme);
+
+      // Folder and filter.
+      await panel.evaluate(() => { for (let r, n = 0; n < 60 && (r = document.querySelector('#src-tree [aria-expanded="false"]:not(.src-maps)')); n++) r.click(); });
+      await press('js/');
+      await press('js/');
+      check('the chosen folder is named on its button', (await bar()) === 'Save js/ to Workspace, Save all to Workspace', await bar());
+      const folder = await save('#src-save-folder');
+      await panel.fill('#src-filter', 'css');
+      await settled(panel, () => /found/.test(document.querySelector('#src-save-all').textContent), null, 4000);
+      const some = await bar();
+      const found = await save();
+      const three = await items();
+      check('a folder is a set of its own, starting with the folder', /^Saved 4 files/.test(folder) && three[1].title === '127.0.0.1:' + port + ', js/: 4 files' && three[1].paths.every((p) => /^js\//.test(p)), folder + JSON.stringify(three[1]));
+      check('so is what a filter finds', /Save the \d found to Workspace$/.test(some) && /^Saved 2 files/.test(found) && three[2].paths.length === 2 && three[2].paths.every((p) => /css$/.test(p)), some + found + JSON.stringify(three[2]));
+      await panel.fill('#src-filter', 'bean');
+      await settled(panel, () => /the 1 found/.test(document.querySelector('#src-save-all').textContent), null, 4000);
+      const none = await save();
+      check('a set without code or text is not made', none === 'Nothing was saved. None of these files is code or text.' && (await items()).length === 3, none);
+      // The same for one that looked like text until it was read.
+      await panel.evaluate(() => { window.wordless = DFSave.wordless; DFSave.wordless = () => false; });
+      asked.length = 0;
+      const binary = await save();
+      await panel.evaluate(() => { DFSave.wordless = window.wordless; });
+      check('nor one of files that turn out to be something else', binary === none && /png/.test(asked.join()) && (await items()).length === 3, binary + asked);
+      await panel.fill('#src-filter', '');
+      await settled(panel, () => /all/.test(document.querySelector('#src-save-all').textContent), null, 4000);
+
+      // In the Workspace. The newest is first.
+      asked.length = 0;
+      await openSet(2);
+      check('it opens in the Workspace with a list of its files', (await rows())[0] === 'README.md' && (await rows()).slice(1).join() === it.paths.join() && (await words('#set-count')) === '14 files', (await rows()).join());
+      check('it cannot be downloaded past the Secrets check', !(await panel.evaluate(() => [...document.querySelectorAll('#view button')].some((b) => b.textContent === 'Download'))) && (await words('#set-zip')) === 'Save as ZIP');
+      await panel.fill('#set-filter', 'JS pack');
+      const packs = (await rows()).length + (await words('#set-count'));
+      await panel.fill('#set-filter', 'readme');
+      check('the list can be filtered, by any part of a name', packs === '22 of 14 files' && (await rows()).join() === 'README.md', packs + (await rows()).join());
+      await panel.fill('#set-filter', 'JS pack');
+      await openFile(page + 'save/js/pack.min.js');
+      const colored = await settled(panel, () => CSS.highlights.get('code-keyword') && CSS.highlights.get('code-keyword').size > 0, null, 8000);
+      check('a file shows its code, with colours and line numbers', colored && (await words('#set-name')) === page + 'save/js/pack.min.js' && /^function a\(b\)/.test(await panel.evaluate(() => document.querySelector('#set-body .code-text').textContent)) && /^2 lines, [\d.]+ K?B$/.test(await words('#set-facts')), (await words('#set-facts')) + (await words('#set-name')));
+      await panel.keyboard.press('Escape');
+      check('Esc goes back to the row it was opened from', (await rows()).length === 2 && (await panel.evaluate(() => document.activeElement.textContent)) === page + 'save/js/pack.min.js' && !(await words('#set-file')));
+      await panel.fill('#set-filter', 'keys');
+      await openFile(page + 'save/js/keys.js');
+      await settled(panel, () => document.querySelector('#set-body .code-text'), null, 4000);
+      const keys = await served('save/js/keys.js');
+      check('one that is not UTF-8 is read in its own encoding', (await panel.evaluate(() => [...document.querySelectorAll('#set-body .code-text')].map((x) => x.textContent).join(''))) === keys.toString('latin1').trim() && /windows-1252/.test(await words('#set-facts')), await words('#set-facts'));
+      await panel.evaluate(() => { window.clips = []; navigator.clipboard.writeText = async (t) => void window.clips.push(t); });
+      await panel.click('#set-copy');
+      await panel.click('#guard-mask', { timeout: 4000 });
+      await settled(panel, () => window.clips.length, null, 3000);
+      check('"Copy file" asks about values that look like a secret', /\[REDACTED:stripe-secret\]/.test(await panel.evaluate(() => window.clips.join())), await panel.evaluate(() => window.clips.join()));
+      await panel.click('#set-back');
+      await panel.fill('#set-filter', 'big');
+      await openFile(page + 'save/css/big.css');
+      check('a file that is too big to show says so', /^This file is over 8\.0 MB, too big to show here\. Save the set as ZIP/.test(await words('#set-body')) && !(await words('#set-copy')), await words('#set-body'));
+      await panel.click('#set-back');
+      check('nothing is read from the site for any of this', asked.length === 0, asked.join());
+
+      // A ZIP again.
+      const zip = await got(async () => { await panel.click('#set-zip'); await panel.click('#guard-keep', { timeout: 20000 }); });
+      check('Save as ZIP gives the same files in the same folders', /^sources-127-0-0-1-\d+-[\dT-]+\.zip$/.test(zip.name) && zip.names.filter((n) => !/^_dev|^README/.test(n)).sort().join() === [...it.paths].sort().join() && zip.bytes('README.md').toString().endsWith(it.readme.slice(it.readme.indexOf('Saved with'))), zip.name + zip.names + zip.bytes('README.md'));
+      check('byte for byte as the server sent them', zip.bytes(page + 'save/js/keys.js').equals(keys) && zip.bytes(page + 'save/js/pack.min.js').equals(await served('save/js/pack.min.js')) && zip.bytes(page + 'save/css/big.css').length > 9e6 && zip.bytes('inline/inline-script-1.js').toString() === 'window.ready = "inline é";');
+      const masked = await got(async () => { await panel.click('#set-zip'); await panel.click('#guard-mask', { timeout: 20000 }); });
+      check('and asks about secrets like every export', masked.bytes(page + 'save/js/keys.js').toString('latin1') === keys.toString('latin1').replace(/sk_\w+/, '[REDACTED:stripe-secret]'));
+      downloads.length = 0;
+      await panel.click('#set-zip');
+      await panel.click('#guard-cancel', { timeout: 20000 });
+      await panel.waitForTimeout(300);
+      check('Cancel saves no file, and is no error', downloads.length === 0 && (await panel.evaluate(() => window.toasts.at(-1))) === 'Export cancelled. Nothing was saved.', await panel.evaluate(() => window.toasts.join()));
+      const bundle = await panel.evaluate(async (id) => { const r = await buildBundle([], [id], {}); return r.files.map((f) => f.path); }, three[1].id).catch((e) => [e.message]);
+      check('a full export holds its files, each as a file', bundle.filter((p) => /^workspace\/01-sources-.*\/(README\.md|js\/.*\.js)$/.test(p)).length === 5, bundle.join());
+
+      // Too much, known before or only after reading.
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/save');
+      check('the choice is still there', (await panel.inputValue('#src-save-to')) === 'set' && /to Workspace$/.test(await bar()), await bar());
+      await panel.keyboard.press('Control+k');
+      await panel.fill('#pal-input', 'source save zip');
+      await panel.keyboard.press('Enter');
+      const ready = await settled(panel, () => document.activeElement.id === 'src-save-all', null, 5000);
+      check('the command that saves a ZIP still means a ZIP', ready && /Save all as ZIP$/.test(await bar()) && (await panel.inputValue('#src-save-to')) === 'zip', await bar());
+      await panel.selectOption('#src-save-to', 'set');
+      const bytes = await panel.evaluate(async (id) => { const { files } = (await DFStore.getItem(id)).payload; return files.reduce((n, f) => n + (f.raw === undefined ? new TextEncoder().encode(f.text).length : f.raw.length), 0); }, it.id);
+      const limit = (n) => panel.evaluate((x) => { const was = DFSave.SET; DFSave.SET = x; return was; }, n);
+      const real = await limit(bytes - 1);
+      asked.length = 0;
+      const over = await save();
+      check('over 10 MB nothing is saved, and it says how much it is', real === 10 * 1024 * 1024 && /^Nothing was saved\. The Workspace holds 9\.\d MB in one set at most, and these files are (9\.\d MB|more) together\. Save one folder or filter the list first, or save them as ZIP\.$/.test(over) && (await items()).length === 3 && !(await panel.evaluate(() => window.toasts.length)), over);
+      await limit(1000);
+      asked.length = 0;
+      const known = await save();
+      check('when the sizes are known, no file is read for that', /and these files are 9\.\d MB together/.test(known) && asked.length === 0, known + asked);
+      const access = await panel.evaluate(async () => { const real = window.ensureOrigins; let n = 0; window.ensureOrigins = async () => void n++; srcS.said = ''; document.querySelector('#src-save-all').click(); await new Promise((r) => setTimeout(r, 300)); window.ensureOrigins = real; return n + srcS.said; });
+      check('and Chrome does not ask for access to other sites', /^0Nothing was saved/.test(access), access);
+      await panel.evaluate(() => { window.sizes = srcS.scan.files.map((f) => f.size); for (const f of srcS.scan.files) f.size = null; });
+      await limit(10);
+      asked.length = 0;
+      const unknown = await save();
+      check('when they are not, reading stops there', /and these files are more together/.test(unknown) && (await items()).length === 3 && !/Saved/.test(unknown) && asked.length > 0 && !asked.includes('save/js/box.js'), unknown + asked);
+      await panel.evaluate(() => srcS.scan.files.forEach((f, i) => { f.size = window.sizes[i]; }));
+      await limit(bytes);
+      const full = await save();
+      check('exactly the limit fits', /^Saved 13 files/.test(full) && (await items()).length === 4, full);
+      await panel.fill('#src-filter', 'main.css');
+      await settled(panel, () => /the 1 found/.test(document.querySelector('#src-save-all').textContent), null, 4000);
+      const size = await panel.evaluate(() => srcS.scan.files.find((f) => f.name === 'main.css').size);
+      await limit(size);
+      const exact = await save();
+      check('also when its size is known', size > 0 && /^Saved 1 file /.test(exact) && (await items()).length === 5, size + exact);
+      await panel.evaluate(async (id) => DFStore.deleteItem(id), (await items())[4].id);
+      await panel.fill('#src-filter', '');
+      await settled(panel, () => /all/.test(document.querySelector('#src-save-all').textContent), null, 4000);
+      await limit(real);
+      // What the Workspace itself refuses is not called saved either.
+      const refuse = (name, message) => panel.evaluate(([name, message]) => { const real = DFStore.saveItem; DFStore.saveItem = async () => { DFStore.saveItem = real; throw Object.assign(new Error(message), { name }); }; }, [name, message]);
+      await refuse('ItemRefusedError', 'Encrypted, it is larger than 25 MB, so nothing was saved.');
+      const big = await save('#src-save-folder');
+      await refuse('Error', 'The disk is gone');
+      const broken = await save('#src-save-folder');
+      await panel.evaluate(() => { const real = DFStored.sourceSet; DFStored.sourceSet = () => { DFStored.sourceSet = real; return { ok: false, why: 'its list of files is not usable' }; }; });
+      const unusable = await save('#src-save-folder');
+      check('a set that could not be opened again is not saved', unusable === 'Nothing was saved: its list of files is not usable' && (await items()).length === 4, unusable);
+      check('an error while it is saved is said as it is', big === 'Encrypted, it is larger than 25 MB, so nothing was saved.' && broken === 'Nothing was saved: The disk is gone' && !(await panel.evaluate(() => window.toasts.length)) && (await items()).length === 4, big + broken);
+
+      // A file without an encoding of its own has that of its page.
+      await target.goto(site + 'viewer');
+      await listed('/demo/viewer');
+      await panel.fill('#src-filter', 'old.js');
+      await settled(panel, () => /the 1 found/.test(document.querySelector('#src-save-all').textContent), null, 8000);
+      const old = await save();
+      const theirs = await panel.evaluate(async (id) => (await DFStore.getItem(id)).payload.files, ((await items())[4] || {}).id);
+      check('a file without an encoding has that of its page', /^Saved 1 file /.test(old) && theirs[0].raw === '// caf\xe9' && theirs[0].charset === 'windows-1252', old + JSON.stringify(theirs));
+      await panel.evaluate(async (id) => DFStore.deleteItem(id), (await items())[4].id);
+      await panel.fill('#src-filter', '');
+
+      // Stop, and another page.
+      await target.goto(site + 'save-slow');
+      await target.waitForFunction(() => !!window.ready);
+      await listed('/demo/save-slow');
+      const busy = () => settled(panel, () => srcS.save && srcS.save.done > 1 && !srcS.save.last, null, 8000);
+      await panel.click('#src-save-all');
+      const began = (await busy()) && (await bar()).endsWith('Stop') && (await panel.isDisabled('#src-save-to'));
+      await panel.click('#src-save-all');
+      check('Stop saves nothing', began && (await said()) === 'Stopped. Nothing was saved.' && (await items()).length === 4, await said());
+      await panel.evaluate(() => { const real = DFStore.saveItem; DFStore.saveItem = async (x) => { DFStore.saveItem = real; await new Promise((go) => { window.goOn = go; }); return real(x); }; });
+      await panel.click('#src-save-all');
+      const last = await settled(panel, () => !!window.goOn, null, 15000);
+      const late = await bar();
+      await panel.click('#src-save-all');
+      const still = await said();
+      await panel.evaluate(() => window.goOn());
+      await ended();
+      check('once it is being written there is no Stop that would not be true', last && /Saving…$/.test(late) && still === 'Saving to the Workspace…' && /^Saved 16 files/.test(await said()) && (await items()).length === 5, late + still + (await said()));
+      await panel.click('#src-save-all');
+      await busy();
+      await target.goto(site + 'src/frame.html');
+      await settled(panel, () => srcS.scan && /frame\.html$/.test(srcS.scan.page), null, 10000);
+      await panel.waitForTimeout(300);
+      check('another page in front ends it, and nothing is saved', /^(Another page came to the front, so nothing was saved\.)?$/.test(await said()) && (await items()).length === 5, await said());
+      await target.goto(site + 'save');
+      await listed('/demo/save');
+      await panel.evaluate(() => { window.goOn = null; const real = DFStore.saveItem; DFStore.saveItem = async (x) => { DFStore.saveItem = real; await new Promise((go) => { window.goOn = go; }); return real(x); }; });
+      await panel.click('#src-save-all');
+      const held = await settled(panel, () => !!window.goOn, null, 15000);
+      await target.goto(site + 'src/frame.html');
+      await settled(panel, () => srcS.scan && /frame\.html$/.test(srcS.scan.page), null, 10000);
+      const meanwhile = await said();
+      await panel.evaluate(() => window.goOn());
+      await ended();
+      check('but not once it is being written: then it is saved, and the tab says so', held && !/nothing was saved/.test(meanwhile) && /^Saved 13 files/.test(await said()) && (await items()).length === 6, meanwhile + (await said()));
+
+      // Encrypted.
+      await target.goto(site + 'save-slow?key');
+      await target.waitForFunction(() => !!window.ready);
+      await listed('/demo/save-slow?key');
+      await panel.evaluate(async (pass) => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFOwnerSession.workspaceInit(); await DFOwnerSession.setup(pass); await DFOwnerSession.workspaceSealAll(); }, PASS);
+      const sealed = await save();
+      const raw = await panel.evaluate(async () => JSON.stringify(await DFStore.rawItems()));
+      check('with Workspace encryption on, a set is saved sealed', /^Saved 17 files/.test(sealed) && /"kind":"sources"/.test(raw) && /"sealed"/.test(raw) && !/window\.|save-slow|README|127\.0\.0\.1|payload|title/.test(raw), sealed + raw.slice(0, 200));
+      await openSet(0);
+      check('and opens while Owner mode is unlocked', (await rows()).length === 18, String((await rows()).length));
+      await panel.evaluate(() => DFOwnerSession.lock());
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/save-slow?key');
+      asked.length = 0;
+      const refused = await save();
+      const LOCKED = 'Workspace encryption is on and Owner mode is locked, so nothing was saved. Unlock it in the Owner tab, then save again.';
+      check('while it is locked, saving is refused before anything is read', refused === LOCKED && asked.length === 0 && (await panel.evaluate(async () => (await DFStore.rawItems()).length)) === 1, refused + asked);
+      await panel.evaluate(() => show('work'));
+      await panel.waitForSelector('#view table');
+      const row = await words('#view table');
+      await panel.evaluate(() => [...document.querySelectorAll('#view table button')].find((b) => b.textContent === 'Open').click());
+      check('and the set is listed as sealed, without its name or files', /sources\W+Sealed item/.test(row) && !(await panel.$('#set-list')) && !(await panel.$('#set-zip')) && /This item is encrypted\. Unlock Owner mode/.test(await words('#view')), row);
+      await panel.evaluate((p) => DFOwnerSession.unlock(p), PASS);
+      await panel.evaluate(() => show('sources'));
+      await listed('/demo/save-slow?key');
+      await panel.click('#src-save-all');
+      await busy();
+      await panel.evaluate(() => { srcS.said = ''; DFOwnerSession.lock(); });
+      await ended();
+      check('locked while the files were read: refused as well', (await said()) === LOCKED && (await panel.evaluate(async () => (await DFStore.rawItems()).length)) === 1, await said());
+      await panel.evaluate(async () => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFOwnerSession.reset(); });
+
+      // One that was damaged, and one with many files and odd names.
+      await panel.evaluate(async () => {
+        const set = (files) => ({ version: 1, host: 'a.test', what: '', readme: '# a', files });
+        await DFStore.saveItem({ project: DF.state.project, kind: 'sources', title: 'Damaged', created: 1, payload: set([{ path: 'a.js', text: 5 }]) });
+        await DFStore.saveItem({ project: DF.state.project, kind: 'sources', title: 'Many', created: 2, payload: set(Array.from({ length: 450 }, (_, i) => ({ path: 'a/<img src=x onerror=window.bad=1>' + i + '.js', lang: 'js', text: i ? 'x' : '' }))) });
+      });
+      await openSet(0);
+      check('of very many files the first 200 are listed, and the filter finds the others', (await rows()).length === 200 && (await words('#set-count')) === '451 files. The first 200 are listed: filter to find the others.', await words('#set-count'));
+      await panel.fill('#set-filter', '449');
+      await openFile('a/<img src=x onerror=window.bad=1>449.js');
+      check('names are text, never HTML', (await words('#set-name')) === 'a/<img src=x onerror=window.bad=1>449.js' && !(await panel.evaluate(() => window.bad || document.querySelector('#set-file img'))));
+      const nowrap = () => panel.evaluate(() => document.querySelector('#set-body .code-sheet').style.minWidth !== '');
+      const first = await nowrap();
+      await panel.click('#set-wrap');
+      check('Wrap works as in the Sources tab', !first && (await nowrap()) && (await panel.evaluate(() => srcS.wrap === false)));
+      await panel.click('#set-wrap');
+      await panel.click('#set-back');
+      // The worker that looks for colours ends with the file, and with the tab.
+      await panel.evaluate(() => { const real = window.codeWork; window.ends = 0; window.codeWork = (...x) => { const stop = real(...x); return () => { window.ends++; stop(); }; }; window.realWork = real; });
+      await openFile('a/<img src=x onerror=window.bad=1>449.js');
+      await panel.click('#set-back');
+      const closed = await panel.evaluate(() => window.ends);
+      await openFile('a/<img src=x onerror=window.bad=1>449.js');
+      await panel.evaluate(() => show('tokens'));
+      const left = await panel.evaluate(() => { window.codeWork = window.realWork; return window.ends; });
+      check('no work goes on for a file that is not shown any more', closed === 1 && left >= 2, closed + ' ' + left);
+      await openSet(0);
+      await panel.fill('#set-filter', 'nope');
+      check('a filter that finds nothing says 0', (await words('#set-count')) === '0 of 451 files' && (await rows()).length === 0, await words('#set-count'));
+      await openSet(1);
+      const raw1 = await panel.evaluate(async () => { const r = await buildBundle([], [(await DFStore.rawItems()).find((i) => i.title === 'Damaged').id], {}); return r.files.map((f) => f.path); }).catch((e) => [e.message]);
+      check('and is in a full export as it is', raw1.some((x) => /^workspace\/01-sources-damaged.*\.json$/.test(x)), raw1.join());
+      check('a damaged set says why it cannot be opened', /This set cannot be opened: one of its files is not usable\./.test(await words('#view')) && !(await panel.$('#set-zip')), await words('#view'));
+      await panel.evaluate(async () => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFStore.deleteProject(DF.state.project); DF.state.project = null; });
+      check('no page errors meanwhile', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
     if (run('SourcesLoads')) {
       // Sources tab: two loads of a page, file by file.
       const site = `http://127.0.0.1:${fx.demo.port}/demo/`;

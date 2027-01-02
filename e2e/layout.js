@@ -365,6 +365,30 @@ function measure() {
     note('sources > page that cannot be read' + tag, w, await panel.evaluate(measure));
     await panel.evaluate(() => { window.call = window.realCall; document.querySelector('#src-read').click(); });
     await panel.waitForSelector('.src-maps');
+    // Saving to the Workspace, a set of files there, and one file of it.
+    await panel.selectOption('#src-save-to', 'set');
+    await panel.evaluate(() => { srcS.said = 'Nothing was saved. The Workspace holds 10.0 MB in one set at most, and these files are 149.9 MB together. Save one folder or filter the list first, or save them as ZIP.'; srcS.tellSave(); document.querySelector('.src-folder').focus(); });
+    await settle();
+    note('sources > save to the Workspace' + tag, w, await panel.evaluate(measure));
+    await panel.evaluate(() => { srcS.said = ''; });
+    await panel.selectOption('#src-save-to', 'zip');
+    await panel.evaluate(async () => {
+      const project = (await DFStore.createProject('Sets')).id;
+      const path = 'site/a-rather-long-host-name.example/assets/javascripts/a-rather-long-file-name-that-goes-on-and-on.1a2b3c4d.min.js';
+      await DFStore.saveItem({ project, kind: 'sources', title: 'a-rather-long-host-name.example, assets/javascripts/: 300 files', url: 'https://a-rather-long-host-name.example/', payload: { version: 1, host: 'a.test', what: '', readme: '# a', files: Array.from({ length: 300 }, (_, i) => ({ path: i ? i + path : path, lang: 'js', text: 'let a = "b"; // c\n'.repeat(i ? 1 : 40) })) } });
+      window.madeSet = { project, was: DF.state.project };
+      DF.state.project = project;
+      show('work');
+    });
+    await panel.locator('#view table button', { hasText: 'Open' }).first().click();
+    await panel.waitForSelector('#set-list');
+    await settle();
+    note('work > set of files' + tag, w, await panel.evaluate(measure));
+    await panel.locator('#set-list button').nth(1).click();
+    await panel.waitForSelector('#set-body .code-row');
+    await settle();
+    note('work > file of a set' + tag, w, await panel.evaluate(measure));
+    await panel.evaluate(async () => { await DFStore.deleteProject(window.madeSet.project); DF.state.project = window.madeSet.was; });
     // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
     for (const stage of ['answer', 'checks']) {
       await panel.evaluate(() => show('css'));
@@ -400,7 +424,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 19} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 22} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();

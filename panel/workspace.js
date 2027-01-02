@@ -66,7 +66,7 @@ registerTab('work', 'Workspace', async (v) => {
   }
   const q = h('input', {
     class: 'grow',
-    placeholder: 'Search titles, code and notes…',
+    placeholder: 'Search titles and code…',
     'aria-label': 'Search workspace',
   });
   const out = h('div');
@@ -128,26 +128,31 @@ registerTab('work', 'Workspace', async (v) => {
       section(
         it.kind + ': ' + it.title,
         h('div', { class: 'sev-info mono' }, it.url || ''),
-        it.payload && it.payload.dataUrl
-          ? h('img', { src: it.payload.dataUrl, style: { maxWidth: '100%' } })
-          : codeBlock(JSON.stringify(it.payload, null, 2).slice(0, 20000)),
+        it.kind === 'sources'
+          ? setView(it.payload)
+          : it.payload && it.payload.dataUrl
+            ? h('img', { src: it.payload.dataUrl, style: { maxWidth: '100%' } })
+            : codeBlock(JSON.stringify(it.payload, null, 2).slice(0, 20000)),
         h(
           'div',
           { class: 'row' },
-          h(
-            'button',
-            {
-              on: {
-                click: () =>
-                  download(
-                    slug(it.title) + '.json',
-                    JSON.stringify(it, null, 2),
-                    'application/json'
-                  ),
-              },
-            },
-            'Download'
-          ),
+          // A set is saved as a ZIP, past the Secrets check: see setView().
+          it.kind === 'sources'
+            ? ''
+            : h(
+                'button',
+                {
+                  on: {
+                    click: () =>
+                      download(
+                        slug(it.title) + '.json',
+                        JSON.stringify(it, null, 2),
+                        'application/json'
+                      ),
+                  },
+                },
+                'Download'
+              ),
           it.kind === 'builder' ? h('button', { class: 'primary', on: { click: () => show('build') } }, 'Open in Builder') : '',
           it.kind === 'security' && it.payload && it.payload.version === 2
             ? h('button', { class: 'primary', on: { click: () => { DF.state.secReport = it.payload; show('security'); } } }, 'Open report')

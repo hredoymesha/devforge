@@ -192,6 +192,20 @@ original-sources/<script>/   original files from source maps, when they were rea
 - **Save as served** in an open file gives its exact bytes. **Save pretty-printed** gives the same code with
   line breaks and spaces, under a name that ends in `.pretty.js`, `.pretty.css` and so on.
 
+## Sources → Save to Workspace
+
+With **Save to** set to Workspace, the same two buttons keep the files as one item there instead of a ZIP. Only
+code and text are in it, 10 MB at most. Over that nothing is saved, and the tab says so. Pictures, fonts, sound and
+other files that are not text are left out and counted.
+
+**Open** in the Workspace lists the files and shows the code of each. **Save as ZIP** there gives the ZIP that
+Sources would have made without the other files, byte for byte as the server sent them, also in encodings
+other than UTF-8. Nothing is fetched again for it.
+
+- Inside the Workspace the files are as they came, with any secret in them. The Secrets check runs when they
+  leave it: in **Save as ZIP**, in **Copy file** and in Export.
+- With Workspace encryption on, the set is encrypted, and nothing is saved while Owner mode is locked.
+
 ## Sources → Search results
 
 **Save as Markdown** and **Save as JSON**, above the results of a search, save what is listed: the page, the

@@ -660,6 +660,15 @@ th.sortable:hover {
 }
 
 /* ---------- Sources ---------- */
+#set-body {
+  height: min(60vh, 560px);
+  margin-top: var(--s2);
+}
+#set-list button,
+#set-name {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .src-bar input {
   flex: 1 1 120px;
   min-width: 0;

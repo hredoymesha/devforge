@@ -59,6 +59,17 @@ test('sealed data round-trips with the key and is unreadable without it', async 
   assert.notEqual(blob.ct, again.ct);
 });
 
+test('a big value is sealed whole, in the same plain base64', async () => {
+  const { key } = await O.createVault(PASS);
+  for (const n of [8100, 8192, 30000]) {
+    const value = Array.from({ length: n }, (_, i) => String.fromCharCode(32 + ((i * 7) % 90))).join('');
+    const blob = await O.seal(key, value);
+    assert.equal(Buffer.from(blob.ct, 'base64').toString('base64'), blob.ct);
+    assert.equal(Buffer.from(blob.ct, 'base64').length, Buffer.byteLength(JSON.stringify(value)) + 16);
+    assert.equal(await O.open(key, blob), value);
+  }
+});
+
 test('locked means locked: sealing and opening without a key throw OwnerLockedError', async () => {
   const { key } = await O.createVault(PASS);
   const blob = await O.seal(key, { a: 1 });

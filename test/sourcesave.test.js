@@ -124,3 +124,49 @@ test('the README says what is in the ZIP and what is not, and why', () => {
   assert.match(many, /and 400 more/);
   assert.ok(!/^# y/m.test(many));
 });
+
+test('a set gives back the bytes of each file, in any encoding', () => {
+  const file = at('https://a.test/js/app.js', 'js');
+  const keep = (data, type = 'text/javascript', page) => S.keep({ file, type, data: Uint8Array.from(data) }, page);
+  const back = (kept) => {
+    const [, f] = S.unpack({ readme: 'r', files: [{ path: 'a', ...JSON.parse(JSON.stringify(kept)) }] });
+    return [...(typeof f.data === 'string' ? new TextEncoder().encode(f.data) : f.data)];
+  };
+  const code = 'let a = "বাংলা 😀";\r\n'.repeat(3) + '\0';
+  const utf8 = [...new TextEncoder().encode(code)];
+  assert.deepEqual(keep(utf8), { lang: 'js', text: code });
+  assert.deepEqual(back(keep(utf8)), utf8);
+  // Its mark is not in the text on show, but in the file.
+  const marked = [0xef, 0xbb, 0xbf, 97];
+  assert.deepEqual(back(keep(marked)), marked);
+  assert.equal(S.textOf(keep(marked)), 'a');
+  const latin = [0x2f, 0x2f, 0xe9, 0xff];
+  assert.deepEqual(keep(latin, 'text/javascript; charset=windows-1252'), { lang: 'js', raw: '//\xe9\xff', charset: 'windows-1252' });
+  assert.equal(S.textOf(keep(latin, '', 'windows-1252')), '//éÿ');
+  assert.deepEqual(back(keep(latin, '', 'windows-1252')), latin);
+  // Not valid in the encoding it names.
+  assert.deepEqual(back(keep(latin)), latin);
+  assert.equal(S.textOf(keep(latin)), '//\ufffd\ufffd');
+  const wide = [0xff, 0xfe, 97, 0, 98, 0];
+  assert.equal(S.textOf(keep(wide)), 'ab');
+  assert.deepEqual(back(keep(wide)), wide);
+  // UTF-8 that the server calls something else is read as the browser reads it.
+  assert.equal(S.textOf(keep([0xc3, 0xa9], 'text/css; charset=iso-8859-1')), 'Ã©');
+  const long = Array.from({ length: 100000 }, (_, i) => 128 + (i % 128));
+  assert.deepEqual(back(keep(long, 'text/plain; charset=koi8-r')), long);
+  assert.equal(keep([0, 1, 2, 3, 0, 1], ''), null);
+  assert.equal(keep([97], 'image/png'), null);
+});
+
+test('a set starts with its README, and only files that are not text stay out', () => {
+  const set = { readme: '# x', files: [{ path: 'site/a.js', text: 'a' }, { path: 'site/b.js', raw: '\xe9', charset: 'windows-1252' }] };
+  assert.deepEqual(S.unpack(set), [{ path: 'README.md', data: '# x' }, { path: 'site/a.js', data: 'a' }, { path: 'site/b.js', data: Uint8Array.of(0xe9) }]);
+  const out = [at('https://a.test/a.png', 'image'), at('https://a.test/a.woff2', 'font'), at('https://a.test/a.mp4', 'media'), at('https://a.test/a.wasm', 'wasm')];
+  const into = [at('https://a.test/a.js', 'js'), at('https://a.test/a.svg?x', 'image'), at('https://a.test/a', 'page'), at('https://a.test/late.js', 'failed'), inline('inline:script:0', 'Inline script 1', 'js'), { ...at('https://a.test/x.ts'), kind: 'source' }];
+  assert.deepEqual([...out, ...into].map(S.wordless), [true, true, true, true, false, false, false, false, false, false]);
+  assert.equal(S.SET, 10 * 1024 * 1024);
+  const readme = (other) => S.readme({ page: 'https://a.test/', at: '', what: '', missed: [], bare: [], textless: 0, other, cut: [], paths: ['site/a.js'] });
+  assert.match(readme(1), /\n1 file is not here, because the Workspace holds only code and text: pictures, fonts and the like\.\n/);
+  assert.match(readme(5), /\n5 files are not here, because/);
+  assert.doesNotMatch(readme(0), /not here/);
+});

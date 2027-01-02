@@ -795,6 +795,7 @@ async function endPageMode() {
 }
 
 // Save to workspace
+const WORK_LOCKED = 'Workspace encryption is on and Owner mode is locked, so nothing was saved. Unlock it in the Owner tab, then save again.';
 async function saveToWorkspace(kind, title, payload, extra) {
   if (!DF.state.project) {
     const ps = await DFStore.listProjects();
@@ -811,8 +812,7 @@ async function saveToWorkspace(kind, title, payload, extra) {
       ...(extra || {}),
     });
   } catch (e) {
-    if (e && e.name === 'OwnerLockedError')
-      throw new Error('Workspace encryption is on and Owner mode is locked, so nothing was saved. Unlock it in the Owner tab, then save again.');
+    if (e && e.name === 'OwnerLockedError') throw new Error(WORK_LOCKED);
     throw e;
   }
   toast('Saved to workspace: ' + title);

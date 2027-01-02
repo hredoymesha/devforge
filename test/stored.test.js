@@ -510,3 +510,23 @@ test('AI settings: engine, strictness, explanation level and downloads keep vali
   assert.ok(!('aiLevel' in f.value.settings));
   assert.ok(f.ignored.some((l) => l.startsWith('aiLevel:')));
 });
+
+test('a set of files from the Sources tab is used only when every part of it is usable', () => {
+  const file = { path: 'site/a.test/a.js', lang: 'js', text: 'a' };
+  const set = (more = {}, files = [file]) => ({ version: 1, host: 'a.test', what: '', readme: '# a', files, ...more });
+  const raw = { path: 'b.css', lang: null, raw: '\0\xff', charset: 'windows-1252' };
+  assert.deepEqual(S.sourceSet(set({ x: 1 }, [{ ...file, y: 2 }, raw])), { ok: true, value: set({}, [file, raw]) });
+  assert.equal(S.sourceSet(set({}, [{ ...file, lang: 'vb' }])).value.files[0].lang, null);
+  assert.deepEqual(S.sourceSet(set({}, [{ ...file, raw: 'b', charset: 'utf-8' }])).value.files[0], file);
+  const why = (p) => {
+    const r = S.sourceSet(p);
+    return r.ok ? 'ok' : r.why;
+  };
+  for (const p of [null, 'x', [], 5]) assert.equal(why(p), 'it is not a saved set of files');
+  assert.equal(why(set({ version: 2 })), 'it was saved by a version this one does not know');
+  for (const more of [{ host: 5 }, { host: 'a'.repeat(301) }, { what: null }, { what: 'a'.repeat(1001) }, { readme: {} }, { readme: 'a'.repeat(1000001) }]) assert.equal(why(set(more)), 'it does not say where its files are from');
+  for (const files of [null, {}, [], new Array(50001).fill(file)]) assert.equal(why({ ...set(), files }), 'its list of files is not usable');
+  for (const f of [null, 'x', {}, { ...file, path: '' }, { ...file, path: 5 }, { ...file, path: 'a'.repeat(4001) }, { ...file, text: 5 }, { ...raw, raw: 5 }, { ...raw, raw: '\u0100' }, { ...raw, charset: undefined }, { ...raw, charset: 'no-such' }, { ...raw, charset: 'utf-8' + ' '.repeat(40) }])
+    assert.equal(why(set({}, [file, f])), 'one of its files is not usable', JSON.stringify(f));
+  assert.equal(why(set({}, new Array(50000).fill(file))), 'ok');
+});

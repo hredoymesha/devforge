@@ -185,6 +185,11 @@ Not released yet.
   lines that are gone and new, with the lines around them. Minified code is pretty printed first. The changes can
   be searched, copied and saved as a `.diff` file, after the Secrets check. When two files cannot be compared
   this way, or only white space is different, the panel says so.
+- Sources: the files of a page can be kept in the Workspace. "Save to" next to the filter chooses between a ZIP
+  file and the Workspace, for a folder, for what the filter leaves and for everything. It takes code and text
+  only, at most 10 MB, and says so when it is more. In the Workspace the set opens with its list and code, and
+  "Save as ZIP" gives the files back as the server sent them. Big encrypted items open and
+  save much faster than before.
 - Sources: Find in this file, over the code of an open file, goes from place to place with Enter, Shift+Enter
   or two buttons. Ctrl+F in an open file goes there, because the browser's own search does not look in
   the panel.
