@@ -11066,6 +11066,7 @@ async function main() {
       await on('/demo/loads');
       await keep();
       await age();
+      await panel.evaluate(() => { window.first = srcS.a; });
       await turn('b');
       await again();
       await compare();
@@ -11083,10 +11084,24 @@ async function main() {
       await age();
       await turn('a');
       await again();
-      const room = await panel.evaluate(() => { const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = srcS.a.size + 200; return was; });
+      const [room, tight] = await panel.evaluate(() => { const was = DFLoads.MAX.bytes; DFLoads.MAX.bytes = srcS.a.size + 200; return [was, DFLoads.MAX.bytes]; });
       await keep();
       [fine, line] = await ends(' KB together, so the older one stays. Click Keep this load as A once more to let it go first.');
       check('when both are over the limit together, the older one stays and it says what to do', fine && /\|The A of 01:02:03 and the new one are over [\d.]+ KB together/.test(line), line);
+      // The same when a file that is not kept comes before the one that is too much.
+      const order = await panel.evaluate(() => {
+        const held = new Set(srcS.a.list.filter((e) => e.bytes).map((e) => e.hash));
+        const list = DFLoads.list(srcS.scan.files).filter((e) => e.read);
+        const first = new Map(window.first.list.map((e) => [e.url, e]));
+        const fresh = list.map((e) => first.get(e.url)).map((e) => (e && e.bytes && !held.has(e.hash) ? e.len : 0));
+        DFLoads.MAX.bytes = srcS.a.size + fresh.reduce((n, len) => n + len, 0) - 1;
+        return [list.findIndex((e) => /jump/.test(e.name)), fresh.findLastIndex((len) => len)];
+      });
+      await again();
+      await keep();
+      [fine, line] = await ends(' KB together, so the older one stays. Click Keep this load as A once more to let it go first.');
+      check('also when a file without bytes was read before that', fine && order[0] >= 0 && order[0] < order[1], order.join() + line);
+      await panel.evaluate((n) => { DFLoads.MAX.bytes = n; }, tight);
       await again();
       check('that line goes with the next load', !(await said()).includes('together, so the older one stays'), await said());
       await keep();
@@ -11328,6 +11343,9 @@ async function main() {
       check('kept, it is there with a warning', kept.text.includes(KEY) && /Secrets check: 1 value that looks like a secret is still in this file\. Treat it as sensitive\./.test(kept.text), kept.text);
       const none = await save('#src-diff-save', '#guard-cancel');
       check('cancelled, nothing is saved', none.asks && !none.name, String(none.name));
+      await changes('keys.js');
+      const both = await save('#src-diff-save', '#guard-mask');
+      check('a secret that is gone is listed with the file of A, one that is new with the file of now', both.asks && both.list === 'Stripe live secret key · keys.js (A) · line 1|AWS access key ID · keys.js · line 2' && !/live_|AKI/.test(both.text + both.list), both.list + both.text);
       // Only lines from the middle of this key are in the changes, and they look like nothing by themselves.
       await changes('pem.js');
       const inside = await rows();

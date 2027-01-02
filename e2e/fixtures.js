@@ -621,7 +621,7 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
       const b = loadsTurned;
       const c = linesMoved;
       const js = (body) => text(res, body, 'application/javascript');
-      const named = ['edit.js', 'same.js', 'min.js', 'odd.js', 'space.js', 'ends.js', 'big.js', 'key.js', 'pem.js', 'bin.js', 'moved.js', 'back.js', 'gone.js', 'away.js', 'small.js', 'large.js', 'half.js', 'far.js', 'nul.js', 'text.js', 'late404.js', 'slow.js', b ? 'new.js' : 'old.js'];
+      const named = ['edit.js', 'same.js', 'min.js', 'odd.js', 'space.js', 'ends.js', 'big.js', 'key.js', 'pem.js', 'bin.js', 'moved.js', 'back.js', 'gone.js', 'away.js', 'small.js', 'large.js', 'half.js', 'far.js', 'nul.js', 'text.js', 'late404.js', 'slow.js', 'keys.js', b ? 'new.js' : 'old.js'];
       if (p === '/demo/lines') return html(res, '<!doctype html><title>Lines</title><link rel="icon" href="data:,">\n<script>let inline = ' + (b ? 2 : 1) + ';</script>' + [...named.map((x) => '/demo/lines/' + x), '/demo/loads/jump.js', '/demo/loads/late.js', '/demo/loads/here.js'].map((x) => '\n<script src="' + x + '"></script>').join('') + '\n<img src="/demo/loads/pic.png" alt=""><object data-src="/demo/lines/list.txt"></object><object data-src="/demo/lines/tint.scss"></object>');
       switch (p.split('/').pop()) {
         case 'edit.js': return js(Array.from({ length: 30 }, (_, i) => (b && i === 24 ? '' : 'let n' + (i + 1) + ' = ' + (b && i === 4 ? '"five"' : i) + ';\n') + (b && i === 27 ? 'let more = 1;\n' : '')).join(''));
@@ -631,6 +631,8 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
         case 'ends.js': return js(b ? 'one\r\ntwo\r\n' : 'one\ntwo\n');
         case 'big.js': return js((b ? 'y' : 'x') + '\n'.repeat(b ? 200005 : 200001));
         case 'key.js': return js('let a = ' + (b ? 2 : 1) + ';\nlet key = "sk_' + 'live_4eC39HqLyjWDarjtT1zdp7dc";\n');
+        // One secret is gone and another one came.
+        case 'keys.js': return js('let one = ' + (b ? 1 : '"sk_' + 'live_4eC39HqLyjWDarjtT1zdp7dc"') + ';\nlet two = ' + (b ? '"AKI' + 'AJ7Q2ZX4M9T5RW8KD"' : 2) + ';\n');
         case 'pem.js': return js('const pem = `-----BEGIN ' + 'PRIVATE KEY-----\n' + Array.from({ length: 20 }, (_, i) => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC' + (b && i === 10 ? 'new' : 'K') + i).join('\n') + '\n-----END ' + 'PRIVATE KEY-----`;\n');
         case 'bin.js': return bin(Buffer.concat([Buffer.alloc(200), Buffer.from(b ? 'b' : 'a')]), 'application/javascript');
         case 'nul.js': case 'text.js': return b === p.endsWith('/nul.js') ? bin(Buffer.alloc(300), 'application/javascript') : js('let text = 1;\n');

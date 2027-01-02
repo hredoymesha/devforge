@@ -1,7 +1,36 @@
 // lib/linediff.mjs: two texts line by line.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const acorn = require('../lib/acorn.js');
+const FILE = path.join(__dirname, '../lib/linediff.mjs');
 const load = import('../lib/linediff.mjs');
+
+// The same file with a counter in every loop and function. It counts the work, which is the same on a slow PC, and
+// stops what goes past work.max.
+const counted = (async () => {
+  const code = fs.readFileSync(FILE, 'utf8');
+  const puts = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (/^(For|While|DoWhile|.*Function)/.test(node.type) && !node.expression) {
+      const [before, after] = node.body.type === 'BlockStatement' ? [1, 0] : [0, 1];
+      puts.push([node.body.start + before, (after ? '{' : '') + 'turn();']);
+      if (after) puts.push([node.body.end, '}']);
+    }
+    for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v);
+  };
+  walk(acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'module' }));
+  assert.ok(puts.length > 20, String(puts.length));
+  let out = code;
+  for (const [at, text] of puts.sort((a, b) => b[0] - a[0])) out = out.slice(0, at) + text + out.slice(at);
+  return import('data:text/javascript,' + encodeURIComponent(out + `
+export const work = { turns: 0, max: Infinity };
+function turn() {
+  if (++work.turns > work.max) throw new Error('more than ' + work.max + ' turns');
+}`));
+})();
 
 // Puts the changes into a, as `patch` does. Every line that is not new has to be there.
 function patched(a, diff) {
@@ -85,33 +114,32 @@ test('what it says can be put into the old text and gives the new one', async ()
   }
 });
 
-test('a long file with many changes: quick, and no line too much', async () => {
-  const { compare } = await load;
+test('a long file with many changes: little work, and no line too much', async () => {
+  const { compare, work } = await counted;
   const roll = dice(3);
   const lines = Array.from({ length: 100000 }, (_, i) => (i % 3 ? '  }' : 'call(' + i + ');'));
   const now = lines.slice();
   const places = new Set();
   while (places.size < 5000) places.add(roll(now.length));
   for (const i of places) now[i] = 'new ' + i;
-  const t = performance.now();
+  [work.turns, work.max] = [0, 2.5e6]; // 1.5 million are needed
   const r = compare(lines.join('\n'), now.join('\n'));
-  assert.ok(performance.now() - t < 1500);
   assert.equal(r.rough, false);
   assert.ok(r.added >= 5000 && r.added === r.removed && r.added < 5100, String(r.added));
   assert.equal(patched(lines.join('\n'), r.text), now.join('\n'));
 });
 
 test('two files with nothing in common, and lines that changed their places: no endless work', async () => {
-  const { compare } = await load;
+  const { compare, work, MAX } = await counted;
   const roll = dice(5);
   const a = many(60000, (i) => 'a' + i);
+  [work.turns, work.max] = [0, 1.5e6];
   assert.deepEqual([compare(a, many(60000, (i) => 'b' + i))].map((r) => [r.added, r.removed, r.places, r.rough]), [[60000, 60000, 1, false]]);
   // Few kinds of lines in any order: matching all of them would take minutes.
   const any = () => many(60000, () => 'w' + roll(400));
   const [x, y] = [any(), any()];
-  const t = performance.now();
+  [work.turns, work.max] = [0, 90e6]; // it gives up after 40 million steps, each of them two turns
   const r = compare(x, y);
-  assert.ok(performance.now() - t < 3000);
   assert.equal(r.rough, true);
   assert.equal(patched(x, r.text), y);
   // With a line of its own here and there the same is compared to the end.
@@ -120,9 +148,17 @@ test('two files with nothing in common, and lines that changed their places: no 
   const p = marked(x);
   places = 0;
   const q = marked(y);
+  [work.turns, work.max] = [0, 20e6];
   const s = compare(p, q);
   assert.equal(s.rough, false);
   assert.equal(patched(p, s.text), q);
+  // The limit is one for the whole file, not one for each part of it.
+  const parts = () => many(8, (i) => many(10000, () => 'w' + roll(400)) + 'mark ' + i);
+  const [v, w] = [parts(), parts()];
+  [work.turns, work.max] = [0, 8e6];
+  const u = compare(v, w, { ...MAX, steps: 2e6 });
+  assert.equal(u.rough, true);
+  assert.equal(patched(v, u.text), w);
 });
 
 test('too many lines are not compared', async () => {
