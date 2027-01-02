@@ -664,6 +664,16 @@ function formatPrice(n){ return '$' + n.toFixed(2); }
 <script>new Worker('/demo/src/worker.js');fetch('/demo/src/data.json');fetch('/demo/src/calc.wasm');navigator.serviceWorker.register('/demo/sw.js',{scope:'/demo/'});
 window.addEventListener('load',()=>setTimeout(()=>{window.ready=true},400));</script></body></html>`
       );
+    // Files that come after the first render, asked for by a <link> or by CSS, without a name that says what they are.
+    if (p === '/demo/src/preload')
+      return html(res, `<!doctype html><title>Preload</title><link rel="icon" href="data:,"><style>.on{background:url(/demo/src/ask/back)}</style><h1>Preload</h1><script>
+addEventListener('load', () => setTimeout(() => {
+  for (const [rel, as, x] of [['preload', 'fetch', 'anim.riv'], ['preload', 'fetch', 'model'], ['preload', 'style', 'early'], ['prefetch', '', 'next'], ['stylesheet', '', 'sheet']]) document.head.append(Object.assign(document.createElement('link'), { rel, as, href: '/demo/src/ask/' + x, crossOrigin: as === 'fetch' ? 'anonymous' : null }));
+  document.querySelector('h1').className = 'on';
+  const seen = () => performance.getEntriesByType('resource').filter((r) => /ask/.test(r.name)).length;
+  const t = setInterval(() => { if (seen() >= 6) { clearInterval(t); window.ready = true; } }, 30);
+}, 100));</script>`);
+    if (p.startsWith('/demo/src/ask/')) return text(res, /sheet|early/.test(p) ? 'h2{color:red}' : 'data', /sheet|early/.test(p) ? 'text/css' : 'application/octet-stream');
     if (p === '/demo/src/main.css') return text(res, '@font-face{font-family:B;src:url(/demo/brand.woff2)}h1{font-family:B}', 'text/css');
     if (p === '/demo/src/empty.css') return text(res, '', 'text/css');
     if (p === '/demo/src/dep.js' || p === '/demo/src/cdn.js' || p === '/demo/src/worker.js') return text(res, '/* ' + p + ' */', 'application/javascript');

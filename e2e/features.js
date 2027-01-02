@@ -4920,6 +4920,15 @@ async function main() {
       check('a page that goes while it is being read is not mixed with the next one', await only('/demo/site.css', '/demo/src/main.css'), JSON.stringify(await rows()).slice(0, 400));
       await panel.evaluate(() => (window.call = window.realCall));
 
+      // A <link> can ask for any kind of file, and so can CSS.
+      await target.goto(base + '/demo/src/preload');
+      await target.waitForFunction(() => window.ready);
+      await wait('/demo/src/preload');
+      await panel.click('#src-read');
+      const asks = () => panel.evaluate(() => srcS.scan.files.filter((f) => /\/ask\//.test(f.url)).map((f) => f.name + ' ' + f.kind).sort().join());
+      await settled(panel, () => srcS.scan.files.filter((f) => /\/ask\//.test(f.url)).length === 6, null, 5000);
+      check('a file that is only preloaded is not called CSS', (await asks()) === 'anim.riv other,back other,early css,model other,next other,sheet css', await asks());
+
       // A page with many files.
       await target.goto(base + '/demo/src/many');
       await wait('/demo/img/m0.png');

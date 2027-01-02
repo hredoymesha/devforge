@@ -137,6 +137,21 @@ test('files seen only later are listed too; blob addresses are not', () => {
   assert.equal(r.requests, 1);
 });
 
+test('a file that a link or a stylesheet asked for late is CSS only when the page or its address says so', () => {
+  const at = (x) => 'https://shop.example/' + x;
+  const r = S.build(
+    raw({
+      resources: [
+        { url: at('anim.riv'), kind: 'other', via: ['perf:link'] },
+        { url: at('model'), kind: 'other', via: ['perf:link'] },
+        { url: at('css2?family=Inter'), kind: 'css', via: ['link[stylesheet]'] },
+      ],
+      late: [...['anim.riv', 'model', 'css2?family=Inter', 'gone', 'late.css', 'brand.woff2', 'pic.png'].map((x) => ({ url: at(x), kind: 'stylesheet' })), { url: at('sheet'), kind: 'stylesheet', via: 'added to the page' }],
+    })
+  );
+  assert.deepEqual(r.files.slice(1).map((f) => f.name + ' ' + f.kind), ['anim.riv other', 'model other', 'css2?family=Inter css', 'gone other', 'late.css css', 'brand.woff2 font', 'pic.png image', 'sheet css']);
+});
+
 test('inline scripts and styles are files of their own, with their size in bytes', () => {
   const r = S.build(
     raw({
