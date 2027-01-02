@@ -233,6 +233,9 @@ test('items: a record far larger than the limit is left out without being copied
   const r = S.item(huge);
   assert.equal(r.ok, false);
   assert.match(r.why, /larger than 25 MB/);
+  const all = S.records([huge, { id: 'b', project: 'p' }, { ...huge, id: 'c', sealed: { ct: 'x' } }, { ...huge, project: undefined }, null], S.item, 'items');
+  assert.deepEqual(all.large, [{ id: 'a', sealed: false }, { id: 'c', sealed: true }]);
+  assert.deepEqual(all.value.map((x) => x.id), ['b']);
   assert.ok(Date.now() - t < 1000);
   assert.equal(S.item({ id: 'a', project: 'p', payload: { data: 'x'.repeat(5 * 1000 * 1000) } }).ok, true);
 });

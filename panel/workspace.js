@@ -70,9 +70,11 @@ registerTab('work', 'Workspace', async (v) => {
     'aria-label': 'Search workspace',
   });
   const out = h('div');
+  const hidden = hiddenItems(() => draw());
   const draw = async () => {
+    const large = [];
     const items = (
-      q.value ? await DFStore.allItems() : await DFStore.listItems(DF.state.project)
+      q.value ? await DFStore.allItems(large) : await DFStore.listItems(DF.state.project, large)
     ).filter(
       (it) =>
         !q.value ||
@@ -85,6 +87,7 @@ registerTab('work', 'Workspace', async (v) => {
           .toLowerCase()
           .includes(q.value.toLowerCase())
     );
+    hidden.show(large, q.value ? 'all projects' : 'this project');
     clear(out).append(
       items.length
         ? table(
@@ -199,6 +202,6 @@ registerTab('work', 'Workspace', async (v) => {
     detail.scrollIntoView();
   };
   q.addEventListener('input', draw);
-  v.append(h('div', { class: 'row' }, q), out, detail);
+  v.append(h('div', { class: 'row' }, q), hidden.el, out, detail);
   draw();
 });

@@ -70,6 +70,7 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
         scan.maps = { list: [{ id: 0, name: 'a-rather-long-file-name-that-goes-on.min.js', kind: 'js', from: [view.file.url], state: 'read', files: [{ path: at('a'), text: '' }, { path: at('b'), text: '' }] }] };
         srcS.tell(true);
         document.querySelector('#src-notes').open = true;
+        document.querySelector('#src-notes-said').textContent = 'Line 123,456 is marked in the code.';
       });
       for (const v of await look()) rows.push({ theme, w, tab: 'sources > notes on a file', ...v });
       await panel.evaluate(() => { srcS.scan.maps = undefined; document.querySelector('#src-notes').open = false; });
@@ -186,6 +187,17 @@ const MAPPED = ['data:application/json,' + encodeURIComponent('{"version":3,"sou
       await panel.locator('#set-list button').nth(1).click();
       await panel.waitForSelector('#set-body .code-row');
       for (const v of await look()) rows.push({ theme, w, tab: 'work > file of a set', ...v });
+      // Items over 25 MB that no list shows.
+      await panel.evaluate(async () => {
+        const real = DFStore.listItems;
+        DFStore.listItems = async (project, hidden) => { hidden.push({ id: 'a', sealed: false }, { id: 'b', sealed: true }); return real(project); };
+        show('work');
+        while (!document.querySelector('#work-hidden:not([hidden])')) await new Promise((r) => setTimeout(r, 20));
+        document.querySelector('#work-hidden-said').textContent = WORK_LOCKED;
+        DFStore.listItems = real;
+      });
+      await panel.waitForSelector('#view table');
+      for (const v of await look()) rows.push({ theme, w, tab: 'work > hidden items', ...v });
       await panel.evaluate(async () => { await DFStore.deleteProject(window.madeSet.project); DF.state.project = null; });
     }
   }

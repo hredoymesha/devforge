@@ -264,6 +264,8 @@ const DFOwnerSession = (() => {
       });
     },
     workspaceActive: () => wsActive,
+    // For panel/itemworker.mjs, which opens one large item off the panel's thread. The key cannot be read out.
+    workspaceKey: () => need(),
     async workspaceStatus() {
       const raw = await DFStore.rawItems();
       const sealed = raw.filter(DFWsSeal.isSealed).length;

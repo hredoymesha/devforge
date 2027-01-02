@@ -785,6 +785,148 @@ async function main() {
       await panel.close();
     }
 
+    if (run('WorkspaceHidden')) {
+      // Items over 25 MB that an older version saved: one line, Download and Delete, and nothing of them in the panel.
+      const { panel, errors } = await openPanel(env, vuln);
+      const PASS = 'correct horse battery staple';
+      const downloads = [];
+      panel.on('download', (d) => downloads.push(d));
+      // Every read of the items goes through one of these.
+      await panel.evaluate(async () => {
+        for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id);
+        await DFOwnerSession.reset();
+        window.reads = [];
+        for (const P of [IDBObjectStore, IDBIndex]) for (const f of ['get', 'getAll', 'getKey', 'getAllKeys', 'count', 'openCursor', 'openKeyCursor', 'getAllRecords']) {
+          const real = P.prototype[f];
+          if (real) P.prototype[f] = function (...x) { if ((this.objectStore || this).name === 'items') window.reads.push(f); return real.apply(this, x); };
+        }
+        window.first = (await DFStore.createProject('First')).id;
+        window.second = (await DFStore.createProject('Second')).id;
+        DF.state.project = window.first;
+        window.put = (id, title, payload, kind = 'note', project = window.first) => DFStore.putRaw({ id, project, kind, title, url: 'https://a.test/', created: 1700000000000, payload });
+        await window.put('small', 'Small one', { text: 'small' });
+      });
+      const line = () => panel.evaluate(() => { const e = document.querySelector('#work-hidden'); return e && e.checkVisibility() ? e.querySelector('#work-hidden-count').textContent : ''; });
+      const said = () => panel.evaluate(() => (document.querySelector('#work-hidden-said') || {}).textContent || '');
+      const open = async () => {
+        await panel.evaluate(() => { window.reads.length = 0; clear(document.querySelector('#view')); show('work'); });
+        await settled(panel, () => document.querySelector('#view table, #view .empty'), null, 10000);
+        return line();
+      };
+      const press = (id) => panel.evaluate((x) => { const b = document.querySelector(x); if (b) b.click(); return !!b; }, id);
+      const ids = () => panel.evaluate(async () => (await DFStore.rawItems()).map((r) => r.id).sort().join());
+      const save = async (n) => {
+        downloads.length = 0;
+        await press('#work-hidden-save');
+        await settled(panel, () => /saved|locked|could not/i.test((document.querySelector('#work-hidden-said') || {}).textContent || ''), null, 20000);
+        for (let i = 0; i < 40 && downloads.length < n; i++) await panel.waitForTimeout(50);
+        const out = [];
+        for (const d of downloads) out.push([d.suggestedFilename(), fs.readFileSync(await d.path())]);
+        return out.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+      };
+
+      check('without such items there is no line', (await open()) === '' && !(await panel.evaluate(() => [...document.querySelectorAll('#view button')].some((b) => b.textContent === 'Download' && b.checkVisibility()))));
+      const usual = await panel.evaluate(() => window.reads.join());
+      await panel.evaluate(async () => {
+        await window.put('big1', 'Big <b>note</b>', { text: 'x'.repeat(26e6) + 'TAIL' });
+        await window.put('big2', 'visible screenshot', { dataUrl: 'data:image/png;base64,' + btoa('PNG-DATA').replace(/=/g, '').padEnd(25.5e6, 'A') }, 'screenshot');
+        await window.put('other', 'Elsewhere', { text: 'y'.repeat(26e6) }, 'note', window.second);
+      });
+      const two = await open();
+      check('a line says how many there are in this project', two === '2 hidden items in this project, each over 25 MB', two);
+      check('the items are read once, as before', usual === 'getAll' && (await panel.evaluate(() => window.reads.join())) === usual, usual + '|' + (await panel.evaluate(() => window.reads.join())));
+      check('the list shows only the others', (await panel.evaluate(() => [...document.querySelectorAll('#view table tbody tr')].map((r) => r.cells[1].textContent).join())) === 'Small one');
+      await panel.evaluate(() => { window.reads.length = 0; });
+      await panel.fill('#view input[aria-label="Search workspace"]', 'small');
+      await settled(panel, () => /all projects/.test((document.querySelector('#work-hidden-count') || {}).textContent || ''), null, 5000);
+      check('a search counts those of all projects, and says so', (await line()) === '3 hidden items in all projects, each over 25 MB' && (await panel.evaluate(() => window.reads.join())) === 'getAll', (await line()) + (await panel.evaluate(() => window.reads.join())));
+      await panel.fill('#view input[aria-label="Search workspace"]', '');
+      await settled(panel, () => /this project/.test((document.querySelector('#work-hidden-count') || {}).textContent || ''), null, 5000);
+
+      const files = await save(2);
+      const [note, shot] = files;
+      check('Download saves each as a file: a picture as the picture, the rest as JSON', files.length === 2 && note[0] === 'big-b-note-b.json' && shot[0] === 'visible-screenshot.png' && shot[1].subarray(0, 8).toString() === 'PNG-DATA', files.map(([n, b]) => n + ' ' + b.length).join());
+      const read = note && JSON.parse(note[1]);
+      check('with all that was saved', !!read && read.title === 'Big <b>note</b>' && read.id === 'big1' && read.url === 'https://a.test/' && read.payload.text.length === 26e6 + 4 && read.payload.text.endsWith('TAIL'));
+      check('and the line says what was saved', (await said()) === 'Saved 2 files to your downloads folder.', await said());
+      await panel.fill('#view input[aria-label="Search workspace"]', 'small');
+      await settled(panel, () => /all projects/.test((document.querySelector('#work-hidden-count') || {}).textContent || ''), null, 5000);
+      check('which goes when the line counts other ones', (await said()) === '', await said());
+      await panel.fill('#view input[aria-label="Search workspace"]', '');
+      await settled(panel, () => /this project/.test((document.querySelector('#work-hidden-count') || {}).textContent || ''), null, 5000);
+      check('nothing of them is in the panel, and they are still there', !(await panel.evaluate(() => /x{50}|A{50}|TAIL|<img[^>]*data:/.test(document.querySelector('#view').innerHTML))) && (await ids()) === 'big1,big2,other,small', await ids());
+
+      // A slow PC. The same work on the panel's own thread takes 500 ms and more at this rate.
+      const cdp = await env.ctx.newCDPSession(panel);
+      await panel.evaluate(async () => { await DFStore.deleteItem('big2'); });
+      await open();
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      await panel.evaluate(() => { window.long = [0]; window.watch = new PerformanceObserver((l) => l.getEntries().forEach((e) => window.long.push(Math.round(e.duration)))); window.watch.observe({ entryTypes: ['longtask'] }); });
+      const slow = await save(1);
+      await panel.waitForTimeout(200);
+      const longest = await panel.evaluate(() => { window.watch.disconnect(); return Math.max(...window.long); });
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      console.log('       longest task while a 26 MB item is saved, CPU slowed 4 times: ' + longest + ' ms');
+      check('Download does not freeze the panel on a slow PC', slow.length === 1 && slow[0][1].length > 26e6 && longest <= 200, longest + ' ms');
+
+      // Delete asks first.
+      const asked = [];
+      const answer = async (yes) => {
+        panel.once('dialog', (d) => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
+        await press('#work-hidden-delete');
+        await panel.waitForTimeout(400);
+      };
+      await panel.evaluate(() => window.put('big2', 'Second', { text: 'z'.repeat(26e6) }));
+      await open();
+      // One more that the line does not count yet.
+      await panel.evaluate(() => window.put('big3', 'Third', { text: 'z'.repeat(26e6) }));
+      await answer(false);
+      check('Delete asks first, and names how many and how large', asked[0] === 'Delete 2 hidden items in this project, each over 25 MB?\n\nThis cannot be undone. Download them first if you want to keep them.' && (await ids()) === 'big1,big2,big3,other,small', asked[0] + (await ids()));
+      await answer(true);
+      const rest = await settled(panel, () => /^1 hidden item /.test((document.querySelector('#work-hidden-count') || {}).textContent || ''), null, 5000);
+      check('then it deletes only those the line counts', rest && (await ids()) === 'big3,other,small' && (await line()) === '1 hidden item in this project, over 25 MB', (await ids()) + (await line()));
+      await answer(true);
+      await settled(panel, () => !document.querySelector('#work-hidden') || !document.querySelector('#work-hidden').checkVisibility(), null, 5000);
+      check('and the line goes with the last one', asked[2] && /^Delete 1 hidden item in this project, over 25 MB\?\n\nThis cannot be undone\. Download it first if you want to keep it\.$/.test(asked[2]) && (await line()) === '' && (await ids()) === 'other,small', asked[2] + (await ids()));
+
+      // Encrypted ones.
+      await panel.evaluate(async (pass) => {
+        await DFStore.deleteItem('other');
+        await DFOwnerSession.workspaceInit();
+        await DFOwnerSession.setup(pass);
+        const rule = DFStored.item;
+        DFStored.item = (item) => ({ ok: true, item }); // as an older version did
+        await window.put('sealed', 'Sealed report', { text: 'x'.repeat(26e6) + 'TAIL' });
+        await DFOwnerSession.workspaceSealAll();
+        DFStored.item = rule;
+        await window.put('plain', 'Plain report', { dataUrl: 'data:image/png;base64,' + '%'.repeat(26e6) }); // no picture after all
+      }, PASS);
+      check('an encrypted one counts too', (await open()) === '2 hidden items in this project, each over 25 MB' && (await panel.evaluate(async () => (await DFStore.rawItems()).filter((r) => r.sealed).length)) === 2, await line());
+      const opened = await save(2);
+      check('unlocked, it is saved as it was before it was encrypted', opened.length === 2 && opened[1][0] === 'sealed-report.json' && JSON.parse(opened[1][1]).payload.text.endsWith('xTAIL') && !('sealed' in JSON.parse(opened[1][1])), opened.map(([n, b]) => n + ' ' + b.length).join());
+      await panel.evaluate(() => DFOwnerSession.lock());
+      await open();
+      const none = await save(0);
+      await panel.waitForTimeout(300);
+      check('locked, nothing is saved and it says to unlock first', none.length === 0 && downloads.length === 0 && (await said()) === 'Workspace encryption is on and Owner mode is locked, so nothing was saved. Unlock it in the Owner tab, then save again.', none.length + (await said()));
+      await panel.evaluate((pass) => DFOwnerSession.unlock(pass), PASS);
+      await panel.evaluate(async () => { const r = (await DFStore.rawItems()).find((x) => x.id === 'sealed'); r.created = 5; await DFStore.putRaw(r); });
+      await open();
+      const some = await save(1);
+      check('one that does not open is named as such, and the other is saved', some.length === 1 && some[0][0] === 'plain-report.json' && (await said()) === 'Saved 1 file to your downloads folder. 1 item could not be saved: it was sealed with a different passphrase or has been altered.', some.length + (await said()));
+      // After a reset there is no passphrase to unlock with.
+      await panel.evaluate(async () => { await DFOwnerSession.reset(); });
+      await open();
+      const after = await save(1);
+      check('the same after Owner mode was reset', after.length === 1 && /^Saved 1 file .* 1 item could not be saved: it was sealed/.test(await said()), after.length + (await said()));
+      await panel.evaluate(() => DFOwnerSession.lock());
+      await answer(true);
+      check('an encrypted one can be deleted, as any other item', (await settled(panel, () => !document.querySelector('#work-hidden') || !document.querySelector('#work-hidden').checkVisibility(), null, 5000)) && (await ids()) === 'small', await ids());
+      await panel.evaluate(async () => { for (const it of await DFStore.rawItems()) await DFStore.deleteItem(it.id); await DFStore.deleteProject(window.first); await DFStore.deleteProject(window.second); DF.state.project = null; });
+      check('no page errors', errors.length === 0, errors.join(' | '));
+      await panel.close();
+    }
+
     if (run('Network')) {
       const api = await openPanel(env, `http://127.0.0.1:${fx.demo.port}/`);
       await api.panel.evaluate(() => startCapture());

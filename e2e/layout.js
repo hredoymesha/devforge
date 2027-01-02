@@ -239,6 +239,7 @@ function measure() {
       scan.maps = { list: [{ id: 0, name: 'a-rather-long-file-name-that-goes-on.min.js', kind: 'js', from: [view.file.url], state: 'read', files: [{ path: at('a'), text: '' }, { path: at('b'), text: '' }] }] };
       srcS.tell(true);
       document.querySelector('#src-notes').open = true;
+      document.querySelector('#src-notes-said').textContent = 'Line 123,456 is after the rows that are shown.';
     });
     await settle();
     note('sources > notes on a file' + tag, w, await panel.evaluate(measure));
@@ -388,6 +389,18 @@ function measure() {
     await panel.waitForSelector('#set-body .code-row');
     await settle();
     note('work > file of a set' + tag, w, await panel.evaluate(measure));
+    // Items over 25 MB that no list shows.
+    await panel.evaluate(async () => {
+      const real = DFStore.listItems;
+      DFStore.listItems = async (project, hidden) => { hidden.push({ id: 'a', sealed: false }, { id: 'b', sealed: true }); return real(project); };
+      show('work');
+      while (!document.querySelector('#work-hidden:not([hidden])')) await new Promise((r) => setTimeout(r, 20));
+      document.querySelector('#work-hidden-said').textContent = WORK_LOCKED;
+      DFStore.listItems = real;
+    });
+    await panel.waitForSelector('#view table');
+    await settle();
+    note('work > hidden items' + tag, w, await panel.evaluate(measure));
     await panel.evaluate(async () => { await DFStore.deleteProject(window.madeSet.project); DF.state.project = window.madeSet.was; });
     // The AI answer card on the CSS tab: a checked answer with the chat box open, then its Checks list.
     for (const stage of ['answer', 'checks']) {
@@ -424,7 +437,7 @@ function measure() {
     }
   }
   for (const [k, ws] of found) console.log(k + '  @ ' + ws.join(', ') + 'px');
-  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 22} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
+  console.log(`${plural(found.size, 'layout problem')} across ${ids.length} panels and ${ACTIONS.length + 23} result views at ${plural(WIDTHS.length, 'width')}, comfortable and compact` + (LIGHT_WIDTHS.length ? ` (plus the light theme at ${LIGHT_WIDTHS.join(' and ')} px)` : ''));
   process.exitCode = found.size ? 1 : 0;
   await ctx.close();
   srv.close();
